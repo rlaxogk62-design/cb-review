@@ -621,12 +621,15 @@ def history(corp_code, bd_tm, kind="CB", items=None, val_date=None):
             if not row:
                 continue
             ap = re.search(rf"조정가액\s*적용일\s*{DATE}", p)
-            fl = re.search(r"최저\s*조정\s*한도\s*:?\s*([\d,]+)\s*원", p)
+            fl = re.search(r"(?:최저\s*조정\s*(?:한도|가액)|(?:전환|행사|교환)\s*가액\s*조정\s*한도)\s*:?\s*([\d,]+)\s*원", p)
+            why = re.search(r"조정\s*사유\s*(.+?)\s*4\.\s*조정", p)
+            why = why.group(1).strip() if why else ""
             bal = re.search(rf"미전환사채의\s*권면\s*\(전자등록\)\s*총액.*?주식수\s*\(주\)\s*{row[0]}\s+([\d,]+)\s*KRW[^0-9]*?([\d,]+)\s+([\d,]+)", p) \
                 or re.search(rf"미전환사채의\s*권면\s*\(전자등록\)\s*총액.*?주식수\s*\(주\)\s*{row[0]}\s+([\d,]+)\s*KRW", p)
             out.append({"type": "refix", "date": kdate(ap.group(1)) if ap else date, "rcept_no": rc, "report_nm": nm.strip(),
                         "before": num(row[1]), "after": num(row[2]),
                         "floor": num(fl.group(1)) if fl else None, "balance": num(bal.group(1)) if bal else None,
+                        "reason": why[:120], "reason_kind": refix_reason_kind(why),
                         "shares_after": num(bal.group(3)) if bal and bal.lastindex and bal.lastindex >= 3 else None,
                         "ev_price": ev(rc, "조정후", row[2]), "ev_floor": ev(rc, "최저 조정 한도", fl.group(1)) if fl else None,
                         "ev_balance": ev(rc, "미전환사채의 권면", bal.group(1)) if bal else None})
@@ -653,6 +656,23 @@ def history(corp_code, bd_tm, kind="CB", items=None, val_date=None):
                         "ev_balance": ev(rc, "취득후 사채의 권면", aft.group(1)) if aft else None})
     out.sort(key=lambda x: (x["date"] or "", x["rcept_no"]), reverse=True)
     return out
+
+
+def refix_reason_kind(why):
+    """조정사유 분류: market(시가하락 리픽싱) / dilution(직전 전환가 하회 유상증자·CB 발행 등 — 기준가가 바뀜) /
+    capital(병합·감자·분할 — 비율 조정) / up(상향) / other."""
+    w = re.sub(r"\s+", "", why or "")
+    if not w:
+        return "other"
+    if re.search(r"병합|감자|분할|무상", w):
+        return "capital"
+    if re.search(r"하회|할인발행|유상증자|주식배당|(?:전환|교환)사채를?발행|신주인수권부사채를?발행|신주발행", w):
+        return "dilution"
+    if re.search(r"시가하락|시가변동|매\d+개월", w):
+        return "market"
+    if re.search(r"상향|시가상승", w):
+        return "up"
+    return "other"
 
 
 def apply_history(fields, hist, val_date):
@@ -828,6 +848,56 @@ def adjust_for_actions(fields, acts, decision_date, val_date, hist):
         cur["value"] = round(old * scale, 4)
         cur["note"] = (cur.get("note") or "") + f" → 병합·분할 반영 {old:,.0f} × {scale:g} ({why})"
     return applied
+
+
+def rebase_after_dilution(fields, hist, acts, val_date):
+    """직전 전환가를 하회하는 유상증자·CB 발행 등으로 전환가가 조정되면 그 가액이 새 '발행 당시 전환가'가 된다
+    (공시 문구: '발행 당시 전환가액(신주의 할인발행 등 … 으로 이미 조정한 경우 이를 감안한 가액)의 70%').
+    → Temp 최초전환가격(상하 리픽싱의 상한 = 최대행사가)과 Refix최소(하한)를 그 기준으로 다시 잡는다.
+    조정 공시에 하한이 적혀 있으면(예: '전환가액 조정한도 1,309원') 그 값을 우선한다.
+    공시 날짜 뒤 ~ 평가기준일 사이 병합·감자·분할은 비율만큼 맞춘다. 반환: 메모 목록."""
+    vd = val_date or dt.date.today().isoformat()
+    past = sorted([h for h in hist if h["type"] == "refix" and (h["date"] or "") <= vd], key=lambda h: h["date"] or "")
+    if not past:
+        return []
+    fp = (fields.get("최초전환가격") or {}).get("value")
+    fl = (fields.get("Refix최소") or {}).get("value")
+    ratio = (fl / fp) if fp and fl else None
+
+    def scale(v, d):
+        k = 1.0
+        for a in acts or []:
+            e = a.get("effective") or ""
+            if a.get("check") is not False and d < e <= vd:
+                k *= a["factor"]
+        return v * k, k
+    notes_ = []
+    base = next((h for h in reversed(past) if h.get("reason_kind") == "dilution"), None)
+    if base and fp:
+        nb, k = scale(base["after"], base["date"])
+        f = fields["최초전환가격"]
+        f.setdefault("issue_value", f["value"])
+        f["value"] = round(nb, 4)
+        f["note"] = (f"{base['date']} '{base['reason'][:40]}' 조정으로 기준 전환가가 {base['after']:,.0f}원이 됨"
+                     + (f" × {k:g}(이후 병합·감자)" if abs(k - 1) > 1e-9 else "")
+                     + f" — 상향 리픽싱 상한·하한 기준. 발행 당시 값 {f['issue_value']:,.0f}원")
+        f.setdefault("evidence", []).append(base["ev_price"])
+        notes_.append("기준 전환가 재설정")
+        if ratio:
+            fields["Refix최소"] = {"value": round(nb * ratio, 4), "evidence": [base["ev_price"]], "conf": "mid",
+                                 "note": f"재설정된 기준 전환가 {nb:,.0f} × {ratio:.0%}"}
+    last_fl = next((h for h in reversed(past) if h.get("floor")), None)
+    if last_fl and (not base or (last_fl["date"] or "") >= (base["date"] or "")):
+        nf, k = scale(last_fl["floor"], last_fl["date"])
+        cur = (fields.get("Refix최소") or {}).get("value")
+        if not cur or abs(nf - cur) > max(1.0, cur * 0.01):
+            fields["Refix최소"] = {"value": round(nf, 4), "evidence": [last_fl["ev_floor"]] if last_fl.get("ev_floor") else [],
+                                 "conf": "high",
+                                 "note": f"{last_fl['date']} 조정 공시의 조정 한도 {last_fl['floor']:,.0f}원"
+                                         + (f" × {k:g}(이후 병합·감자)" if abs(k - 1) > 1e-9 else "")
+                                         + (f" (계산값 {cur:,.0f}원 대신 공시 값)" if cur else "")}
+            notes_.append("하한 = 조정 공시 값")
+    return notes_
 
 
 def price_divisor_after(acts, val_date, today=None):

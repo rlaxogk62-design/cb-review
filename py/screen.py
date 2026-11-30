@@ -226,6 +226,7 @@ def _series_fields(corp, it, items, date, acts):
     hist = dart.history(corp["corp_code"], it["bd_tm"], it["kind"], items, date)
     dart.apply_history(f, hist, date)
     dart.adjust_for_actions(f, acts, dart.kdate(it.get("bddd")), date, hist)
+    dart.rebase_after_dilution(f, hist, acts, date)
     return f
 
 
@@ -503,7 +504,7 @@ def _issue_side(row, f, v, kind, corp, ras, cv, credit, private, mkt_date=None, 
     md = min(iss, mkt_date) if mkt_date else iss
     f0 = copy.deepcopy(f)
     if v.get("최초전환가격"):
-        f0["현조정행사가격"] = {"value": v["최초전환가격"]}
+        f0["현조정행사가격"] = {"value": (f.get("최초전환가격") or {}).get("issue_value") or v["최초전환가격"]}
     f0["잔여총액"] = {"value": v.get("발행총액") or v["잔여총액"]}
     try:
         mk = _stock(ras, corp["stock_code"], md, corp.get("corp_cls"))

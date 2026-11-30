@@ -263,6 +263,7 @@ def load_issue(corp_code, rcept_no, val_date=None, kind=None, key=None):
     except Exception as ex:
         acts, _ = [], warnings.append(f"주식병합·분할 공시를 읽지 못했습니다: {ex}")
     applied = dart.adjust_for_actions(fields, acts, dart.kdate(it.get("bddd")), val_date, hist)
+    dart.rebase_after_dilution(fields, hist, acts, val_date)
     try:
         fa = dart.fin_audit(corp_code, val_date)
     except Exception as ex:
@@ -451,7 +452,7 @@ def implied_for(st):
         raise ValueError("발행일·만기일이 필요합니다.")
     md = min(iss, vd)
     f0 = copy.deepcopy(st["fields"])
-    f0["현조정행사가격"] = {"value": v.get("최초전환가격") or v.get("현조정행사가격")}
+    f0["현조정행사가격"] = {"value": (st["fields"].get("최초전환가격") or {}).get("issue_value") or v.get("최초전환가격") or v.get("현조정행사가격")}
     target = v.get("발행총액") or v.get("잔여총액")
     f0["잔여총액"] = {"value": target}
     notes_ = []
