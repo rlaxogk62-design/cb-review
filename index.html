@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DART 복합금융상품 리뷰 대시보드</title>
-<link rel="stylesheet" href="css/style.css?v=202611301334">
-<link rel="stylesheet" href="css/web.css?v=202611301334">
+<link rel="stylesheet" href="css/style.css?v=202611301340">
+<link rel="stylesheet" href="css/web.css?v=202611301340">
 </head>
 <body>
 <header class="top">
@@ -66,7 +66,8 @@
           <label>변동성(연, 소수 · Temp DT열)<input id="sigma" inputmode="decimal" placeholder="예: 0.7856"></label>
           <label class="wide">변동성 방식<select id="volMethod">
             <option value="temp">Temp S_vol — 최근 180개 수익률 × √(1년 관측일수)</option>
-            <option value="iqr">1년 + 이상치 조정(IQR 1.5배) × √250 — 평가사(KAP) backdata 방식</option></select></label>
+            <option value="iqr">1년 + 이상치 조정(IQR 1.5배) × √250 — 평가사(KAP) backdata 방식</option>
+            <option value="mad">1년 MAD × 1.4826 × √(1년 관측일수) — 중앙값 절대편차, 급등락 영향 적음</option></select></label>
           <label>측정기간 (S_vol C3)<select id="period"><option>1년</option><option>잔여만기</option></select></label>
           <label>측정일수 (S_vol G2)<input type="number" id="window" value="180"></label>
         </div>
@@ -201,8 +202,8 @@
   </div>
 </main>
 <div id="toast" class="toast hidden"></div>
-<script src="js/config.js?v=202611301334"></script>
-<script src="js/web.js?v=202611301334"></script>
-<script src="js/app.js?v=202611301334"></script>
+<script src="js/config.js?v=202611301340"></script>
+<script src="js/web.js?v=202611301340"></script>
+<script src="js/app.js?v=202611301340"></script>
 </body>
 </html>

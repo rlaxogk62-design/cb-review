@@ -86,6 +86,30 @@ def vol_iqr(rows, dday, annual=250):
             "lo": a, "hi": b, "annual": annual}
 
 
+MAD_K = 1.4826
+
+
+def _median(x):
+    s = sorted(x)
+    n = len(s)
+    return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
+
+
+def vol_mad(rows, dday):
+    """MAD(중앙값 절대편차) 방식: 평가기준일 이전 1년 일간 로그수익률의 median(|r − median(r)|) × 1.4826 = 일 변동성,
+    × √(1년 관측일수) (Temp S_vol과 같은 연환산). 급등락일 몇 개에 거의 영향을 받지 않는 추정치."""
+    lo = edate(dday, -12).isoformat()
+    d0 = _d(dday).isoformat()
+    rets = [math.log(a[1] / b[1]) for a, b in zip(rows, rows[1:]) if lo < a[0] <= d0 and a[1] > 0 and b[1] > 0]
+    if len(rets) < 20:
+        raise ValueError("1년 수익률이 부족합니다.")
+    med = _median(rets)
+    mad = _median([abs(x - med) for x in rets])
+    n_year = sum(1 for d, _ in rows if lo < d <= d0)
+    return {"vol": MAD_K * mad * math.sqrt(n_year), "daily": MAD_K * mad, "mad": mad, "median": med, "n": len(rets),
+            "annual": n_year, "k": MAD_K}
+
+
 def stock(code, dday, market=None, period_type="1년", maturity=None, window=180, ras=None):
     """ras: 사내 전용 법인 서버 모듈(ras.py). 주면 먼저 쓰고, 안 되면 야후."""
     errors = []
@@ -107,8 +131,12 @@ def stock(code, dday, market=None, period_type="1년", maturity=None, window=180
                 vi = vol_iqr(rows, dday)
             except Exception:
                 vi = None
+            try:
+                vm = vol_mad(rows, dday)
+            except Exception:
+                vm = None
             return {"price": rows[0][1], "price_date": rows[0][0], "vol": v["vol"], "daily_vol": v["daily"],
-                    "n_returns": v["n_returns"], "n_year": v["n_year"], "vol_iqr": vi, "source": src, "name": name,
+                    "n_returns": v["n_returns"], "n_year": v["n_year"], "vol_iqr": vi, "vol_mad": vm, "source": src, "name": name,
                     "series": rows[:260], "errors": errors}
         except Exception as ex:
             errors.append(f"{label}: {ex}")

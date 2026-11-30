@@ -413,7 +413,7 @@ def peers(codes, val_date, period="1년", maturity=None, window=180):
         try:
             r = market.stock(code, val_date, mk, period, maturity, window, ras=ras)
             rows.append({"code": code, "name": (c or {}).get("corp_name") or r.get("name") or code, "vol": r["vol"],
-                         "vol_iqr": (r.get("vol_iqr") or {}).get("vol"), "n_year": r["n_year"], "price_date": r["price_date"],
+                         "vol_iqr": (r.get("vol_iqr") or {}).get("vol"), "vol_mad": (r.get("vol_mad") or {}).get("vol"), "n_year": r["n_year"], "price_date": r["price_date"],
                          "source": r["source"]})
         except Exception as ex:
             rows.append({"code": code, "name": (c or {}).get("corp_name") or code, "error": str(ex)})
@@ -421,7 +421,9 @@ def peers(codes, val_date, period="1년", maturity=None, window=180):
     avg = sum(x["vol"] for x in ok) / len(ok) if ok else None
     ok2 = [x for x in ok if x.get("vol_iqr")]
     avg2 = sum(x["vol_iqr"] for x in ok2) / len(ok2) if ok2 else None
-    return {"rows": rows, "avg": avg, "avg_iqr": avg2, "n": len(ok)}
+    ok3 = [x for x in ok if x.get("vol_mad")]
+    avg3 = sum(x["vol_mad"] for x in ok3) / len(ok3) if ok3 else None
+    return {"rows": rows, "avg": avg, "avg_iqr": avg2, "avg_mad": avg3, "n": len(ok)}
 
 
 JSON = "application/json; charset=utf-8"

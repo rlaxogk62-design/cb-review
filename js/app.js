@@ -983,17 +983,26 @@ async function loadMarket() {
 function applyVolMethod() {
   const r = st.mkt;
   if (!r) return;
-  const iqr = r.vol_iqr;
-  const useIqr = $('#volMethod').value === 'iqr' && iqr;
-  $('#sigma').value = (useIqr ? iqr.vol : r.vol).toFixed(4);
+  const iqr = r.vol_iqr, mad = r.vol_mad;
+  const m = volMethodOf({ iqr, mad });
+  $('#sigma').value = (m === 'iqr' ? iqr.vol : m === 'mad' ? mad.vol : r.vol).toFixed(4);
   const line = (on, txt) => `<div${on ? ' class="volon"' : ''}>${on ? '▶ ' : ''}${esc(txt)}</div>`;
   $('#marketNote').innerHTML = esc(`${r.price_date} 종가 ${fmt(r.price)}원`)
-    + line(!useIqr, `Temp S_vol: ${(r.vol * 100).toFixed(2)}% = 일 ${(r.daily_vol * 100).toFixed(2)}% × √${r.n_year} (최근 ${r.n_returns}개 일간 로그수익률)`)
-    + (iqr ? line(useIqr, `1년·이상치 조정: ${(iqr.vol * 100).toFixed(2)}% = 일 ${(iqr.daily * 100).toFixed(2)}% × √${iqr.annual} (1년 ${iqr.n}개 중 ${iqr.clipped}개를 ${(iqr.lo * 100).toFixed(2)}% ~ ${(iqr.hi * 100).toFixed(2)}%로 조정)`) : '')
+    + line(m === 'temp', `Temp S_vol: ${(r.vol * 100).toFixed(2)}% = 일 ${(r.daily_vol * 100).toFixed(2)}% × √${r.n_year} (최근 ${r.n_returns}개 일간 로그수익률)`)
+    + (iqr ? line(m === 'iqr', `1년·이상치 조정: ${(iqr.vol * 100).toFixed(2)}% = 일 ${(iqr.daily * 100).toFixed(2)}% × √${iqr.annual} (1년 ${iqr.n}개 중 ${iqr.clipped}개를 ${(iqr.lo * 100).toFixed(2)}% ~ ${(iqr.hi * 100).toFixed(2)}%로 조정)`) : '')
+    + (mad ? line(m === 'mad', `1년 MAD: ${(mad.vol * 100).toFixed(2)}% = MAD ${(mad.mad * 100).toFixed(3)}% × ${mad.k} × √${mad.annual} (1년 ${mad.n}개 일간 로그수익률, 중앙값 ${(mad.median * 100).toFixed(3)}%)`) : '')
     + (r.price_note ? `<div class="warnc">${esc(r.price_note)}</div>` : '')
     + (r.errors.length ? `<div class="muted">참고: ${esc(r.errors.join(' / '))}</div>` : '');
-  st.market.volMethod = useIqr ? '1년·이상치 조정(IQR)' : 'Temp S_vol';
+  st.market.volMethod = VOL_LABEL[m];
 }
+
+const VOL_LABEL = { temp: 'Temp S_vol', iqr: '1년·이상치 조정(IQR)', mad: '1년 MAD×1.4826' };
+/** 고른 변동성 방식 — 그 방식 값이 없으면(1년 수익률 부족 등) Temp S_vol */
+function volMethodOf(has) {
+  const m = $('#volMethod').value;
+  return (m === 'iqr' || m === 'mad') && has[m] ? m : 'temp';
+}
+const pctOr = (v) => (v ? (v * 100).toFixed(2) + '%' : '-');
 
 
 /* ------------------------------------------------------------ 비상장: 최근 투자 단가 · 유사기업 변동성 */
@@ -1015,19 +1024,19 @@ async function loadPeers() {
     const r = await api(`/api/peers?codes=${encodeURIComponent(codes)}&val_date=${measureDate()}&period=${encodeURIComponent($('#period').value)}`
       + `&window=${$('#window').value || 180}&maturity=${mat}`);
     st.peers = r.rows.filter((x) => x.vol).map((x) => ({ code: x.code, name: x.name }));
-    const useIqr = $('#volMethod').value === 'iqr' && r.avg_iqr;
-    const avg = useIqr ? r.avg_iqr : r.avg;
+    const m = volMethodOf({ iqr: r.avg_iqr, mad: r.avg_mad });
+    const avg = { temp: r.avg, iqr: r.avg_iqr, mad: r.avg_mad }[m];
     if (avg) {
       $('#sigma').value = avg.toFixed(4);
       st.market.source = `유사기업 ${r.n}개 평균`;
-      st.market.volMethod = useIqr ? '1년·이상치 조정(IQR)' : 'Temp S_vol';
+      st.market.volMethod = VOL_LABEL[m];
       $('#mktSrc').textContent = `유사기업 ${r.n}개 평균`;
     }
-    $('#peerNote').innerHTML = `<table class="res"><tr><th>유사기업</th><th>코드</th><th>Temp S_vol</th><th>1년·IQR</th></tr>${r.rows.map((x) => (x.vol
-      ? `<tr><td>${esc(x.name)}</td><td>${esc(x.code)}</td><td>${(x.vol * 100).toFixed(2)}%</td><td>${x.vol_iqr ? (x.vol_iqr * 100).toFixed(2) + '%' : '-'}</td></tr>`
-      : `<tr><td>${esc(x.name)}</td><td>${esc(x.code)}</td><td colspan="2" class="warnc">${esc(x.error || '실패')}</td></tr>`)).join('')}
-      <tr class="total"><td>평균 (${r.n}개)</td><td></td><td>${r.avg ? (r.avg * 100).toFixed(2) + '%' : '-'}</td><td>${r.avg_iqr ? (r.avg_iqr * 100).toFixed(2) + '%' : '-'}</td></tr></table>`
-      + `<div class="muted">변동성 칸에는 ${useIqr ? '1년·IQR' : 'Temp S_vol'} 평균을 넣었습니다 (위 '변동성 방식' 선택을 따릅니다). Temp DW proxy1~5(FA~FE)·pcode1~5(FM~FQ)로 내보냅니다.</div>`;
+    $('#peerNote').innerHTML = `<table class="res"><tr><th>유사기업</th><th>코드</th><th>Temp S_vol</th><th>1년·IQR</th><th>1년 MAD</th></tr>${r.rows.map((x) => (x.vol
+      ? `<tr><td>${esc(x.name)}</td><td>${esc(x.code)}</td><td>${(x.vol * 100).toFixed(2)}%</td><td>${pctOr(x.vol_iqr)}</td><td>${pctOr(x.vol_mad)}</td></tr>`
+      : `<tr><td>${esc(x.name)}</td><td>${esc(x.code)}</td><td colspan="3" class="warnc">${esc(x.error || '실패')}</td></tr>`)).join('')}
+      <tr class="total"><td>평균 (${r.n}개)</td><td></td><td>${pctOr(r.avg)}</td><td>${pctOr(r.avg_iqr)}</td><td>${pctOr(r.avg_mad)}</td></tr></table>`
+      + `<div class="muted">변동성 칸에는 ${VOL_LABEL[m]} 평균을 넣었습니다 (위 '변동성 방식' 선택을 따릅니다). Temp DW proxy1~5(FA~FE)·pcode1~5(FM~FQ)로 내보냅니다.</div>`;
     markStale();
   } catch (e) { $('#peerNote').innerHTML = `<span class="warnc">유사기업 변동성을 계산하지 못했습니다: ${esc(e.message)}</span>`; }
   btn.disabled = false;
