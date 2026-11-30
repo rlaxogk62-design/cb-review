@@ -198,7 +198,7 @@ def x_lattice(p, N, S0, u, adj, s0):
 
 def months_per(freq):
     """연 횟수 → 개월 간격. 계약 주기는 정수 개월이라 1.7143(12/7 반올림)처럼 들어와도 7개월로 본다.
-    (Temp에 1.7143을 넣으면 12/1.7143 = 6.99994개월이 돼 CEILING·EDATE에서 한 주기가 밀린다 — FSN 14회)"""
+    (Temp에 1.7143을 넣으면 12/1.7143 = 6.99994개월이 돼 CEILING·EDATE에서 한 주기가 밀린다)"""
     m = 12.0 / float(freq)
     return float(round(m)) if abs(m - round(m)) < 1e-3 else m
 
