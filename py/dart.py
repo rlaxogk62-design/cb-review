@@ -692,7 +692,7 @@ def corporate_actions(corp_code, items=None):
     acts = {}
     for d in items:
         m = re.search(r"주식병합결정|주식분할결정|무상증자결정|감자결정", d["report_nm"])
-        if not m:
+        if not m or re.search(r"종속회사|자회사", d["report_nm"]):
             continue
         try:
             p = plain(d["rcept_no"])
