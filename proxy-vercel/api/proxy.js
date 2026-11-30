@@ -10,7 +10,7 @@
  */
 const DART_APIS = new Set([
   'list.json', 'cvbdIsDecsn.json', 'bdwtIsDecsn.json', 'exbdIsDecsn.json', 'document.xml',
-  'company.json', 'fnlttSinglAcnt.json', 'accnutAdtorNmNdAdtOpinion.json',
+  'company.json', 'fnlttSinglAcnt.json', 'accnutAdtorNmNdAdtOpinion.json', 'stockTotqySttus.json',
 ]);
 const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/;
 

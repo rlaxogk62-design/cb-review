@@ -6,6 +6,7 @@
 """
 import calendar
 import datetime as dt
+import math
 import html
 import io
 import json
@@ -602,7 +603,7 @@ def history(corp_code, bd_tm, kind="CB", items=None, val_date=None):
     out = []
     for d in items:
         nm = d["report_nm"]
-        if not re.search(r"전환가액|행사가액|교환가액|전환청구권행사|신주인수권행사|교환청구권행사|만기전사채취득|사채취득", nm):
+        if not own(nm) or not re.search(r"전환가액|행사가액|교환가액|전환청구권행사|신주인수권행사|교환청구권행사|만기전사채취득|사채취득", nm):
             continue
         if not re.search(word, nm) and "사채취득" not in nm:
             continue
@@ -685,6 +686,14 @@ def apply_history(fields, hist, val_date):
     return fields
 
 
+SUBSIDIARY = re.compile(r"종속회사|자회사")
+
+
+def own(report_nm):
+    """이 회사 자신의 공시인가 (자회사의 감자·전환가 조정·주식선택권 행사 등은 회차·주식 수와 무관)."""
+    return not SUBSIDIARY.search(report_nm or "")
+
+
 def corporate_actions(corp_code, items=None):
     """주식 수가 바뀌는 사건. price_factor = 같은 회사 가치에서 주가가 몇 배가 되는지 (병합 5:1 → 5, 분할 1:5 → 0.2).
     같은 이사회결의일의 정정 공시는 최신 것만 쓴다 (목록이 최신순)."""
@@ -692,7 +701,7 @@ def corporate_actions(corp_code, items=None):
     acts = {}
     for d in items:
         m = re.search(r"주식병합결정|주식분할결정|무상증자결정|감자결정", d["report_nm"])
-        if not m or re.search(r"종속회사|자회사", d["report_nm"]):
+        if not m or not own(d["report_nm"]):
             continue
         try:
             p = plain(d["rcept_no"])
@@ -731,7 +740,56 @@ def corporate_actions(corp_code, items=None):
         acts[key] = {"kind": kind, "board": key[1], "effective": kdate(eff.group(1)) if eff else None,
                      "listing": kdate(lst.group(1)) if lst else None, "factor": factor, "rcept_no": rc,
                      "report_nm": d["report_nm"].strip(), "evidence": evid}
-    return sorted(acts.values(), key=lambda a: a["effective"] or a["listing"] or a["board"] or "")
+    out = sorted(acts.values(), key=lambda a: a["effective"] or a["listing"] or a["board"] or "")
+    for a in out:
+        try:
+            _verify_shares(corp_code, a)
+        except Exception:
+            a["check"] = None
+    return out
+
+
+_REPRT = {3: "11013", 6: "11012", 9: "11014", 12: "11011"}
+_shares_cache = {}
+
+
+def shares_total(corp_code, period_end):
+    """정기보고서 '주식의 총수' — 보통주 발행주식총수 (없으면 합계). 보고서가 아직 없으면 None."""
+    key = (corp_code, period_end)
+    if key not in _shares_cache:
+        j = _json("stockTotqySttus.json", corp_code=corp_code, bsns_year=period_end[:4], reprt_code=_REPRT[int(period_end[5:7])])
+        rows = {r.get("se"): num(r.get("istc_totqy")) for r in (j.get("list") or [])}
+        _shares_cache[key] = rows.get("보통주") or rows.get("합계")
+    return _shares_cache[key]
+
+
+def _quarter_ends(d):
+    """d 직전 분기말(< d)과 d 이후 첫 분기말(≥ d)."""
+    y, m = int(d[:4]), int(d[5:7])
+    q = ((m - 1) // 3 + 1) * 3
+    end = lambda yy, mm: f"{yy}-{mm:02d}-{calendar.monthrange(yy, mm)[1]:02d}"
+    after = end(y, q)
+    pq, py = (q - 3, y) if q > 3 else (12, y - 1)
+    return end(py, pq), after
+
+
+def _verify_shares(corp_code, a):
+    """병합·감자·분할·무상증자가 실제로 이 회사 주식 수를 바꿨는지 정기보고서 발행주식총수로 확인.
+    a["check"]: True(확인) / False(주식 수가 그대로 → 이 회사 사건이 아님 · 반영 안 함) / None(아직 보고서 없음 · 작은 비율)."""
+    a["check"] = None
+    f = a["factor"]
+    eff = a["effective"] or a["listing"]
+    if not eff or 0.67 < f < 1.5:
+        return
+    before, after = _quarter_ends(eff)
+    if after > dt.date.today().isoformat():
+        return
+    s0, s1 = shares_total(corp_code, before), shares_total(corp_code, after)
+    if not (s0 and s1):
+        return
+    a["shares"] = {"before": (before, s0), "after": (after, s1)}
+    seen = math.log(s0 / s1)
+    a["check"] = abs(seen) >= abs(math.log(f)) / 3 and seen * math.log(f) > 0
 
 
 def _fmt_ratio(f):
@@ -743,7 +801,7 @@ def adjust_for_actions(fields, acts, decision_date, val_date, hist):
     (전환가 조정 조항 '합병, 자본의 감소, 주식분할 및 병합 … 그 비율을 고려하여 조정')"""
     vd = val_date or dt.date.today().isoformat()
     dec = decision_date or "0000-00-00"
-    applied = [a for a in acts if (a["effective"] or "") and dec <= a["effective"] <= vd]
+    applied = [a for a in acts if (a["effective"] or "") and dec <= a["effective"] <= vd and a.get("check") is not False]
     scale = 1.0
     for a in applied:
         scale *= a["factor"]
@@ -775,7 +833,7 @@ def adjust_for_actions(fields, acts, decision_date, val_date, hist):
 def price_divisor_after(acts, val_date, today=None):
     """평가기준일 뒤에 상장(권리락)된 병합·분할 → 야후·RAS 주가는 소급조정돼 있으므로 나눌 배율."""
     today = today or dt.date.today().isoformat()
-    after = [a for a in acts if val_date < (a["listing"] or a["effective"] or "9999") <= today]
+    after = [a for a in acts if val_date < (a["listing"] or a["effective"] or "9999") <= today and a.get("check") is not False]
     div = 1.0
     for a in after:
         div *= a["factor"]
@@ -881,7 +939,7 @@ def _reg_alerts(add, issue, issues, f, items, vd):
             "2021.12 이후 하향 리픽싱이 있는 사모 CB는 주가 상승 시 최초 전환가까지 상향 조정이 의무입니다. 원문의 상향 조항을 확인해 있으면 '상하'로 바꿔 평가하고, "
             "없으면 규정 위반 가능성을 감사팀에 알리세요. 평가보고서가 상향을 반영했는지도 보세요.", cat="규제")
 
-    callx = [d for d in items if _iso(d["rcept_dt"]) >= bddd and re.search(r"매수선택권|콜옵션|매도청구권", d["report_nm"])]
+    callx = [d for d in items if _iso(d["rcept_dt"]) >= bddd and own(d["report_nm"]) and re.search(r"매수선택권|콜옵션|매도청구권", d["report_nm"])]
     if callx:
         add("warn", f"Call(매도청구권) 행사자 지정·양도·행사 공시 {len(callx)}건",
             "행사자가 바뀌었거나 일부 행사됐으면 평가보고서의 Call 한도·잔액이 맞는지 확인하세요 (2024.12부터 행사자 지정 공시 의무).",

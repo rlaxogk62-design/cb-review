@@ -11,7 +11,7 @@ import datetime as dt
 import html
 import re
 
-from dart import DATE, _iso, add_months, disclosures, document_xml, ev, kdate, num, parse_rate, plain, rate_text
+from dart import DATE, _iso, add_months, disclosures, document_xml, ev, kdate, num, own, parse_rate, plain, rate_text
 
 REPORT_RE = re.compile(r"(사업보고서|반기보고서|분기보고서|감사보고서)\s*\((\d{4})\.(\d{2})\)")
 _tables_cache = {}
@@ -949,7 +949,7 @@ def rcps_events(items, iss, val_date=None):
     out = []
     for d in items:
         nm = d["report_nm"]
-        if not re.search(r"전환주식의\s*전환가액\s*(?:조정|결정)|전환주식의\s*전환청구권\s*행사|종류주식의\s*보통주식\s*으로\s*전환|"
+        if not own(nm) or not re.search(r"전환주식의\s*전환가액\s*(?:조정|결정)|전환주식의\s*전환청구권\s*행사|종류주식의\s*보통주식\s*으로\s*전환|"
                          r"전환주식\s*매수선택권", nm):
             continue
         rc, date = d["rcept_no"], _iso(d["rcept_dt"])
@@ -1054,7 +1054,7 @@ def so_exercise_blocks(items, val_date=None):
     """주식매수선택권 행사 공시의 차수별 부여·행사 현황 (가장 최근 공시 기준): 부여일·총부여·잔여·행사가·행사기간."""
     vd = val_date or dt.date.today().isoformat()
     for d in items:
-        if not re.search(r"주식매수선택권\s*행사", d["report_nm"]) or _iso(d["rcept_dt"]) > vd:
+        if not re.search(r"주식매수선택권\s*행사", d["report_nm"]) or not own(d["report_nm"]) or _iso(d["rcept_dt"]) > vd:
             continue
         out = _so_blocks(d["rcept_no"], d["report_nm"].strip(), _iso(d["rcept_dt"]))
         if out:

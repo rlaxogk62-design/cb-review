@@ -272,7 +272,14 @@ def load_issue(corp_code, rcept_no, val_date=None, kind=None, key=None):
     for a in acts:
         when = a["listing"] or a["effective"] or a["board"]
         txt = f"{a['kind']} {dart._fmt_ratio(a['factor'])} · 효력 {a['effective'] or '-'} · 상장 {a['listing'] or '-'}"
-        if a in applied:
+        if a.get("check") is False:
+            sh = a.get("shares") or {}
+            (d0, s0), (d1, s1) = sh.get("before", ("", 0)), sh.get("after", ("", 0))
+            al.insert(0, {"level": "warn", "cat": "회차", "title": f"{txt} — 이 회사 주식 수가 그대로라 반영하지 않음",
+                          "why": f"공시대로면 발행주식총수가 {1 / a['factor']:.2g}배가 돼야 하는데 정기보고서 주식 총수는 {d0} {s0:,.0f}주 → {d1} {s1:,.0f}주입니다. "
+                                 "자회사 공시이거나 철회된 결정일 수 있어 전환가·주가에 반영하지 않았습니다. 원문을 확인하세요.",
+                          "items": [{"rcept_no": a["rcept_no"], "date": a["board"], "report_nm": a["report_nm"]}]})
+        elif a in applied:
             al.insert(0, {"level": "warn", "cat": "회차", "title": f"{txt} — 전환가·하한에 반영",
                           "why": f"발행결정 공시 값에 {a['factor']:g}배를 곱했습니다 (전환가 조정 조항: 병합·분할 비율만큼 조정). 최초 전환가·하한·현 전환가를 확인하세요.",
                           "items": [{"rcept_no": a["rcept_no"], "date": a["board"], "report_nm": a["report_nm"]}]})
