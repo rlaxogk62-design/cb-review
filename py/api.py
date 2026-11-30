@@ -543,7 +543,8 @@ def screen_corp(body):
            json.dumps([body.get("rf"), body.get("rd")]) if ras is None else "")
     return screen._memo(key, lambda: screen.value_corp(body["corp"], body["val_date"], body["since"], tuple(body.get("kinds") or ("CB", "BW", "EB")),
                                                        body.get("credit"), cv, bool(body.get("at_issue")), ras,
-                                                       bool(body.get("book"))), ttl=1800)
+                                                       bool(body.get("book"))), ttl=1800,
+                        short=lambda rows: any("수집 중" in (r.get("grade_src") or "") for r in rows))
 
 
 def route(method, path, query="", body=None):

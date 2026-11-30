@@ -16,12 +16,16 @@ import notes
 _MEM = {}
 
 
-def _memo(key, fn, ttl=1800):
+SHORT_TTL = 180
+
+
+def _memo(key, fn, ttl=1800, short=None):
     hit = _MEM.get(key)
-    if hit and time.time() - hit[0] < ttl:
+    now = time.time()
+    if hit and now < hit[0]:
         return hit[1]
     v = fn()
-    _MEM[key] = (time.time(), v)
+    _MEM[key] = (now + (SHORT_TTL if short and short(v) else ttl), v)
     return v
 
 
@@ -78,6 +82,21 @@ def _stock(ras, code, date, cls):
     return _memo(("stock", code, date), lambda: market.stock(code, date, cls, ras=ras), ttl=6 * 3600)
 
 
+CURVE_GRADES = ("AAA", "AA+", "AA0", "AA-", "A+", "A0", "A-", "BBB+", "BBB0", "BBB-", "BB+", "BB0", "BB-", "B+", "B0", "B-", "CCC+")
+
+
+def _curve_grade(g):
+    """나이스 등급 → 곡선이 있는 등급. 'BB' → 'BB0', CCC0 이하(CCC·CC·C·D)는 가장 낮은 곡선 CCC+ (회차 리뷰 탭과 같은 규칙)."""
+    g = (g or "").strip().upper()
+    if g in CURVE_GRADES:
+        return g, False
+    if g + "0" in CURVE_GRADES:
+        return g + "0", False
+    if g.startswith(("CCC", "CC", "C", "D")):
+        return "CCC+", True
+    return None, False
+
+
 def _grade(ras, corp, date, private, mode, fallback):
     """곡선 등급코드와 출처. mode 'nice' = 회사별 나이스 등급(사내), 아니면 일괄 가정."""
     fb = fallback if private else "공모부" + fallback
@@ -86,11 +105,14 @@ def _grade(ras, corp, date, private, mode, fallback):
     try:
         co = _memo(("company", corp["corp_code"]), lambda: dart.company(corp["corp_code"]), ttl=86400)
         city = market.city_from_address(co.get("adres"))
-        n = _memo(("nice", corp["corp_name"], city), lambda: ras.nice_credit(corp["corp_name"], city), ttl=6 * 3600)
+        n = _memo(("nice", corp["corp_name"], city), lambda: ras.nice_credit(corp["corp_name"], city), ttl=6 * 3600,
+                  short=lambda r: r.get("collecting"))
         g = market.grade_asof(n["rows"], date)
         if g and g.get("신용등급"):
-            code = market.curve_code(g["신용등급"], private)
-            return code, f"나이스 {g['신용등급']} ({g.get('평가일자')})"
+            cg, low = _curve_grade(g["신용등급"])
+            if cg:
+                return market.curve_code(cg, private), f"나이스 {g['신용등급']} ({g.get('평가일자')})" + (" · 곡선은 가장 낮은 CCC+" if low else "")
+            return fb, f"나이스 {g['신용등급']}(곡선 없음) → " + fb
         return fb, "나이스 수집 중 → " + fb if n.get("collecting") else "나이스 등급 없음 → " + fb
     except Exception as ex:
         return fb, f"나이스 조회 실패({str(ex)[:30]}) → {fb}"
@@ -308,19 +330,26 @@ def company_spread(corp, items, val_date, ras, cv, fallback="B+"):
 
 
 def _rates(ras, cv, corp, date, private, credit, cs):
-    """곡선 고르기: 나이스 등급(켠 경우, 찾으면) → 회사별 할인율(장부 역산 등급·스프레드 → 주석 할인율) → 일괄 신용 가정."""
+    """곡선 고르기: 나이스 등급(사내 기본, 찾으면) → 회사별 할인율(장부 역산 등급·스프레드 → 주석 할인율) → 일괄 신용 가정.
+    cs: 회사별 할인율 dict 또는 처음 필요할 때 계산하는 함수 (나이스 등급이 있으면 계산하지 않는다)."""
     grade, gsrc = _grade(ras, corp, date, private, credit.get("mode"), credit.get("fallback") or "B+")
-    nice_hit = gsrc.startswith("나이스 ") and "→" not in gsrc
-    if cs and cs.get("grade") and not nice_hit:
+    if gsrc.startswith("나이스 ") and "→" not in gsrc:
+        c = cv.get(date, grade)
+        return c["rf"], c["rd"], grade, gsrc
+    if callable(cs):
+        cs = cs()
+    why = [gsrc.split(" → ")[0]] if "→" in gsrc else []
+    lead = " → ".join(why + [""]) if why else ""
+    if cs and cs.get("grade"):
         g = cs["grade"] if private else "공모부" + cs["grade"]
         c = cv.get(date, g)
-        return c["rf"], c["rd"], g, cs["src"]
+        return c["rf"], c["rd"], g, lead + cs["src"]
     c = cv.get(date, grade)
-    if cs and cs.get("spread") is not None and not nice_hit:
-        return c["rf"], rd_from_spread(c["rf"], cs["spread"]), f"Rf+{cs['spread'] * 100:.1f}%p", cs["src"]
-    if credit.get("company") and not nice_hit:
-        gsrc = ((cs or {}).get("miss") or "장부·주석 할인율 없음") + " → " + gsrc
-    return c["rf"], c["rd"], grade, gsrc
+    if cs and cs.get("spread") is not None:
+        return c["rf"], rd_from_spread(c["rf"], cs["spread"]), f"Rf+{cs['spread'] * 100:.1f}%p", lead + cs["src"]
+    if credit.get("company"):
+        why.append((cs or {}).get("miss") or "장부·주석 할인율 없음")
+    return c["rf"], c["rd"], grade, " → ".join(why + [f"일괄 가정 {grade}"])
 
 
 def _cb_candidates(corp, since):
@@ -356,7 +385,7 @@ def _book_side(row, f, v, kind, corp, items, ras, cv, credit, private, val_date,
             row["notes"].append(f"장부 파생상품부채는 회차 합계만 공시 ({bk['total_derivative'] / 1e8:,.1f}억 · 회차 {len(bk['series_seen'])}개)")
         return
     mk = _stock(ras, corp["stock_code"], per, corp.get("corp_cls"))
-    rf, rd, _, _ = _rates(ras, cv, corp, per, private, credit, cs)
+    rf, rd, _, used = _rates(ras, cv, corp, per, private, credit, cs)
     res = value_state(_state(f, per, kind, mk["price"], mk["vol"], rf, rd))
     calc = res["전체가치"] if kind in ("RCPS", "CPS") else res["전체가치"] - (res.get("일반사채") or 0)
     b = bk["derivative"]
@@ -364,7 +393,8 @@ def _book_side(row, f, v, kind, corp, items, ras, cv, credit, private, val_date,
                 "book_scope": bk.get("scope"), "book_model": bk.get("model")})
     if bk.get("scope") == "회차(단일)":
         row["notes"].append("장부 파생 = 공정가치 서열체계 합계 (공시된 회차가 하나)")
-    if cs and cs.get("how") == "장부 역산" and str(cs.get("bd_tm")) == str(row.get("bd_tm")) and cs.get("period") == per:
+    c0 = (cs() if callable(cs) else cs) if "장부 역산" in used else None
+    if c0 and str(c0.get("bd_tm")) == str(row.get("bd_tm")) and c0.get("period") == per:
         row["notes"].append("이 회차 장부로 할인율을 역산했으므로 장부 차이 ≈ 0 (검증용 아님)")
 
 
@@ -383,12 +413,18 @@ def value_corp(corp, val_date, since, kinds=("CB", "BW", "EB"), credit=None, cur
         for s in _rcps_candidates(corp, since, items):
             cands.append(("rcps", s))
     acts = None
-    cs = None
-    if credit.get("company") and cands:
-        try:
-            cs = company_spread(corp, items, val_date, ras, cv, credit.get("fallback") or "B+")
-        except Exception:
-            cs = None
+    box = {}
+
+    def cs():
+        """회사별 할인율 — 나이스 등급이 없는 회차가 처음 나올 때 한 번만 계산."""
+        if "v" not in box:
+            try:
+                box["v"] = company_spread(corp, items, val_date, ras, cv, credit.get("fallback") or "B+")
+            except Exception:
+                box["v"] = None
+        return box["v"]
+    if not credit.get("company"):
+        cs = None
     for typ, it in cands:
         row = {"corp_code": corp["corp_code"], "corp_name": corp["corp_name"], "stock_code": corp.get("stock_code"),
                "corp_cls": corp.get("corp_cls"), "status": "ok", "notes": []}

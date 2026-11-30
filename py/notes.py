@@ -1165,6 +1165,15 @@ def _unit(vals, face):
     return None
 
 
+def _plaus_unit(v, face):
+    """장부 금액의 단위(원·천원·백만원) 추정: 금액 × 배수 / 권면이 0.3% ~ 150% 안에 드는 배수가 하나뿐이면 그 배수.
+    (두 배수는 1000배 차이라 범위(500배) 안에 둘이 함께 들 수 없다.) 권면을 모르면 1, 못 정하면 None."""
+    if not v or not face:
+        return 1
+    ks = [k for k in (1, 1000, 1e6) if 0.003 <= abs(v) * k / face <= 1.5]
+    return ks[0] if len(ks) == 1 else None
+
+
 def book_values(rc, kind, bd_tm, face):
     """정기보고서 주석에서 회차의 장부 값: 파생상품부채(공정가치), 사채 장부금액(상각후원가), 평가 가정(주가·변동성·할인율).
     회차별 열 표 → 회차 행 → (회차 구분이 없으면) 공정가치 서열체계의 파생상품부채 합계 순으로 찾는다."""
@@ -1207,8 +1216,9 @@ def book_values(rc, kind, bd_tm, face):
             cells = [c["t"] for c in r]
             if out["derivative"] is None and any(re.search(DERIV_RE, x) for x in cells[1:3]):
                 v = next((_amt(x) for x in cells[1:] if _amt(x) is not None), None)
-                if v is not None:
-                    out.update({"derivative": v, "src": "회차 행 (단위 확인)", "scope": "회차"})
+                k = _plaus_unit(v, face) if v is not None else None
+                if k:
+                    out.update({"derivative": v * k, "unit": k, "src": "회차 행" + (" (단위 추정)" if k != 1 else ""), "scope": "회차"})
         if out["bond_book"] is None:
             blk = None
             for r in rows[1:]:
@@ -1247,7 +1257,9 @@ def book_values(rc, kind, bd_tm, face):
                 if re.search(want, lab0):
                     vals = [_amt(c["t"]) for c in r[1:] if _amt(c["t"]) is not None]
                     if vals and out["total_derivative"] is None:
-                        out["total_derivative"] = vals[-1]
+                        k = _plaus_unit(vals[-1], face)
+                        out["total_derivative"] = vals[-1] * (k or 1)
+                        out["total_unit"] = k
             if out["total_derivative"] is not None:
                 break
     for t in T:
@@ -1261,7 +1273,9 @@ def book_values(rc, kind, bd_tm, face):
                         break
     n_series = len(out["series_seen"])
     if out["derivative"] is None and out["total_derivative"] is not None:
-        if n_series <= 1 or pref:
+        if out.get("total_unit") is None:
+            out.update({"src": "공정가치 서열체계 합계 (단위 불명)", "scope": "합계"})
+        elif n_series <= 1 or pref:
             out.update({"derivative": out["total_derivative"], "src": "공정가치 서열체계 합계", "scope": "회차(단일)" if n_series <= 1 else "합계"})
         else:
             out.update({"src": "공정가치 서열체계 합계", "scope": "합계"})

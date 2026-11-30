@@ -368,7 +368,7 @@ async function scRun() {
   const since = new Date(vd); since.setMonth(since.getMonth() - Number($('#scMonths').value));
   const sinceS = since.toISOString().slice(0, 10);
   const base = { val_date: vd, since: sinceS, kinds, at_issue: $('#scIssue').checked, book: $('#scBook').checked,
-    credit: { mode: $('#scNice').checked ? 'nice' : 'fixed', fallback: $('#scGrade').value, company: $('#scCompany').checked } };
+    credit: { mode: !window.CBR_WEB && $('#scNice').checked ? 'nice' : 'fixed', fallback: $('#scGrade').value, company: $('#scCompany').checked } };
   if (window.CBR_WEB) {
     base.rf = scSplit('#scRf'); base.rd = scSplit('#scRd');
     if (base.rf.length < 2 || base.rd.length < 2) { toast('외부 웹은 Rf·Rd 곡선을 붙여넣어야 합니다 (신용 가정 등급의 곡선).', true, 6000); return; }
@@ -399,6 +399,8 @@ async function scRun() {
     };
     await Promise.all(Array.from({ length: window.CBR_WEB ? 1 : 3 }, worker));
     $('#scProg').textContent += sc.stop ? ' — 중지됨' : ' — 완료';
+    const coll = new Set(sc.rows.filter((r) => (r.grade_src || '').includes('수집 중')).map((r) => r.corp_code)).size;
+    if (coll) $('#scProg').textContent += ` · 나이스 수집 중 ${coll}곳 — 3분쯤 뒤 다시 [스크리닝 시작]을 누르면 그 회사만 다시 평가합니다`;
   } catch (e) { toast(e.message, true, 8000); $('#scProg').textContent = ''; }
   sc.running = false;
   $('#scStart').disabled = false; $('#scStop').disabled = true;

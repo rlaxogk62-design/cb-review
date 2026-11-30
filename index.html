@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DART 복합금융상품 리뷰 대시보드</title>
-<link rel="stylesheet" href="css/style.css?v=202611271728">
-<link rel="stylesheet" href="css/web.css?v=202611271728">
+<link rel="stylesheet" href="css/style.css?v=202611301059">
+<link rel="stylesheet" href="css/web.css?v=202611301059">
 </head>
 <body>
 <header class="top">
@@ -179,7 +179,8 @@
     </div>
     <label class="check"><input type="checkbox" id="scCompany" checked> <b>회사별 할인율</b> — 직전 정기보고서 주석의 회차 파생상품부채(회사·외부평가사 장부값)를 보고기간 말 재계산으로 맞추는 등급을 찾아 그 회사 모든 회차에 씀
       (사내: BBB+~CCC+ 곡선 중 가장 가까운 등급, 15% 안에 맞을 때만 · 외부 웹: Rf + 스프레드). 회차별 값이 없으면 주석 할인율 중간값, 그것도 없으면 기본 신용 가정</label>
-    <label class="check" id="scNiceWrap"><input type="checkbox" id="scNice"> 회사별 나이스 등급 사용 — 사내 전용, 등급이 없는 회사는 법인 서버가 나이스에서 새로 수집합니다 (없으면 위 신용 가정)</label>
+    <label class="check" id="scNiceWrap"><input type="checkbox" id="scNice" checked> <b>회사별 나이스 등급</b> (사내) — 먼저 씀. 법인 서버에 등급이 없는 회사는 나이스에서 새로 수집하므로(약 3분)
+      첫 실행에서는 '수집 중'으로 다음 순서(회사별 할인율 → 기본 신용 가정)를 쓰고, 몇 분 뒤 다시 돌리면 반영됩니다</label>
     <label class="check"><input type="checkbox" id="scIssue" checked> 발행시점 이론가치·내재 스프레드 계산 (발행일 주가·변동성·곡선으로 다시 평가 — 회차당 수 초)</label>
     <label class="check"><input type="checkbox" id="scBook" checked> 장부 대조 — 정기보고서 주석의 회차 파생상품부채(공정가치)를 보고기간 말 재계산값과 비교</label>
     <div id="scCurves" class="hidden grid2">
@@ -200,8 +201,8 @@
   </div>
 </main>
 <div id="toast" class="toast hidden"></div>
-<script src="js/config.js?v=202611271728"></script>
-<script src="js/web.js?v=202611271728"></script>
-<script src="js/app.js?v=202611271728"></script>
+<script src="js/config.js?v=202611301059"></script>
+<script src="js/web.js?v=202611301059"></script>
+<script src="js/app.js?v=202611301059"></script>
 </body>
 </html>
