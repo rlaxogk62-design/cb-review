@@ -604,13 +604,21 @@ def _tm_re(bd_tm):
     return rf"(?<![\d,.])0*{re.escape(str(bd_tm))}\s*(?:회차|회)?"
 
 
-X_BASE = (r"조정\s*후\s*최초\s*(?:전환|행사|교환)\s*가[액격]\s*:?\s*([\d,]{2,})",
-          r"최대\s*조정\s*한도\s*(?:\[[^\]]{0,60}\])?\s*:?\s*([\d,]{2,})")
-X_FLOOR = (r"조정\s*후\s*최저\s*(?:전환|행사|교환)\s*가[액격]\s*:?\s*([\d,]{2,})",
+_A = r"(?:전환|행사|교환)\s*가[액격]"
+X_BASE = (r"조정\s*후\s*최초\s*" + _A + r"\s*:?\s*([\d,]{2,})",
+          r"최대\s*조정\s*한도\s*(?:\[[^\]]{0,60}\])?\s*:?\s*([\d,]{2,})",
+          _A + r"\s*최고\s*한도\s*액?\s*:?\s*([\d,]{2,})",
+          r"상향\s*조정\s*한도\s*:?\s*([\d,]{2,})",
+          r"리픽싱\s*상한\s*:?\s*([\d,]{2,})")
+X_FLOOR = (r"조정\s*후\s*최저\s*" + _A + r"\s*:?\s*([\d,]{2,})",
            r"최소\s*조정\s*한도\s*(?:\[[^\]]{0,60}\])?\s*:?\s*([\d,]{2,})",
-           r"조정\s*후\s*최초\s*(?:전환|행사|교환)\s*가[액격]의\s*70\s*%\s*:?\s*([\d,]{2,})",
-           r"(?:최저\s*조정\s*(?:한도|가액)|(?:전환|행사|교환)\s*가액\s*조정\s*한도)\s*:?\s*([\d,]{2,})\s*원",
-           r"최초\s*(?:전환|행사|교환)\s*가[액격]의\s*70\s*%\s*:?\s*([\d,]{2,})")
+           r"조정\s*후\s*최초\s*" + _A + r"의\s*70\s*%\s*:?\s*([\d,]{2,})",
+           _A + r"\s*최저\s*한도\s*액?\s*:?\s*([\d,]{2,})",
+           r"하향\s*조정\s*한도\s*:?\s*([\d,]{2,})",
+           r"최저\s*조정\s*가액\s*한도\s*(?:\([^)]{0,40}\))?\s*:?\s*([\d,]{2,})",
+           r"리픽싱\s*하한\s*:?\s*([\d,]{2,})",
+           r"(?:최저\s*조정\s*(?:한도|가액)|" + _A + r"\s*조정\s*한도)\s*:?\s*(?:액면가\s*)?([\d,]{2,})\s*원",
+           r"최초\s*" + _A + r"의\s*70\s*%\s*:?\s*([\d,]{2,})")
 _POST = re.compile(r"\s*원?\s*\(\s*(?:액병후|액면\s*병합\s*후|병합\s*후|감자\s*후|분할\s*후)\s*:?\s*([\d,]{2,})")
 
 
@@ -621,6 +629,9 @@ def _series_seg(p, bd_tm, rows):
     for i, m in enumerate(ms):
         if m.group(1) == str(bd_tm):
             return p[m.start():ms[i + 1].start() if i + 1 < len(ms) else len(p)]
+    inl = list(re.finditer(rf"(?<![\d,])(?:제\s*)?{re.escape(str(bd_tm))}\s*회차?\s*:\s*[\d,]+\s*원?\s*\(([^)]{{0,120}})\)", p))
+    if inl:
+        return inl[-1].group(1)
     if len(rows) <= 1 or len({(r[1], r[2]) for r in rows}) == 1:
         return p
     return ""
@@ -636,14 +647,18 @@ class _Hit:
 
 
 def _first_match(seg, pats):
-    """패턴 순서대로 첫 값. '조정 전 …' 값은 건너뛴다 (예: '조정전 최초 행사가액의 70% : 808원')."""
+    """패턴 우선순위대로, 한 패턴이 여러 번 나오면 마지막 값(조정 후 값이 뒤에 온다).
+    '조정 전 …' 값은 건너뛴다 (예: '조정전 최초 행사가액의 70% : 808원')."""
     seg = seg or ""
     for pat in pats:
+        hit = None
         for m in re.finditer(pat, seg):
             if re.search(r"조정\s*전\s*$", seg[max(0, m.start() - 8):m.start()]) or not num(m.group(1)):
                 continue
             post = _POST.match(seg, m.end())
-            return _Hit(post.group(1) if post else m.group(1), m.group(0))
+            hit = _Hit(post.group(1) if post else m.group(1), m.group(0))
+        if hit:
+            return hit
     return None
 
 
@@ -758,8 +773,14 @@ def apply_history(fields, hist, val_date):
         return fl.get("market") or fl.get("up") or not any(fl.values())
     mk = next((h for h in past if h["type"] == "refix" and _mk(h)), None)
     if mk and cur_t.get("value") == "일반" and not cur_t.get("no_market_refix"):
-        fields["상하향조정"] = {"value": "하", "evidence": [mk["ev_price"]], "conf": "mid",
-                            "note": f"{mk['date']} 시가하락 조정 공시가 있어 '하' (발행 공시에서 리픽싱 조항을 못 찾음 — 원문 확인)"}
+        fields["상하향조정"] = cur_t = {"value": "하", "evidence": [mk["ev_price"]], "conf": "mid",
+                                    "note": f"{mk['date']} 시가하락 조정 공시가 있어 '하' (발행 공시에서 리픽싱 조항을 못 찾음 — 원문 확인)"}
+    up = next((h for h in past if h["type"] == "refix" and (h.get("flags") or {}).get("up") and h.get("before")
+               and h["after"] > h["before"] + 0.5), None)
+    if up and cur_t.get("value") == "하":
+        fields["상하향조정"] = {"value": "상하", "evidence": [up["ev_price"]], "conf": "high",
+                            "note": f"{up['date']} 시가상승 상향 조정 공시({up['before']:,.0f} → {up['after']:,.0f}원)가 있어 '상하' "
+                                    "(발행 공시에서 상향 조항을 못 찾음 — 원문 확인)"}
     bal = next((h for h in past if h.get("balance") is not None), None)
     if bal:
         what = {"refix": "조정 공시의 미전환 잔액", "conversion": "전환청구 공시의 신고일 현재 미전환 잔액",
@@ -940,6 +961,15 @@ def reconcile_terms(fields, hist, acts, price_date, val_date):
             floor = floor * uh / u_cur if floor else floor
             u_cur = uh
         fl = h.get("flags") or {}
+        if prev_after and h.get("before") and not fl.get("capital"):
+            exp = prev_after * u_cur / u_prev
+            if abs(h["before"] - exp) > max(1.0, 0.003 * h["before"]):
+                g = h["before"] / exp
+                if refix and 0.9 <= g < 1 and not (h.get("base") or h.get("floor")):
+                    base = base * g if base else base
+                    floor = floor * g if floor else floor
+                    base_note.append(f"{h['date']} 공시 없이 반영된 조정 추정 × {g:.4f}")
+                gaps.append(f"{h['date']} 조정 전 {h['before']:,.0f}원 ≠ 직전 조정 후 {exp:,.0f}원")
         if refix and fl.get("dilution") and h.get("before") and h["after"] < h["before"] - 0.5 and not h.get("base"):
             if fl.get("market") or fl.get("up"):
                 warns.append(f"{h['date']} 조정은 증자·발행 조정과 시가 조정이 한 공시에 섞여 있어 기준(최초) 전환가·하한을 나눠 계산할 수 없습니다"
@@ -968,10 +998,6 @@ def reconcile_terms(fields, hist, acts, price_date, val_date):
             else:
                 floor_note.append(f"{h['date']} 공시 하한 {h['floor']:,.0f}원 (계산값 유지)")
             floor_ev.append(h.get("ev_floor"))
-        if prev_after and h.get("before") and not fl.get("capital"):
-            exp = prev_after * u_cur / u_prev
-            if abs(h["before"] - exp) > max(1.0, 0.003 * h["before"]):
-                gaps.append(f"{h['date']} 조정 전 {h['before']:,.0f}원 ≠ 직전 조정 후 {exp:,.0f}원")
         prev_after, u_prev = h["after"], u_cur
 
     cur = chain[-1]["after"] if chain else f_cur.get("value")
