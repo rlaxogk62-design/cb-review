@@ -262,14 +262,15 @@ def load_issue(corp_code, rcept_no, val_date=None, kind=None, key=None):
         acts = dart.corporate_actions(corp_code, items)
     except Exception as ex:
         acts, _ = [], warnings.append(f"주식병합·분할 공시를 읽지 못했습니다: {ex}")
-    applied = dart.adjust_for_actions(fields, acts, dart.kdate(it.get("bddd")), val_date, hist)
-    dart.rebase_after_dilution(fields, hist, acts, val_date)
+    applied, term_warns = dart.reconcile_terms(fields, hist, acts, dart.price_set_date(it), val_date)
     try:
         fa = dart.fin_audit(corp_code, val_date)
     except Exception as ex:
         fa, _ = {}, warnings.append(f"재무·감사 정보를 읽지 못했습니다: {ex}")
     al, summary = dart.alerts(corp_code, fields, items, val_date, hist, fa, it["kind"], issue=it, issues=issues)
     vd = val_date or dt.date.today().isoformat()
+    for w in term_warns:
+        al.insert(0, {"level": "warn", "cat": "회차", "title": "전환가 기준·하한 확인 필요", "why": w, "items": []})
     for a in acts:
         when = a["listing"] or a["effective"] or a["board"]
         txt = f"{a['kind']} {dart._fmt_ratio(a['factor'])} · 효력 {a['effective'] or '-'} · 상장 {a['listing'] or '-'}"

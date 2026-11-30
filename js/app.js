@@ -559,6 +559,7 @@ function shown(type, v) {
   if (v == null) return '';
   if (type === 'pct') return +(Number(v) * 100).toFixed(4);
   if (type === 'money') return fmt(v, Number.isInteger(Number(v)) ? 0 : 2);
+  if (type === 'num' && v !== '' && isFinite(v) && !Number.isInteger(Number(v))) return +Number(v).toFixed(6);   // 12/7 등: 값은 그대로, 표시만 6자리
   return v;
 }
 function parsed(type, s) {

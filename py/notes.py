@@ -869,7 +869,7 @@ def call_terms(text, rc):
             out["Call말일"] = (kdate(mr.group(2)), None)
     mf = re.search(r"매\s*(\d+)\s*개월", text)
     if mf:
-        out["Call연회수"] = (round(12 / int(mf.group(1)), 4), ev(rc, "매도청구권", mf.group(0)))
+        out["Call연회수"] = (12 / int(mf.group(1)), ev(rc, "매도청구권", mf.group(0)))
     mp = re.search(r"(?:매매대금|행사금액|매도청구\s*수익률)[^.]{0,200}?((?:분기\s*단위|\d+\s*개월\s*단위)?\s*연\s*(?:복리|단리)\s*[\d.]+\s*%|[\d.]+\s*%\s*\(\s*연\s*(?:복리|단리)\s*\))", text)
     if mp:
         t = mp.group(1).replace("분기단위", "3개월 단위").replace("분기 단위", "3개월 단위")
@@ -1029,7 +1029,7 @@ def apply_rcps_events(f, evs, val_date=None):
                             "conf": "high", "note": f"최초 전환가 {first:,.0f} × {mp.group(1)}%"}
         if mm:
             n = int(mm.group(1))
-            f["전환가조정연회수"] = {"value": round(12 / n, 4), "evidence": [ev(rf["rcept_no"], "조정근거", mm.group(0))], "conf": "high",
+            f["전환가조정연회수"] = {"value": 12 / n, "evidence": [ev(rf["rcept_no"], "조정근거", mm.group(0))], "conf": "high",
                               "note": f"매 {n}개월 조정"}
             iss = (f.get("발행일") or {}).get("value")
             if iss:

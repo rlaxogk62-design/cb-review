@@ -225,8 +225,7 @@ def _series_fields(corp, it, items, date, acts):
     f = dart.parse_cb(it["raw"], it["kind"])
     hist = dart.history(corp["corp_code"], it["bd_tm"], it["kind"], items, date)
     dart.apply_history(f, hist, date)
-    dart.adjust_for_actions(f, acts, dart.kdate(it.get("bddd")), date, hist)
-    dart.rebase_after_dilution(f, hist, acts, date)
+    dart.reconcile_terms(f, hist, acts, dart.price_set_date(it), date)
     return f
 
 

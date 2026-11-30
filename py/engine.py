@@ -144,7 +144,7 @@ def refix_schedule(p, N, spy, val):
     """조정초step과 단계별 조정일 여부. Temp Input!C31·C33, X!D6~D8·F7·17~18행을 그대로 따른다.
     전환가격조정시작일이 비어 있으면 Temp처럼 엑셀 날짜 0(1900-01-00 = 1899-12-31)을 기준으로 삼는다."""
     freq = float(p.get("refix_freq") or 12)
-    m_step = 12.0 / freq
+    m_step = months_per(freq)
     anchor = _d(p["refix_start"]) if p.get("refix_start") else dt.date(1899, 12, 31)
     if val >= anchor:
         k = math.ceil((datedif_m(anchor, val) + 1) / m_step - 1e-12) * m_step
@@ -196,6 +196,13 @@ def x_lattice(p, N, S0, u, adj, s0):
     return X
 
 
+def months_per(freq):
+    """연 횟수 → 개월 간격. 계약 주기는 정수 개월이라 1.7143(12/7 반올림)처럼 들어와도 7개월로 본다.
+    (Temp에 1.7143을 넣으면 12/1.7143 = 6.99994개월이 돼 CEILING·EDATE에서 한 주기가 밀린다 — FSN 14회)"""
+    m = 12.0 / float(freq)
+    return float(round(m)) if abs(m - round(m)) < 1e-3 else m
+
+
 def excel_ceiling(x, sig):
     """엑셀 CEILING(x, sig) (양수)."""
     return math.ceil(x / sig - 1e-12) * sig
@@ -216,7 +223,7 @@ def temp_put_steps(p, N, spy, val):
     if start >= val:
         first = start
     else:
-        first = add_months(start, int(excel_ceiling(datedif_m(start, val) + 0.1, 12.0 / freq) + 1e-9))
+        first = add_months(start, int(excel_ceiling(datedif_m(start, val) + 0.1, months_per(freq)) + 1e-9))
     if first > end:
         return []
     gap = 1.0 if p.get("put_every_step") else spy / freq
@@ -302,7 +309,7 @@ def lattice(p, use_put, use_conv, use_call, record=None):
             if r:
                 out[s] = F * float(r) + coupon[s]
             else:
-                d = add_months(start, int(round(k * 12.0 / freq)))
+                d = add_months(start, int(round(k * months_per(freq))))
                 tau = years_between(issue, d)
                 ratio = trunc6(ratio_for(y, comp, tau, 1))
                 out[s] = accreted(F, ratio, tau, c, cf, y, comp, 1) + coupon[s]
