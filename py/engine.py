@@ -148,7 +148,7 @@ def refix_schedule(p, N, spy, val):
     anchor = _d(p["refix_start"]) if p.get("refix_start") else dt.date(1899, 12, 31)
     if val >= anchor:
         k = math.ceil((datedif_m(anchor, val) + 1) / m_step - 1e-12) * m_step
-        first = add_months(anchor, int(round(k)))
+        first = add_months(anchor, int(k + 1e-9))
     else:
         first = anchor
     s0 = max(xround((first - val).days / 365 * spy), 1) + int(p.get("refix_adjust") or 0)
@@ -196,6 +196,44 @@ def x_lattice(p, N, S0, u, adj, s0):
     return X
 
 
+def excel_ceiling(x, sig):
+    """엑셀 CEILING(x, sig) (양수)."""
+    return math.ceil(x / sig - 1e-12) * sig
+
+
+def temp_put_steps(p, N, spy, val):
+    """Temp Input 시트 Put 열 그대로 — [(step, 상환율 표 순번 0부터)].
+    G5  Put초일   = IF(Put_start>=평가기준일, Put_start, EDATE(Put_start, CEILING(DATEDIF(Put_start,평가기준일,"m")+0.1, 12/연회수)))
+                    → 평가기준일 당일 행사분은 빠진다
+    G8  Put간격   = 연간step/연회수 (L2='y'면 1)
+    G11 Put초step = ROUND((Put초일−평가기준일)/365×연간step) (0이면 ROUND(연간step/연회수))
+    G12 Put말step = MAX(ROUND((Put말일−평가기준일)/365×연간step), 0)
+    F14 = Put초step (Put초일 ≤ Put말일일 때), F15~ = ROUND(Put초step + Put간격×L) (말step 넘으면 내림, 내림도 넘으면 끝)
+    G14 = Put_Table의 (L + IF(Put_start>평가기준일, 0, Put초step/ROUND(Put간격) + ROUND((평가기준일−Put_start)/365×연회수)))번째"""
+    start = _d(p["put_start"])
+    end = _d(p.get("put_end") or p["maturity"])
+    freq = float(p.get("put_freq") or 12)
+    if start >= val:
+        first = start
+    else:
+        first = add_months(start, int(excel_ceiling(datedif_m(start, val) + 0.1, 12.0 / freq) + 1e-9))
+    if first > end:
+        return []
+    gap = 1.0 if p.get("put_every_step") else spy / freq
+    s1 = xround((first - val).days / 365 * spy)
+    if s1 == 0:
+        s1 = xround(spy / freq)
+    s_end = max(xround((end - val).days / 365 * spy), 0)
+    off = 0.0 if start > val else s1 / xround(gap) + xround((val - start).days / 365 * freq)
+    out = [(s1, int(off + 1e-9))]
+    for L in range(1, 2000):
+        x = s1 + gap * L
+        if math.floor(x + 1e-9) > s_end:
+            break
+        out.append((xround(math.floor(x + 1e-9) if x > s_end else x), int(L + off + 1e-9)))
+    return [(s, k) for s, k in out if 0 <= s <= N]
+
+
 def refix_on(p):
     """Temp Input!Q18: 상하향이 '일반'이 아니고 '공모'가 들어가지 않으며 최저행사가가 숫자일 때만 리픽싱."""
     t = str(p.get("refix_type") or "일반")
@@ -225,7 +263,7 @@ def lattice(p, use_put, use_conv, use_call, record=None):
     rd = [fwd(zd, i) for i in range(N)]
     sig = float(p["sigma"])
     if temp_grid:
-        u = round(math.exp(round(sig * math.sqrt(dtt), 5)), 5)
+        u = round(math.exp(round(sig * math.sqrt(dtt), 9)), 9)
     else:
         u = math.exp(sig * math.sqrt(dtt))
     dn = 1 / u
@@ -247,7 +285,32 @@ def lattice(p, use_put, use_conv, use_call, record=None):
             if i is not None and d > val:
                 coupon[i] += F * c / cf
 
+    def temp_put_prices():
+        """Temp 방식 Put: 행사 step은 temp_put_steps, 상환율은 표(공시 일정표 = Temp Put_Table p1~)의 순번.
+        표가 없으면 그 순번의 행사일(Put_start + 순번×12/연회수개월)까지 YTP로 계산 (Temp DW Put_Table과 같은 값)."""
+        sched = p.get("put_schedule")
+        tbl = [float(r) if r else None for _, r in sched] if sched else (p.get("put_table") or [])
+        y = float(p.get("ytp") or 0)
+        comp = p.get("ytp_comp") or "연복리"
+        freq = float(p.get("put_freq") or 12)
+        start = _d(p["put_start"])
+        out = {}
+        for s, k in temp_put_steps(p, N, spy, val):
+            r = tbl[k] if k < len(tbl) else None
+            if sched and r is None:
+                continue
+            if r:
+                out[s] = F * float(r) + coupon[s]
+            else:
+                d = add_months(start, int(round(k * 12.0 / freq)))
+                tau = years_between(issue, d)
+                ratio = trunc6(ratio_for(y, comp, tau, 1))
+                out[s] = accreted(F, ratio, tau, c, cf, y, comp, 1) + coupon[s]
+        return out
+
     def exercise_prices(kind):
+        if kind == "put" and temp_grid and p.get("put_mode", "temp") == "temp" and p.get("put_start"):
+            return temp_put_prices()
         sched = p.get(f"{kind}_schedule")
         y = float(p.get("ytp" if kind == "put" else "ytc") or 0)
         comp = p.get("ytp_comp" if kind == "put" else "ytc_comp") or "연복리"

@@ -381,7 +381,8 @@ def engine_params(st):
         coupon=f.get("표면이자율") or 0, coupon_freq=f.get("연간이자지급횟수") or 1,
         ytm=f.get("만기이자율") or 0, ytm_comp=f.get("상환활증방식") or "연복리", redem_ratio=f.get("RedemR"),
         conv_price=f["현조정행사가격"], conv_start=f.get("전환초일") or f["발행일"], conv_end=f.get("전환말일"),
-        put_start=(max(f["Put초일"], f["배당가능초일"]) if f.get("Put초일") and f.get("배당가능초일") else f.get("Put초일")),
+        put_start=(max(f["Put초일"], f["배당가능초일"]) if f.get("Put초일") and f.get("배당가능초일") else
+                   f.get("Put초일") or ((f.get("Put일정") or [[None]])[0][0])),
         put_end=f.get("Put말일"), put_freq=f.get("Put연회수") or 12,
         put_schedule=f.get("Put일정") if m.get("use_tables", True) else None,
         ytp=f.get("YTP") or 0, ytp_comp=f.get("YTP복리") or "연복리",
