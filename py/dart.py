@@ -312,20 +312,75 @@ def sections_at(p):
     'Put Option'·'조기상환청구권(Put Option)' 머리부터 다음 Call 머리(최대 3,500자)까지가 Put 구간이고, Call도 같다.
     '※ 세부내용은 ... 참고' 같은 안내 문장(소문자 option)은 머리로 보지 않는다."""
     heads = []
-    for mm in re.finditer(r"Put Option|조기상환청구권에\s*관한", p):
+    for mm in re.finditer(r"Put Option|(?:조기상환\s*청구권|풋\s*옵션)\s*(?:\((?![^)]*Call)[^)]{0,20}\))?\s*에\s*관한"
+                          r"|Put\s*option\s*에\s*관한\s*사항", p):
         heads.append((mm.start(), "put"))
-    for mm in re.finditer(r"Call Option|매도청구권에\s*관한", p):
+    for mm in re.finditer(r"Call Option|(?:(?:매도|중도상환)\s*청구권|콜\s*옵션)\s*(?:\((?![^)]*Put)[^)]{0,20}\))?\s*에\s*관한"
+                          r"|Call\s*option\s*에\s*관한\s*사항", p):
         heads.append((mm.start(), "call"))
+    for kind, word in (("put", r"조기\s*상환\s*청구권"), ("call", r"(?:매도|중도상환)\s*청구권")):
+        if any(k == kind for _, k in heads):
+            continue
+        for mm in re.finditer(word, p):
+            cut = [x.end() for x in re.finditer(r"다\.\s|\.\s", p[max(0, mm.start() - 300):mm.start()])]
+            q = max(0, mm.start() - 300) + cut[-1] if cut else mm.start()
+            sent = re.split(r"다\.\s|\.\s", p[q:mm.end() + 300], maxsplit=1)[0]
+            if kind == "put" and (re.search(r"발행\s*회사의?\s*조기\s*상환", sent) or not re.search(r"사채\s*권자|Put", sent, re.I)):
+                continue
+            heads.append((q, kind))
+            break
+    heads = [h for h in heads if not _NO_OPT.search(re.split(r"(?<=다)\.\s|\.\s", p[h[0]:h[0] + 160], maxsplit=1)[0])]
     heads.sort()
     puts, calls = [], []
     for k, (pos, kind) in enumerate(heads):
         nxt = next((q for q, kd in heads[k + 1:] if kd != kind and q > pos + 30), None)
         end = min(nxt if nxt is not None else len(p), pos + 3500)
-        stop = re.search(r"\s(?:다|라)\.\s|\s\d{2}\.\s[가-힣]|\[발행회사의", p[pos + 20:end])
-        if stop:
+        same = _SUB_PUT if kind == "put" else _SUB_CALL
+        for stop in re.finditer(r"\s(?:다|라)\.\s|\s\d{2}\.\s[가-힣]|\[발행회사의", p[pos + 20:end]):
+            if re.match(r"\s(?:다|라)\.\s", stop.group(0)) and same.match(p, pos + 20 + stop.end()):
+                continue
             end = pos + 20 + stop.start()
+            break
         (puts if kind == "put" else calls).append((pos, p[pos:end]))
     return puts, calls
+
+
+_NO_OPT = re.compile(r"(?:청구권|옵션|Op\w*on)\s*(?:\([^)]{0,20}\))?\s*(?:등\s*옵션에\s*관한\s*사항)?\s*(?:은|는|이)\s*(?:해당\s*사항\s*)?없"
+                     r"|에\s*관한\s*사항\s*(?:은|:)?\s*(?:해당\s*사항\s*없|없음|미해당)", re.I)
+_PUT_KW = re.compile(r"조기\s*상환|Put|풋\s*옵션", re.I)
+_CALL_KW = re.compile(r"매도\s*청구|매매\s*(?:일|대금|완결)|매수\s*(?:대금|일|청구)|중도\s*상환|콜\s*옵션|Call", re.I)
+
+
+def table_runs(p):
+    """원문 전체의 일정표 덩어리 → [(시작 위치, 'put'|'call'|None, 표)]. 종류는 표 바로 앞 200자 표머리에서 표에 가장 가까운
+    옵션 낱말로 정한다 ('구분 조기상환 청구기간 조기상환일 조기상환율' → put, '매도청구권 행사기간 매매일 수익율' → call).
+    구간 나누기로 표를 못 찾았을 때 쓴다 (표가 '※ 조기상환기일 및 조기상환율' 같은 소제목 아래나 머리에서 먼 곳에 있는 경우)."""
+    rows = sorted(list(TABLE_ROW.finditer(p)) + list(TABLE_ROW_LOOSE.finditer(p)), key=lambda m: m.start())
+    groups, cur = [], []
+    for m in rows:
+        if cur and m.start() - cur[-1].end() > 250:
+            groups.append(cur)
+            cur = []
+        cur.append(m)
+    if cur:
+        groups.append(cur)
+    out = []
+    for g in groups:
+        s, e = g[0].start(), g[-1].end() + 5
+        t = exercise_table(p[s:e])
+        if len(t) < 2:
+            t = exercise_table(p[s:e], loose=True)
+        if len(t) < 2:
+            continue
+        head = p[max(0, s - 200):s]
+        lp = max((m.end() for m in _PUT_KW.finditer(head)), default=-1)
+        lc = max((m.end() for m in _CALL_KW.finditer(head)), default=-1)
+        out.append((s, "put" if lp > lc else "call" if lc > lp else None, t))
+    return out
+
+
+_SUB_PUT = re.compile(r"[^.。]{0,12}?(?:조기\s*상환|Put|풋\s*옵션)")
+_SUB_CALL = re.compile(r"[^.。]{0,12}?(?:매도\s*청구|중도\s*상환|Call|콜\s*옵션|매수\s*청구|매매\s*대금|매수\s*대금)")
 
 
 def sections(p):
@@ -491,12 +546,27 @@ def parse_cb(raw, kind="CB"):
                     return (mm_, sec) if with_sec else mm_
         return (None, None) if with_sec else None
 
+    runs = []
+
+    def run_table(kind_, lo=None, hi=None):
+        if not runs:
+            runs.append(table_runs(p))
+        lo = lo or f["발행일"]["value"]
+        hi = hi or f["만기일"]["value"]
+        pad = lambda d, k: (dt.date.fromisoformat(d) + dt.timedelta(days=k)).isoformat()
+        ok = [(s, t) for s, kd, t in runs[0] if kd == kind_
+              and (not lo or t[0][0] >= pad(lo, -31)) and (not hi or t[-1][0] <= pad(hi, 31))]
+        cand = ([x for x in ok if x[0] >= b0] if fixed else []) or ok
+        return max(cand, key=lambda x: len(x[1]))[1] if cand else []
+
     put_rule = rf"{DATE}[^.]{{0,40}}?이후\s*매\s*(\d+)\s*개월"
     ptab = pick_table(bputs)
     m = first_rule(bputs, put_rule)
     if fixed and not ptab and not m:
         ptab = pick_table(puts)
         m = first_rule(puts, put_rule)
+    if not ptab and (puts or re.search(r"조기\s*상환", p)):
+        ptab = run_table("put")
     if ptab:
         lab = "조기상환율"
         put("Put초일", ptab[0][0], ev(rc, lab, ptab[0][2]))
@@ -555,10 +625,13 @@ def parse_cb(raw, kind="CB"):
         def call_dates(secs, qs):
             ct, ts = pick_table(secs, with_sec=True)
             order = sorted(secs, key=len, reverse=True) + [p[q:q + 2500] for q in qs]
-            not_call = r"전환\s*청구|교환\s*청구|전환\s*기간|교환\s*기간|신주인수권\s*행사\s*기간"
+            not_call = r"전환\s*청구|교환\s*청구|전환\s*기간|교환\s*기간|신주인수권\s*행사\s*기간|마지막"
             mr, ms = first_rule(order, r1, with_sec=True, bad=not_call)
             if not mr:
                 mr, ms = first_rule(order, r2, with_sec=True, bad=not_call)
+            if not mr:
+                mr, ms = first_rule(order, rf"{DATE}\s*\)?\s*(?:으로|로)?\s*부터[^.]{{0,40}}?까지\s*\(?\s*{DATE}",
+                                    with_sec=True, bad=not_call)
             return ct, ts, mr, (ms if ms in secs else None)
 
         body = fixed
@@ -567,6 +640,8 @@ def parse_cb(raw, kind="CB"):
         if fixed and not ctab and not mm:
             body, heads_b = False, heads_c
             ctab, tsec, mm, msec = call_dates(calls, heads_c)
+        if not ctab:
+            ctab = run_table("call")
         cwins = [p[q:q + 2500] for q in heads_b]
         cands = ([x for x in (tsec, msec) if x] + sorted(bcalls, key=len, reverse=True)) if body else []
         cands.append(max(calls, key=len))
@@ -592,6 +667,9 @@ def parse_cb(raw, kind="CB"):
         elif m:
             put("Call초일", kdate(m.group(1)), ev(rc, "Call Option", m.group(1)))
             put("Call말일", kdate(m.group(1)), ev(rc, "Call Option", m.group(1)), note="행사일이 하루로 보입니다.", conf="mid")
+        else:
+            put("Call초일", None, None, note="매도청구권(Call) 조항은 있는데 행사 시작일을 찾지 못했습니다 "
+                                            "('발행일로부터 N개월이 되는 날' 등). 원문을 확인하세요.", conf="low")
         mf = re.search(r"매\s*(\d+)\s*개월", csl) or re.search(r"매\s*(\d+)\s*개월", cs)
         cgap = round(months_between(ctab[0][0], ctab[1][0])) if len(ctab) > 1 else 0
         if mf and int(mf.group(1)) > 0:
