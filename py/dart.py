@@ -261,7 +261,10 @@ def cb_list(corp_code):
     for kind, path in (("CB", "cvbdIsDecsn.json"), ("BW", "bdwtIsDecsn.json"), ("EB", "exbdIsDecsn.json")):
         try:
             j = _json(path, corp_code=corp_code, bgn_de="20150101", end_de=dt.date.today().strftime("%Y%m%d"))
-        except Exception:
+        except Exception as ex:
+            if re.search(r":\s*0(?:20|10|11|12)\b|사용한도|인증키", str(ex)):
+                raise RuntimeError("DART 조회가 막혔습니다 — " + str(ex).split(": ", 1)[-1]
+                                   + (" (하루 호출 한도는 자정에 풀립니다)" if "사용한도" in str(ex) else "")) from None
             continue
         for r in j.get("list", []) or []:
             out.append({"kind": kind, "rcept_no": r["rcept_no"], "bd_tm": (r.get("bd_tm") or "").strip(),
