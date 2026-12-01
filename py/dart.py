@@ -25,22 +25,52 @@ API = "https://opendart.fss.or.kr/api"
 DATE = r"(\d{4}\s*[-.]\s*\d{1,2}\s*[-.]\s*\d{1,2}|\d{4}\s*년\s*\d{1,2}\s*월\s*\d{1,2}\s*일?)"
 
 
-def api_key():
-    k = os.environ.get("DART_API_KEY")
-    if k:
-        return k.strip()
+def api_keys():
+    """DART 인증키 목록 (앞의 것부터 쓴다): 환경변수 DART_API_KEY·DART_API_KEY2·DART_API_KEY3, 그다음 .env의
+    DART_API_KEY·DART_API_KEY2… 줄 순서. 두 번째부터는 여유 키 — 앞 키가 하루 호출 한도(020)에 걸리면 쓴다."""
+    keys = []
+    for n in ("DART_API_KEY", "DART_API_KEY2", "DART_API_KEY3"):
+        v = (os.environ.get(n) or "").strip()
+        if v and v not in keys:
+            keys.append(v)
     p = os.path.join(ROOT, ".env")
     if os.path.exists(p):
         for line in open(p, encoding="utf-8"):
-            if line.startswith("DART_API_KEY="):
-                return line.split("=", 1)[1].strip()
-    raise RuntimeError(".env 파일에 DART_API_KEY가 없습니다.")
+            m = re.match(r"\s*DART_API_KEY\d*\s*=\s*(\S+)", line)
+            if m and m.group(1) not in keys:
+                keys.append(m.group(1))
+    if not keys:
+        raise RuntimeError(".env 파일에 DART_API_KEY가 없습니다.")
+    return keys
+
+
+_KST = dt.timezone(dt.timedelta(hours=9))
+_LIMIT = re.compile(rb'"status"\s*:\s*"020"|<status>\s*020\s*</status>')
+_spent = {}
+
+
+def _key_order():
+    today = dt.datetime.now(_KST).date().isoformat()
+    ks = api_keys()
+    return [k for k in ks if _spent.get(k) != today] or ks
+
+
+def api_key():
+    """지금 먼저 쓸 키 (그날 한도에 걸린 키는 건너뛴다)."""
+    return _key_order()[0]
 
 
 def _get(path, **params):
-    params["crtfc_key"] = api_key()
-    r = requests.get(f"{API}/{path}", params=params, timeout=60)
-    r.raise_for_status()
+    order = _key_order()
+    for i, k in enumerate(order):
+        params["crtfc_key"] = k
+        r = requests.get(f"{API}/{path}", params=params, timeout=60)
+        r.raise_for_status()
+        if _LIMIT.search(r.content[:300]):
+            _spent[k] = dt.datetime.now(_KST).date().isoformat()
+            if i + 1 < len(order):
+                continue
+        return r
     return r
 
 
@@ -263,8 +293,10 @@ def cb_list(corp_code):
             j = _json(path, corp_code=corp_code, bgn_de="20150101", end_de=dt.date.today().strftime("%Y%m%d"))
         except Exception as ex:
             if re.search(r":\s*0(?:20|10|11|12)\b|사용한도|인증키", str(ex)):
+                n = len(api_keys())
                 raise RuntimeError("DART 조회가 막혔습니다 — " + str(ex).split(": ", 1)[-1]
-                                   + (" (하루 호출 한도는 자정에 풀립니다)" if "사용한도" in str(ex) else "")) from None
+                                   + ((f" (여유 키까지 키 {n}개 모두. " if n > 1 else " (") + "하루 호출 한도는 자정에 풀립니다)"
+                                      if "사용한도" in str(ex) else "")) from None
             continue
         for r in j.get("list", []) or []:
             out.append({"kind": kind, "rcept_no": r["rcept_no"], "bd_tm": (r.get("bd_tm") or "").strip(),
