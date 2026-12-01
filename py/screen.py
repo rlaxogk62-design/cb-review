@@ -281,10 +281,22 @@ def company_spread(corp, items, val_date, ras, cv, fallback="B+"):
                                 src=f"장부 역산 {best[0]} ({tag} {how} {b / 1e8:,.1f}억 · {per} 재계산 {best[1]:+.1%}"
                                     + (" · 찾는 범위 끝 등급 — 실제는 더 " + ("높을" if best[0] == BOOK_GRADES[0] else "낮을") + " 수 있음" if best[0] in (BOOK_GRADES[0], BOOK_GRADES[-1]) else "") + ")"), None
                 return None, f"{tag} {how} {b / 1e8:,.1f}억 — 어느 등급으로도 {BOOK_TOL:.0%} 안에 안 맞음 (가장 가까운 {best[0]} {best[1]:+.0%}, 조건 차이 의심)"
-            s = first_root(lambda s: deriv(rd_from_spread(rf, s)) - b, [0.0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.6], b * 1e-3)
+            seen = {}
+            gapf = lambda s: seen.setdefault(round(s, 6), (deriv(rd_from_spread(rf, s)) - b) / b)
+            grid = [0.0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.6]
+            s = first_root(lambda s: gapf(s) * b, grid, b * 1e-3)
             if s is not None:
                 return dict(base, spread=s, src=f"장부 역산 Rf+{s * 100:.1f}%p ({tag} {how} {b / 1e8:,.1f}억 · {per})"), None
-            return None, f"{tag} {how} {b / 1e8:,.1f}억 — Rf+0~60%p로 맞출 수 없음 (조건 차이 의심)"
+            s0 = min(grid, key=lambda x: abs(gapf(x)))
+            for x in [s0 + d / 100 for d in range(-5, 6)]:
+                if 0 <= x <= 0.6:
+                    gapf(x)
+            s1, g1 = min(seen.items(), key=lambda kv: abs(kv[1]))
+            if abs(g1) <= BOOK_TOL:
+                return dict(base, spread=s1, gap=g1,
+                            src=f"장부 역산 Rf+{s1 * 100:.1f}%p ({tag} {how} {b / 1e8:,.1f}억 · {per} 재계산 {g1:+.1%}, "
+                                "정확히 맞는 스프레드가 없어 가장 가까운 값)"), None
+            return None, f"{tag} {how} {b / 1e8:,.1f}억 — Rf+0~60%p로 {BOOK_TOL:.0%} 안에 맞출 수 없음 (조건 차이 의심, 가장 가까운 {g1:+.0%})"
 
         for it in latest[:8]:
             try:

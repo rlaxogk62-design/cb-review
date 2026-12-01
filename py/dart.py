@@ -272,8 +272,8 @@ def cb_list(corp_code):
     return out
 
 
-def sections(p):
-    """원문 평문을 Put 구간 / Call 구간으로 나눈다.
+def sections_at(p):
+    """원문 평문을 Put 구간 / Call 구간으로 나눈다 → [(시작 위치, 구간)].
     'Put Option'·'조기상환청구권(Put Option)' 머리부터 다음 Call 머리(최대 3,500자)까지가 Put 구간이고, Call도 같다.
     '※ 세부내용은 ... 참고' 같은 안내 문장(소문자 option)은 머리로 보지 않는다."""
     heads = []
@@ -289,11 +289,19 @@ def sections(p):
         stop = re.search(r"\s(?:다|라)\.\s|\s\d{2}\.\s[가-힣]|\[발행회사의", p[pos + 20:end])
         if stop:
             end = pos + 20 + stop.start()
-        (puts if kind == "put" else calls).append(p[pos:end])
+        (puts if kind == "put" else calls).append((pos, p[pos:end]))
     return puts, calls
 
 
+def sections(p):
+    puts, calls = sections_at(p)
+    return [s for _, s in puts], [s for _, s in calls]
+
+
+_BODY_HEAD = re.compile(r"금융위원회[^가-힣]{0,5}(?:한국거래소)?\s*귀\s*중")
 TABLE_ROW = re.compile(rf"((?:\d+\s*차\s+)?(?:{DATE}[\s:]+){{1,3}}(?:[가-힣()]{{0,12}}의\s*)?)(\d{{2,3}}\.\d+)\s*%")
+TABLE_ROW_LOOSE = re.compile(rf"(\d+\s*차\s+(?:{DATE}[\s:]+){{1,3}})(\d{{2,3}}\.\d+)(?![\d.])(?!\s*%)")
+_TABLE_LINE = re.compile(r"\d+\s*차\s+\d{4}[^%]{0,200}?%")
 
 
 def _after_correction(sec, corrected):
@@ -305,14 +313,16 @@ def _after_correction(sec, corrected):
     return sec
 
 
-def exercise_table(sec):
+def exercise_table(sec, loose=False):
     """행사 일정표 → [(지급일, 상환율, 원문)]. 아래 형식을 모두 읽는다.
       '1차 2025-12-13 2025-12-29 2026-01-12 102.3532%'   (청구기간 → 지급일 순)
       '2030-10-27 2030-08-28 2030-09-27 100.0000%'       (지급일 → 청구기간 순)
       '2023-11-26 : 권면금액의 100.0000%'
+    loose: 수익률에 '%'가 없는 'N차 …' 줄 (부르는 쪽에서 '%' 표가 없을 때만, 2줄 이상일 때만 쓴다).
     청구기간은 지급일보다 앞서므로 한 줄에서 가장 늦은 날짜를 지급일로 본다."""
     rows = []
-    for mm in TABLE_ROW.finditer(sec):
+    sec = re.sub(r"(?<![\d,.])(\d{3})\s+(\d)(?=\s*[-.]\s*\d{1,2}\s*[-.]\s*\d)", r"\1\2", sec)
+    for mm in (TABLE_ROW_LOOSE if loose else TABLE_ROW).finditer(sec):
         ds = [kdate(x) for x in re.findall(DATE, mm.group(1))]
         ds = [d for d in ds if d]
         rate = float(mm.group(mm.lastindex))
@@ -327,8 +337,8 @@ def exercise_table(sec):
     return out if len(out) >= 1 else []
 
 
-RATE_RE = re.compile(r"((?:\d+\s*개월\s*(?:단위|마다)\s*)?(?:연\s*)?(?:복리|단리)?\s*(?:연\s*)?\d+(?:\.\d+)?\s*%"
-                     r"(?:\s*\((?:연)?\s*(?:복리|단리)\))?(?:\s*\(\s*\d+\s*개월\s*단위\s*\))?)")
+RATE_RE = re.compile(r"((?:(?:\d+\s*개월|분기)\s*(?:단위|마다)\s*)?(?:연\s*)?(?:복리|단리)?\s*(?:연\s*)?\d+(?:\.\d+)?\s*%"
+                     r"(?:\s*\((?:연)?\s*(?:복리|단리)\))?(?:\s*\(\s*(?:\d+\s*개월|분기)\s*단위[^)]{0,8}\))?)")
 
 
 def rate_text(sec):
@@ -346,7 +356,7 @@ def parse_rate(t):
     y = num(re.sub(r"\d+\s*개월", "", t)) / 100
     comp = "단리" if "단리" in t else "연복리"
     mm = re.search(r"(\d+)\s*개월", t)
-    months = int(mm.group(1)) if mm else 12
+    months = int(mm.group(1)) if mm else (3 if "분기" in t else 12)
     note = None
     if comp == "연복리" and months == 3:
         comp = "분복리"
@@ -410,23 +420,48 @@ def parse_cb(raw, kind="CB"):
         put("상환활증방식", "연복리", None, note="만기 상환율 표시 없음 → 연복리(기본값)", conf="mid")
         put("RedemR", None, None)
 
-    puts, calls = sections(p)
+    puts_at, calls_at = sections_at(p)
     fixed = bool(re.search(r"정\s*정\s*전", p) and re.search(r"정\s*정\s*후", p))
+    b0 = 0
+    if fixed:
+        hb = list(_BODY_HEAD.finditer(p))
+        b0 = hb[-1].start() if hb else 0
+    puts, calls = [s for _, s in puts_at], [s for _, s in calls_at]
+    bputs = [s for q, s in puts_at if q >= b0] if fixed else puts
+    bcalls = [s for q, s in calls_at if q >= b0] if fixed else calls
 
-    def table(sec):
-        cut = _after_correction(sec, fixed)
-        return (exercise_table(cut) if cut is not sec else []) or exercise_table(sec)
+    def latest(sec):
+        return _after_correction(sec, fixed)
 
-    ptab = []
-    for sec in sorted(puts, key=len, reverse=True):
-        ptab = table(sec)
-        if ptab:
-            break
-    m = None
-    for sec in puts:
-        m = re.search(rf"{DATE}[^.]{{0,40}}?이후\s*매\s*(\d+)\s*개월", sec)
-        if m:
-            break
+    def table(sec, loose=False):
+        cut = latest(sec)
+        t = (exercise_table(cut, loose) if cut is not sec else []) or exercise_table(sec, loose)
+        return t if (not loose or len(t) >= 2) else []
+
+    def pick_table(secs, with_sec=False):
+        order = sorted(secs, key=len, reverse=True)
+        for loose in (False, True):
+            for sec in order:
+                t = table(sec, loose)
+                if t:
+                    return (t, sec) if with_sec else t
+        return ([], None) if with_sec else []
+
+    def first_rule(secs, pat, with_sec=False, bad=None):
+        for sec in secs:
+            for s in ((latest(sec), sec) if fixed else (sec,)):
+                for mm_ in re.finditer(pat, s):
+                    if bad and re.search(bad, s[max(0, mm_.start() - 80):mm_.start()]):
+                        continue
+                    return (mm_, sec) if with_sec else mm_
+        return (None, None) if with_sec else None
+
+    put_rule = rf"{DATE}[^.]{{0,40}}?이후\s*매\s*(\d+)\s*개월"
+    ptab = pick_table(bputs)
+    m = first_rule(bputs, put_rule)
+    if fixed and not ptab and not m:
+        ptab = pick_table(puts)
+        m = first_rule(puts, put_rule)
     if ptab:
         lab = "조기상환율"
         put("Put초일", ptab[0][0], ev(rc, lab, ptab[0][2]))
@@ -456,8 +491,11 @@ def parse_cb(raw, kind="CB"):
         put("Put연회수", 12, None, note="주기 표시 없음 → 12 (Temp 기준)", conf="low")
 
     t = None
-    for sec in sorted(puts, key=len, reverse=True):
-        t = rate_text(re.sub(r"\d+\s*차\s+.*?%", " ", sec))
+    for sec in sorted(bputs, key=len, reverse=True) + (sorted(puts, key=len, reverse=True) if fixed else []):
+        for s in ((latest(sec), sec) if fixed else (sec,)):
+            t = rate_text(_TABLE_LINE.sub(" ", s))
+            if t:
+                break
         if t:
             break
     if t:
@@ -475,19 +513,39 @@ def parse_cb(raw, kind="CB"):
         put("YTP복리", "연복리", None, note="복리·단리 표시 없음 → 연복리(기본값)", conf="mid" if ptab else "low")
 
     if calls:
-        cs = max(calls, key=len)
-        cwins = [p[mm_.start():mm_.start() + 2500] for mm_ in re.finditer(r"Call Option|매도청구권에\s*관한", p)]
-        ctab = []
-        for sec in sorted(calls, key=len, reverse=True):
-            ctab = table(sec)
-            if ctab:
-                break
-        m = re.search(DATE, cs)
-        mm = None
-        for sec in sorted(calls, key=len, reverse=True) + cwins:
-            mm = re.search(rf"{DATE}\s*(?:부터|~)\s*{DATE}\s*까지", sec)
-            if mm:
-                break
+        heads_c = [mm_.start() for mm_ in re.finditer(r"Call Option|매도청구권에\s*관한", p)]
+        r1 = rf"{DATE}\s*\)?\s*(?:으로|로)?\s*(?:부터|~)\s*{DATE}\s*까지"
+        r2 = rf"{DATE}\s*\)?\s*(?:으로|로)?\s*부터[^.]{{0,40}}?{DATE}[^.]{{0,60}}?까지"
+
+        def call_dates(secs, qs):
+            ct, ts = pick_table(secs, with_sec=True)
+            order = sorted(secs, key=len, reverse=True) + [p[q:q + 2500] for q in qs]
+            not_call = r"전환\s*청구|교환\s*청구|전환\s*기간|교환\s*기간|신주인수권\s*행사\s*기간"
+            mr, ms = first_rule(order, r1, with_sec=True, bad=not_call)
+            if not mr:
+                mr, ms = first_rule(order, r2, with_sec=True, bad=not_call)
+            return ct, ts, mr, (ms if ms in secs else None)
+
+        body = fixed
+        heads_b = [q for q in heads_c if q >= b0] if fixed else heads_c
+        ctab, tsec, mm, msec = call_dates(bcalls, heads_b)
+        if fixed and not ctab and not mm:
+            body, heads_b = False, heads_c
+            ctab, tsec, mm, msec = call_dates(calls, heads_c)
+        cwins = [p[q:q + 2500] for q in heads_b]
+        cands = ([x for x in (tsec, msec) if x] + sorted(bcalls, key=len, reverse=True)) if body else []
+        cands.append(max(calls, key=len))
+        cs = cands[0]
+        csl = latest(cs)
+
+        def find_in(fn):
+            for c in cands:
+                for s in ((latest(c), c) if fixed else (c,)):
+                    r = fn(s)
+                    if r:
+                        return r
+            return None
+        m = re.search(DATE, csl) or re.search(DATE, cs)
         if ctab:
             put("Call초일", ctab[0][0], ev(rc, "매도청구권", ctab[0][2]))
             put("Call말일", ctab[-1][0], ev(rc, "매도청구권", ctab[-1][2]))
@@ -499,15 +557,15 @@ def parse_cb(raw, kind="CB"):
         elif m:
             put("Call초일", kdate(m.group(1)), ev(rc, "Call Option", m.group(1)))
             put("Call말일", kdate(m.group(1)), ev(rc, "Call Option", m.group(1)), note="행사일이 하루로 보입니다.", conf="mid")
-        mf = re.search(r"매\s*(\d+)\s*개월", cs)
-        if mf:
+        mf = re.search(r"매\s*(\d+)\s*개월", csl) or re.search(r"매\s*(\d+)\s*개월", cs)
+        cgap = round(months_between(ctab[0][0], ctab[1][0])) if len(ctab) > 1 else 0
+        if mf and int(mf.group(1)) > 0:
             put("Call연회수", 12 / int(mf.group(1)), ev(rc, "Call Option", mf.group(0)))
-        elif len(ctab) > 1:
-            put("Call연회수", 12 / round(months_between(ctab[0][0], ctab[1][0])), None,
-                note=f"일정표 간격 {round(months_between(ctab[0][0], ctab[1][0]))}개월로 계산", conf="mid")
+        elif cgap >= 1:
+            put("Call연회수", 12 / cgap, None, note=f"일정표 간격 {cgap}개월로 계산", conf="mid")
         else:
             put("Call연회수", 12, None, note="주기 표시 없음 → 12 (Temp 기준)", conf="low")
-        t = rate_text(re.sub(r"\d+\s*차\s+.*?%", " ", cs))
+        t = find_in(lambda s: rate_text(_TABLE_LINE.sub(" ", s)))
         if t:
             y, comp, months, note = parse_rate(t)
             put("YTC", y, ev(rc, "매매가액", t), note=note)
@@ -516,7 +574,8 @@ def parse_cb(raw, kind="CB"):
             put("YTC", 0, None, note="매도청구 이율 문구가 없습니다 (내용 없으면 0).", conf="low")
             put("YTC복리", "연복리", None, conf="low")
         lim = None
-        for sec in calls + cwins:
+        for sec in (bcalls if body else calls) + cwins + ((calls + [p[q:q + 2500] for q in heads_c]) if body else []):
+            sec = re.sub(r"(\d+)\.\s+(\d+)(?=\s*%)", r"\1.\2", sec)
             m2 = (re.search(r"\(\s*Call\s*Option\s*(\d+(?:\.\d+)?)\s*%\s*\)", sec)
                   or re.search(r"(?:권면|전자등록)\s*(?:총액|금액)의\s*(\d+(?:\.\d+)?)\s*%\s*(?:를|을)?\s*(?:초과|한도)", sec)
                   or re.search(r"(?:본\s*사채|사채)의\s*(\d+(?:\.\d+)?)\s*%\s*(?:를|을)\s*초과하여", sec)
@@ -528,7 +587,7 @@ def parse_cb(raw, kind="CB"):
             put("Call한도", float(lim.group(1)) / 100, ev(rc, "Call Option", lim.group(0)))
         else:
             put("Call한도", 1.0, None, note="한도 비율 표시 없음 → 100% (Temp 기준)", conf="low")
-        third = re.search(r"발행회사가\s*지정하는\s*(?:자|제3자)", cs)
+        third = find_in(lambda s: re.search(r"발행회사가\s*지정하는\s*(?:자|제3자)", s))
         if third:
             put("Call3자배정", "Y", ev(rc, "매도청구권", third.group(0)))
         else:
