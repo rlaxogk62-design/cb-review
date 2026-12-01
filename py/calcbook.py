@@ -24,12 +24,12 @@ import engine
 
 MAX_N = 320
 
-S_TEXT, S_BOLD, S_HEAD, S_MONEY, S_PCT6, S_DEC7, S_WON, S_PCT4, S_DEC9, S_PCT2, S_NOTE, S_TITLE, S_DIFF, S_DEC4, S_INT = range(15)
-_NUMFMTS = {164: "#,##0.00", 165: "0.000000%", 166: "0.0000000", 167: "0.0000%", 168: "0.000000000", 169: "#,##0.000000", 170: "0.0000"}
+S_TEXT, S_BOLD, S_HEAD, S_MONEY, S_PCT6, S_DEC7, S_WON, S_PCT4, S_DEC9, S_PCT2, S_NOTE, S_TITLE, S_DIFF, S_DEC4, S_INT, S_MIL = range(16)
+_NUMFMTS = {164: "#,##0.00", 165: "0.000000%", 166: "0.0000000", 167: "0.0000%", 168: "0.000000000", 169: "#,##0.000000", 170: "0.0000", 171: "#,##0.0,,"}
 _XFS = [
     (0, 0, 0, False), (0, 1, 0, False), (0, 1, 2, True), (164, 0, 0, False), (165, 0, 0, False), (166, 0, 0, False),
     (3, 0, 0, False), (167, 0, 0, False), (168, 0, 0, False), (10, 0, 0, False), (0, 2, 0, False), (0, 3, 0, False),
-    (169, 0, 0, False), (170, 0, 0, False), (1, 0, 0, False)]
+    (169, 0, 0, False), (170, 0, 0, False), (1, 0, 0, False), (171, 0, 0, False)]
 
 
 def _letters(c):
@@ -177,10 +177,11 @@ def _row(j):
     return 4 + j
 
 
-def _grid(book, title, N, desc):
+def _grid(book, title, N, desc, mil=False):
     ws = book.sheet(title)
     ws.set(1, 1, desc, S_BOLD)
-    ws.set(2, 1, "노드 (i, j): 3행 = 단계 i, B열 = j(상승 횟수). 값은 수식 (열면 엑셀이 계산). 맨 왼쪽 위 C4가 평가기준일 노드", S_NOTE)
+    ws.set(2, 1, "노드 (i, j): 3행 = 단계 i, B열 = j(상승 횟수). 값은 수식 (열면 엑셀이 계산). 맨 왼쪽 위 C4가 평가기준일 노드"
+              + (" · 표시 단위: 백만 원 (셀 값은 원 — 칸을 누르면 원 단위 수식)" if mil else ""), S_NOTE)
     ws.set(3, 2, "j \\ i", S_HEAD)
     for i in range(N + 1):
         ws.set(3, 3 + i, i, S_HEAD)
@@ -277,11 +278,11 @@ def calc_xlsx(st, params, out):
     wd.set(1, 1, "단계별 값 — 열 = 단계 i. 4·7~9·18행은 수식, 5·6행(금리)과 10~17·19행은 대시보드가 계산한 값", S_BOLD)
     labels = {3: "단계 i", 4: "시점(년) = i·Δt", 5: "Rf 구간 선도금리 (격자용)", 6: "Rd 구간 선도금리 (격자용)",
               7: "상승확률 p = (e^(Rf·Δt − 배당조정) − d) ÷ (u − d)", 8: "Rf 할인계수 e^(−Rf·Δt)", 9: "Rd 할인계수 e^(−Rd·Δt)",
-              10: "쿠폰 (그 단계에 받는 이자)", 11: "Put 행사가 (상환금액 + 쿠폰)", 12: "Call 행사가" + (" (Temp: 이자 없음)" if temp else ""),
+              10: "쿠폰 (그 단계에 받는 이자, 백만 원)", 11: "Put 행사가 (상환금액 + 쿠폰, 백만 원)", 12: "Call 행사가 (백만 원)" + (" — Temp: 이자 없음" if temp else ""),
               13: "전환 가능 (Put·전환 격자)", 14: "전환 가능 (Call 격자: 선순위 Call이면 Call 말일까지 0)", 15: "리픽싱 조정 단계"}
     if temp:
-        labels.update({16: "만기 원금 (일반사채 현금흐름)", 17: "현물 할인계수 (일반사채·Put 현가용, Temp AF)",
-                       18: "현금흐름 현가 누적 = 앞 칸 + (쿠폰 + 원금) × 할인계수 (1단계부터)", 19: "Put 금액 (쿠폰 제외, Temp AH)"})
+        labels.update({16: "만기 원금 (일반사채 현금흐름, 백만 원)", 17: "현물 할인계수 (일반사채·Put 현가용, Temp AF)",
+                       18: "현금흐름 현가 누적 = 앞 칸 + (쿠폰 + 원금) × 할인계수 (1단계부터, 백만 원)", 19: "Put 금액 (쿠폰 제외, Temp AH, 백만 원)"})
     for r_, lab in labels.items():
         wd.set(r_, 2, lab, S_BOLD)
     wd.widths.update({1: 2, 2: 46})
@@ -298,11 +299,11 @@ def calc_xlsx(st, params, out):
             wd.set(8, col, f"=EXP(-{cl}5*단위기간)", S_DEC7)
             wd.set(9, col, f"=EXP(-{cl}6*단위기간)", S_DEC7)
         if tc["coupon"][i]:
-            wd.set(10, col, tc["coupon"][i], S_MONEY)
+            wd.set(10, col, tc["coupon"][i], S_MIL)
         if i in tc["put_px"]:
-            wd.set(11, col, tc["put_px"][i], S_MONEY)
+            wd.set(11, col, tc["put_px"][i], S_MIL)
         if call_xl and i in tk["call_px"]:
-            wd.set(12, col, tk["call_px"][i], S_MONEY)
+            wd.set(12, col, tk["call_px"][i], S_MIL)
         wd.set(13, col, 1 if tc["conv"][i] else 0, S_INT)
         if call_xl:
             wd.set(14, col, 1 if tk["conv"][i] else 0, S_INT)
@@ -310,11 +311,11 @@ def calc_xlsx(st, params, out):
             wd.set(15, col, 1 if (i >= tc["refix_s0"] and tc["refix_adj"][i]) else 0, S_INT)
         if temp:
             if i == N:
-                wd.set(16, col, "=만기기준", S_MONEY)
+                wd.set(16, col, "=만기기준", S_MIL)
             wd.set(17, col, tc["DF"][i], S_DEC9)
-            wd.set(18, col, 0 if i == 0 else f"={_col(i - 1)}18+(N({cl}10)+N({cl}16))*{cl}17", S_MONEY)
+            wd.set(18, col, 0 if i == 0 else f"={_col(i - 1)}18+(N({cl}10)+N({cl}16))*{cl}17", S_MIL)
             if i in tc["put_px"]:
-                wd.set(19, col, tc["put_px"][i] - tc["coupon"][i], S_MONEY)
+                wd.set(19, col, tc["put_px"][i] - tc["coupon"][i], S_MIL)
 
     def st_(row, i):
         return f"{_q('단계')}!{_col(i)}${row}"
@@ -346,15 +347,15 @@ def calc_xlsx(st, params, out):
                         core = f"({up_}+{dn_})/{_col(i)}$3"
                         f = f"=MAX({core},하한)" if down else f"={core}"
                     xs.set(_row(j), 3 + i, f, S_MONEY)
-        wcv = _grid(book, "전환가치", N, "전환가치 = 권면 ÷ 전환가격 × 주가 (Temp Cr × S)")
+        wcv = _grid(book, "전환가치", N, "전환가치 = 권면 ÷ 전환가격 × 주가 (Temp Cr × S)", mil=True)
         for i in range(N + 1):
             for j in range(i + 1):
                 sref = f"{_q('S')}!{_col(i)}{_row(j)}"
                 xref = f"{_q('X')}!{_col(i)}{_row(j)}" if has_x else "전환가"
-                wcv.set(_row(j), 3 + i, f"=권면/{xref}*{sref}", S_MONEY)
+                wcv.set(_row(j), 3 + i, f"=권면/{xref}*{sref}", S_MIL)
 
         def debt_grid(title, desc, with_put):
-            w = _grid(book, title, N, desc)
+            w = _grid(book, title, N, desc, mil=True)
             for i in range(N + 1):
                 for j in range(i + 1):
                     if i == N:
@@ -363,7 +364,7 @@ def calc_xlsx(st, params, out):
                         n1, r, r1 = _col(i + 1), _row(j), _row(j + 1)
                         hold = f"{st_(9, i)}*({st_(7, i)}*{n1}{r1}+(1-{st_(7, i)})*{n1}{r})+N({st_(10, i)})"
                         f = f"=MAX(N({st_(11, i)}),{hold})" if with_put else f"={hold}"
-                    w.set(_row(j), 3 + i, f, S_MONEY)
+                    w.set(_row(j), 3 + i, f, S_MIL)
         if not temp:
             debt_grid("일반사채", "일반사채 = Rd 할인계수 × (p × 위 + (1 − p) × 아래) + 쿠폰 · 만기 = 만기상환금액", False)
             debt_grid("Put", "Put만 = MAX(Put 행사가, Rd 할인계수 × (p × 위 + (1 − p) × 아래) + 쿠폰)", True)
@@ -371,9 +372,9 @@ def calc_xlsx(st, params, out):
         def tf_grids(suffix, conv_row, call_row):
             cb = _grid(book, "CB_" + suffix, N, f"CB({suffix}) 전체가치 = "
                        + ("MIN(Call 행사가, " if call_row else "") + "MAX(전환가치, Put 행사가, 주식 부분 보유 + 채권 부분 보유)"
-                       + (")" if call_row else "") + " — VB + VE와 같다")
-            vb = _grid(book, "VB_" + suffix, N, f"VB({suffix}) 채권 부분 — 전환이면 0, Put·Call이면 그 행사가, 아니면 Rd로 할인한 채권 부분 + 쿠폰")
-            ve = _grid(book, "VE_" + suffix, N, f"VE({suffix}) 주식 부분 — 전환이면 전환가치, Put·Call이면 0, 아니면 Rf로 할인한 주식 부분")
+                       + (")" if call_row else "") + " — VB + VE와 같다", mil=True)
+            vb = _grid(book, "VB_" + suffix, N, f"VB({suffix}) 채권 부분 — 전환이면 0, Put·Call이면 그 행사가, 아니면 Rd로 할인한 채권 부분 + 쿠폰", mil=True)
+            ve = _grid(book, "VE_" + suffix, N, f"VE({suffix}) 주식 부분 — 전환이면 전환가치, Put·Call이면 0, 아니면 Rf로 할인한 주식 부분", mil=True)
             CB, VB, VE, CV = _q("CB_" + suffix), _q("VB_" + suffix), _q("VE_" + suffix), _q("전환가치")
             for i in range(N + 1):
                 for j in range(i + 1):
@@ -381,18 +382,18 @@ def calc_xlsx(st, params, out):
                     cv, flag = f"{CV}!{cl}{r}", st_(conv_row, i)
                     if i == N:
                         win = f"AND({flag}=1,{cv}>만기기준)"
-                        ve.set(r, 3 + i, f"=IF({win},{cv},0)", S_MONEY)
-                        vb.set(r, 3 + i, f"=IF({win},0,만기상환금액)", S_MONEY)
-                        cb.set(r, 3 + i, f"={VE}!{cl}{r}+{VB}!{cl}{r}", S_MONEY)
+                        ve.set(r, 3 + i, f"=IF({win},{cv},0)", S_MIL)
+                        vb.set(r, 3 + i, f"=IF({win},0,만기상환금액)", S_MIL)
+                        cb.set(r, 3 + i, f"={VE}!{cl}{r}+{VB}!{cl}{r}", S_MIL)
                         continue
                     n1, r1, pu = _col(i + 1), _row(j + 1), st_(7, i)
                     ve_hold = f"{st_(8, i)}*({pu}*{VE}!{n1}{r1}+(1-{pu})*{VE}!{n1}{r})"
                     vb_hold = f"{st_(9, i)}*({pu}*{VB}!{n1}{r1}+(1-{pu})*{VB}!{n1}{r})+N({st_(10, i)})"
                     if i == s_fc:
                         win = f"IF({flag}=1,{cv},0)>{vb_hold}"
-                        ve.set(r, 3 + i, f"=IF({win},{cv},0)", S_MONEY)
-                        vb.set(r, 3 + i, f"=IF({win},0,{vb_hold})", S_MONEY)
-                        cb.set(r, 3 + i, f"={VE}!{cl}{r}+{VB}!{cl}{r}", S_MONEY)
+                        ve.set(r, 3 + i, f"=IF({win},{cv},0)", S_MIL)
+                        vb.set(r, 3 + i, f"=IF({win},0,{vb_hold})", S_MIL)
+                        cb.set(r, 3 + i, f"={VE}!{cl}{r}+{VB}!{cl}{r}", S_MIL)
                         continue
                     put_px, v = st_(11, i), f"{CB}!{cl}{r}"
                     core = f"MAX(IF({flag}=1,{cv},0),N({put_px}),{ve_hold}+({vb_hold}))"
@@ -402,16 +403,16 @@ def calc_xlsx(st, params, out):
                         call_px = st_(call_row, i)
                         cap = f"IF({call_px}=\"\",9.99E+307,{call_px})"
                         if temp and not senior:
-                            cb.set(r, 3 + i, f"=MAX(IF({flag}=1,{cv},0),N({put_px}),MIN({cap},{ve_hold}+({vb_hold})))", S_MONEY)
+                            cb.set(r, 3 + i, f"=MAX(IF({flag}=1,{cv},0),N({put_px}),MIN({cap},{ve_hold}+({vb_hold})))", S_MIL)
                         else:
-                            cb.set(r, 3 + i, f"=MIN({cap},{core})", S_MONEY)
+                            cb.set(r, 3 + i, f"=MIN({cap},{core})", S_MIL)
                         call_win = f"AND({call_px}<>\"\",{v}={call_px})"
-                        vb.set(r, 3 + i, f"=IF({conv_win},0,IF({put_win},{put_px},IF({call_win},{call_px},{vb_hold})))", S_MONEY)
-                        ve.set(r, 3 + i, f"=IF({conv_win},{cv},IF(OR({put_win},{call_win}),0,{ve_hold}))", S_MONEY)
+                        vb.set(r, 3 + i, f"=IF({conv_win},0,IF({put_win},{put_px},IF({call_win},{call_px},{vb_hold})))", S_MIL)
+                        ve.set(r, 3 + i, f"=IF({conv_win},{cv},IF(OR({put_win},{call_win}),0,{ve_hold}))", S_MIL)
                     else:
-                        cb.set(r, 3 + i, f"={core}", S_MONEY)
-                        vb.set(r, 3 + i, f"=IF({conv_win},0,IF({put_win},{put_px},{vb_hold}))", S_MONEY)
-                        ve.set(r, 3 + i, f"=IF({conv_win},{cv},IF({put_win},0,{ve_hold}))", S_MONEY)
+                        cb.set(r, 3 + i, f"={core}", S_MIL)
+                        vb.set(r, 3 + i, f"=IF({conv_win},0,IF({put_win},{put_px},{vb_hold}))", S_MIL)
+                        ve.set(r, 3 + i, f"=IF({conv_win},{cv},IF({put_win},0,{ve_hold}))", S_MIL)
         tf_grids("전환", 13, None)
         if call_xl:
             tf_grids("Call", 14, 12)
