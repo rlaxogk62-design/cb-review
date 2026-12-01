@@ -946,6 +946,24 @@ function report() {
   return o;
 }
 const curve = (id) => $(id).value.split(/[\s,;]+/).map((x) => x.trim()).filter((x) => x !== '').map(Number).filter((x) => !isNaN(x));
+
+/* 엑셀에서 복사한 칸 붙여 넣기 — 엑셀은 글자(text/plain)로 '화면에 보이는 값'(열 너비·표시 형식대로 반올림, 예: 11.965 → 11.97)을 넘기고,
+   HTML에는 셀의 실제 값을 x:num 속성으로 함께 넘긴다. HTML 표가 있으면 그 실제 값을 쓴다 (% 표시 칸은 x:num이 0.11965 같은 소수라 ×100). */
+function excelPasteNumbers(e) {
+  const html = e.clipboardData && e.clipboardData.getData('text/html');
+  if (!html || !/<td[\s>]/i.test(html)) return null;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const out = [];
+  doc.querySelectorAll('td').forEach((td) => {
+    const txt = (td.textContent || '').replace(/ /g, ' ').trim();
+    const raw = td.getAttribute('x:num');
+    let v = null;
+    if (raw != null && raw.trim() !== '' && !isNaN(Number(raw))) v = Number(raw) * (txt.includes('%') ? 100 : 1);
+    else v = num(txt);
+    if (v != null) out.push(+v.toPrecision(12));
+  });
+  return out.length ? out : null;
+}
 function curveCount(save = true) {
   const rf = curve('#rf').length, rd = curve('#rd').length;
   $('#curveCount').textContent = `Rf ${rf}/16 · Rd ${rd}/14`;
@@ -1177,6 +1195,15 @@ window.addEventListener('DOMContentLoaded', () => {
   $('#btnCalc').onclick = () => doExport('calc');
   $('#btnCalc2').onclick = () => doExport('calc');
   ['#rf', '#rd', '#credit_grade'].forEach((id) => $(id).addEventListener('input', curveCount));
+  ['#rf', '#rd'].forEach((id) => $(id).addEventListener('paste', (e) => {
+    const vals = excelPasteNumbers(e);
+    if (!vals) return;                                  // 엑셀 표가 아니면 평소처럼 붙여 넣기
+    e.preventDefault();
+    $(id).value = vals.join('\t');
+    $(id).dispatchEvent(new Event('input', { bubbles: true }));
+    markStale();
+    toast(`엑셀 셀의 실제 값 ${vals.length}칸을 넣었습니다 (화면에 보이는 반올림 값 대신).`, false, 3500);
+  }));
   ['#S', '#sigma', '#steps_per_year'].forEach((id) => $(id).addEventListener('change', () => { st.market.source = '수동 입력'; markStale(); }));
   $('#val_date').addEventListener('change', () => { if (st.issue) loadIssue(st.issue, true); });
   $('#btnCurves').onclick = async () => { st.gradeManual = false; await loadCredit(); await loadCurves(); };
