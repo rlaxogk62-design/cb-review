@@ -262,7 +262,10 @@ def load_issue(corp_code, rcept_no, val_date=None, kind=None, key=None):
         acts = dart.corporate_actions(corp_code, items)
     except Exception as ex:
         acts, _ = [], warnings.append(f"주식병합·분할 공시를 읽지 못했습니다: {ex}")
-    applied, term_warns = dart.reconcile_terms(fields, hist, acts, dart.price_set_date(it), val_date)
+    other = dart.exchange_other(it)
+    applied, term_warns = dart.reconcile_terms(fields, hist, [] if other else acts, dart.price_set_date(it), val_date)
+    if other:
+        acts = []
     try:
         fa = dart.fin_audit(corp_code, val_date)
     except Exception as ex:
@@ -271,9 +274,15 @@ def load_issue(corp_code, rcept_no, val_date=None, kind=None, key=None):
     vd = val_date or dt.date.today().isoformat()
     for w in term_warns:
         al.insert(0, {"level": "warn", "cat": "회차", "title": "전환가 기준·하한 확인 필요", "why": w, "items": []})
+    if other:
+        al.insert(0, {"level": "warn", "cat": "회차", "title": f"교환대상이 다른 회사 주식 ({other})",
+                      "why": f"발행회사의 병합·무상증자 등은 교환가에 반영하지 않았습니다. 교환가 조정은 {other}의 주식 수 변동을 따르고, "
+                             f"주가·변동성도 {other} 것을 넣어야 합니다.", "items": []})
     for a in acts:
         when = a["listing"] or a["effective"] or a["board"]
-        txt = f"{a['kind']} {dart._fmt_ratio(a['factor'])} · 효력 {a['effective'] or '-'} · 상장 {a['listing'] or '-'}"
+        txt = (f"{a['kind']} {dart._fmt_ratio(a['factor'])} · 기준일 {a['effective'] or '-'} · 권리락 {a['listing'] or '-'}"
+               if a["kind"] == "무상증자" else
+               f"{a['kind']} {dart._fmt_ratio(a['factor'])} · 효력 {a['effective'] or '-'} · 상장 {a['listing'] or '-'}")
         if a.get("check") is False:
             sh = a.get("shares") or {}
             (d0, s0), (d1, s1) = sh.get("before", ("", 0)), sh.get("after", ("", 0))
@@ -283,7 +292,7 @@ def load_issue(corp_code, rcept_no, val_date=None, kind=None, key=None):
                           "items": [{"rcept_no": a["rcept_no"], "date": a["board"], "report_nm": a["report_nm"]}]})
         elif a in applied:
             al.insert(0, {"level": "warn", "cat": "회차", "title": f"{txt} — 전환가·하한에 반영",
-                          "why": f"발행결정 공시 값에 {a['factor']:g}배를 곱했습니다 (전환가 조정 조항: 병합·분할 비율만큼 조정). 최초 전환가·하한·현 전환가를 확인하세요.",
+                          "why": f"발행결정 공시 값에 {a['factor']:g}배를 곱했습니다 (전환가 조정 조항: 병합·분할·무상증자 비율만큼 조정). 최초 전환가·하한·현 전환가를 확인하세요.",
                           "items": [{"rcept_no": a["rcept_no"], "date": a["board"], "report_nm": a["report_nm"]}]})
         elif when and when > vd:
             al.insert(0, {"level": "warn", "cat": "회차", "title": f"{txt} — 평가기준일 이후",
