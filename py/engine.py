@@ -251,7 +251,8 @@ def refix_on(p):
     return t not in ("일반", "") and "공모" not in t and fl > 0
 
 
-def lattice(p, use_put, use_conv, use_call, record=None):
+def lattice(p, use_put, use_conv, use_call, record=None, trace=None):
+    """trace(dict)를 주면 격자에 쓴 값(단계별 금리·쿠폰·행사가·전환 가능 여부·리픽싱 조정일 등)을 담아 준다 — 계산 과정 엑셀용."""
     val, mat, issue = _d(p["val_date"]), _d(p["maturity"]), _d(p["issue_date"])
     T = yf(val, mat)
     if T <= 0:
@@ -381,6 +382,19 @@ def lattice(p, use_put, use_conv, use_call, record=None):
         s = S0 * u ** (2 * j - i)
         return (F / Xl[i][j]) * s if Xl is not None else CR * s
 
+    if trace is not None:
+        trace.update(N=N, dt=dtt, u=u, S0=S0, F=F, sigma=sig, spy=spy, temp_grid=temp_grid, rf=list(rf), rd=list(rd),
+                     coupon=list(coupon), put_px=dict(put_px), call_px=dict(call_px) if use_call else {},
+                     conv=[bool(conv_ok(i)) for i in range(N + 1)], Rm=Rm, redem_ratio=rm, x0=float(p["conv_price"]),
+                     refix=Xl is not None, mode=p.get("call_mode") or "temp",
+                     use=(bool(use_put), bool(use_conv), bool(use_call)))
+        if Xl is not None:
+            s0, adj, first = refix_schedule(p, N, spy, val)
+            trace.update(refix_s0=s0, refix_adj=list(adj), refix_first=first.isoformat(), refix_floor=float(p["refix_floor"]),
+                         refix_down=(p.get("refix_type") or "하") == "하",
+                         refix_cap=float(p["conv_price"]) if (p.get("refix_type") or "하") == "하"
+                         else float(p.get("first_conv_price") or p["conv_price"]))
+
     E, D = [0.0] * (N + 1), [0.0] * (N + 1)
     for j in range(N + 1):
         cv = cvalue(N, j) if conv_ok(N) else 0.0
@@ -462,16 +476,21 @@ def _call_option(ctx, rec, rates):
     return O[0]
 
 
-def value(p):
+def prepare(p):
+    """금리 곡선(영구간)·Call 순위 기본값을 채운 입력 사본과 (Put 있음, Call 있음, Call 한도, Call 방식)."""
     p = dict(p)
     p["_zf"] = curve(RF_TENORS, p["rf_curve"], p.get("rf_kind") or p.get("curve_kind") or "par")
     p["_zd"] = curve(RD_TENORS, p["rd_curve"], p.get("curve_kind") or "par")
     has_put = bool(p.get("put_start") or p.get("put_schedule"))
     h = float(p.get("call_ratio") or 0)
     has_call = bool(p.get("call_start") or p.get("call_schedule")) and h > 0
-    mode = p.get("call_mode") or "temp"
     if p.get("cv_on_call") is None:
         p["cv_on_call"] = "N" if (p.get("call_rank") or "선순위") == "선순위" else "Y"
+    return p, has_put, has_call, h, p.get("call_mode") or "temp"
+
+
+def value(p):
+    p, has_put, has_call, h, mode = prepare(p)
 
     bond, _, _ = lattice(p, False, False, False)
     bp, _, ctx = lattice(p, has_put, False, False)

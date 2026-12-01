@@ -1140,6 +1140,7 @@ async function doExport(kind) {
     await doValue();
     if (!st.result) return;                     // 계산 실패 시 doValue가 오류를 보여 준다
   }
+  if (kind === 'calc') toast('계산 과정 엑셀을 만드는 중입니다 (격자가 크면 몇 초 걸립니다)…', false, 4000);
   try {
     const r = await api('/api/export/' + kind, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload()) });
     const blob = await r.blob();
@@ -1173,6 +1174,8 @@ window.addEventListener('DOMContentLoaded', () => {
   $('#btnDW').onclick = () => doExport('dw');
   $('#btnDW2').onclick = () => doExport('dw');
   $('#btnReview2').onclick = () => doExport('review');
+  $('#btnCalc').onclick = () => doExport('calc');
+  $('#btnCalc2').onclick = () => doExport('calc');
   ['#rf', '#rd', '#credit_grade'].forEach((id) => $(id).addEventListener('input', curveCount));
   ['#S', '#sigma', '#steps_per_year'].forEach((id) => $(id).addEventListener('change', () => { st.market.source = '수동 입력'; markStale(); }));
   $('#val_date').addEventListener('change', () => { if (st.issue) loadIssue(st.issue, true); });
