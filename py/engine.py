@@ -1,22 +1,25 @@
-"""CB·EB·BW 이항모형 (쓰베리오티스-페르난데스, TF 방식).
+"""CB·EB·BW 이항모형 (쓰베리오티스-페르난데스, TF 방식) — 기본 격자(grid='temp')는 Temp_v530 계산을 그대로 따른다.
 
-- 주식 부분(전환으로 받는 몫)은 무위험 선도금리, 채권 부분(현금으로 받는 몫)은 위험 선도금리(Rd 곡선)로 할인한다.
-- 금리 곡선(연 %)은 3개월 이표 par YTM으로 보고 부트스트랩해 zero 금리를 만든다 (curve_kind='par', 기본값).
-  실무 검증에서 일반사채·Put이 Temp_v530과 0.05% 이내로 일치한 방식이다.
-- 분해 순서는 리뷰 양식과 같다: 일반사채 → Put → 전환권 → Call
-    Put    = V(사채+Put) − V(사채)
-    전환권 = V(사채+Put+전환) − V(사채+Put)
-    Call   = V(전체) − V(사채+Put+전환)        (보유자 입장에서 음수)
-- Call(매도청구권)은 Temp_v530 시트 수식을 그대로 따른다 (call_mode='temp', 기본값).
-    CB 노드   = MIN(Call가격, MAX(전환가치, Put+쿠폰, 보유가치))   ← Call 행사일에만 MIN
-    선순위 Call(CVonCall='N')이면 Call 말일까지 전환 불가 (CrS 시트 '전환onCall')
-    rCall    = Call한도 × (V(Call 있음) − V(Call 없음))           ← Input 시트 간접법 (V24 = V21 − W21)
-- 격자: Δt = 1/연간step 고정, 단계 수 = ROUND(잔존일수/365 × 연간step) (grid='temp', 기본값)
-- Put·Call 상환율: 공시 표의 상환율이 있으면 그대로 쓰고, 없으면 Temp처럼 연복리 (1+y)^경과연수 로 계산해 소수 6자리에서 버린다.
+Temp_v530 그대로 (Temp Input·격자 시트 수식과 VBA Module2를 해독해 옮김, 실제 Temp 저장값과 소수 10자리까지 일치)
+- 금리: 3개월 이표 par YTM 분기 부트스트랩 → 단계별 연복리 현물금리(분기점 사이 단계 선형 보간, Input EG~FB)
+    격자 할인 = 한 단계 늦은 연속 선도금리 (i단계 = (i−1, i] 구간, 0·1단계 = (1, 2] 구간, Input AX·BG)
+    일반사채·Put 현가 = 현물 할인계수 (1+현물)^(−단계/연간step) (Input AF)
+- 이자: Mod = ROUNDDOWN(MOD(단계 + 경과단계, 연간step/연간이자지급횟수), 0)이 0인 단계와 만기 (0단계 이자는 없음)
+    경과단계 = ROUND(YEARFRAC(평가기준일, 발행일) × 연간step). 원본 Temp의 월 이자 규칙(분기마다 한 번 더)은 temp_coupon_rule='v530'
+- 만기: 원금 = 권면 × 만기상환할증R(고정율=RedemR / 연복리 (1+y)^T − c·ROUNDUP(Tn)/n / 분복리 / 단리, T = ROUND(일수/365, 1)).
+    격자 만기 열은 최종전환 단계가 만기면 IF(전환가치>원금, 전환, 원금+마지막 쿠폰), 아니면 원금만 (마지막 쿠폰 없음)
+- 일반사채 = 현금흐름 현가 (Input P24), Put = MAX(첫 Put일 행사 현가 − 일반사채, 0) (O28·O29),
+    전환권 = 전체 − 일반사채 − Put − Call (R26), Call = Call한도 × (V(Call 있음) − V(Call 없음)) (간접법)
+- 노드: 선순위 MIN(Call, MAX(전환, Put+쿠폰, 보유)) / 후순위 MAX(전환, Put+쿠폰, MIN(Call, 보유)), 귀속 순서 전환 → Put → Call → 보유.
+    최종전환 단계(전환말일)는 Put·Call 없이 전환 vs 채권 보유(쿠폰 포함)만. 전환은 1단계부터 (평가기준일 당일 제외).
+    선순위 Call이면 Call 말step까지 전환 불가 (CrS 19행)
+- Put 금액: 26번째까지 Put 표(없으면 YTP 공식), 27번째부터 (1+YTP)^t − 표면r×t (Input G40~). Call 금액: (1+YTC)^경과연수 (이자 가감 없음)
+- 격자: Δt = 1/연간step 고정, 단계 수 = ROUND(잔존일수/365 × 연간step), u = ROUND(EXP(ROUND(σ√Δt, 9)), 9)
 - 리픽싱: Temp X 시트(경로확률반영X) — 조정일 아닌 노드는 두 부모 전환가의 경로 수 가중평균, 조정일 노드는
   하향: MAX(MIN(직전 전환가, 노드 주가), 하한) / 상하: 노드 주가를 [하한, 최초 전환가]로 자른 값. 전환주식수 = 권면/전환가.
+- grid가 'temp'가 아니면(딜 스크리닝의 월 격자 등) 예전 방식: 영 곡선 구간 선도금리, 실제 이자일, 일반사채·Put도 격자.
 
-검증: 일반사채·Put은 Temp와 0.00%, Call은 0.3% 이내, 전환권은 Put만 있는 두 사례에서 0.5% 이내 (사내 README 참고).
+검증: tests/verify_cases.py (Temp 저장값 대조).
 """
 import calendar
 import math
@@ -241,6 +244,126 @@ def temp_put_steps(p, N, spy, val):
     return [(s, k) for s, k in out if 0 <= s <= N]
 
 
+def yearfrac0(a, b):
+    """엑셀 YEARFRAC(a, b) 기본값(basis 0, US 30/360)."""
+    a, b = _d(a), _d(b)
+    if a > b:
+        a, b = b, a
+    feb_end = lambda d: d.month == 2 and d.day == calendar.monthrange(d.year, 2)[1]
+    d1, d2 = a.day, b.day
+    if feb_end(a) and feb_end(b):
+        d2 = 30
+    if feb_end(a):
+        d1 = 30
+    if d2 == 31 and d1 >= 30:
+        d2 = 30
+    if d1 == 31:
+        d1 = 30
+    return ((b.year - a.year) * 360 + (b.month - a.month) * 30 + (d2 - d1)) / 360
+
+
+def round_half_up(x, k=0):
+    """엑셀 ROUND(x, k)."""
+    q = 10 ** k
+    return math.floor(abs(x) * q + 0.5) / q * (1 if x >= 0 else -1)
+
+
+def temp_spots(tenors, rates_pct, spy, N):
+    """Temp Input EG~EU: 분기점(3개월 이표 par YTM, 만기 사이는 선형) 부트스트랩 → 연복리 현물금리(DSPOTY)
+    → 단계마다 선형 보간(첫 분기 전은 평탄). 반환 EU[k] (k = 1..N, 연복리)."""
+    pts = [(t, float(r) / 100) for t, r in zip(tenors, rates_pct) if r is not None and str(r).strip() != ""]
+    if not pts:
+        raise ValueError("금리 곡선이 비어 있습니다.")
+    nq = max(40, math.ceil(N / spy * 4) + 2)
+    EP, EH, acc = [], [], 0.0
+    for n in range(1, nq + 1):
+        ek = _interp(pts, n / 4) / 4
+        em = ((ek + 1) / (1 - ek * acc)) ** (1 / n) - 1
+        acc += 1 / (1 + em) ** n
+        EP.append((1 + em) ** 4 - 1)
+        EH.append(spy * n / 4)
+    EU = [0.0] * (N + 2)
+    EU[1] = EP[0]
+    j = -1
+    for k in range(1, N + 1):
+        while j + 1 < len(EH) and EH[j + 1] <= k:
+            j += 1
+        EU[k + 1] = EU[k] + (0.0 if j < 0 or j + 1 >= len(EP) else (EP[j + 1] - EP[j]) / (EH[j + 1] - EH[j]))
+    return EU
+
+
+def temp_rates(EU, N):
+    """Temp AX·BG열(version 3): i단계에서 할인할 때 (i−1, i] 구간 연속 선도금리(EW·FB)를 쓴다 — 0·1단계는 (1, 2] 구간."""
+    EV = [0.0] + [math.log(1 + EU[k]) for k in range(1, N + 1)]
+    EW = [0.0, EV[1]] + [k * EV[k] - (k - 1) * EV[k - 1] for k in range(2, N + 1)]
+    return [EW[2] if i <= 1 else EW[i] for i in range(N)]
+
+
+def temp_coupon_steps(N, K23, spy, freq, rule="fixed"):
+    """Temp Input AB·AC열. Mod = ROUNDDOWN(MOD(step + 경과step, 연간step/연간이자지급횟수), 0).
+    fixed(기본): Mod = 0인 단계와 만기에 이자 (월 이자는 사용자가 고친 Temp — 원본은 분기마다 한 번 더 들어감).
+    v530: 고치기 전 원본 — 월 이자는 0.5 ≤ Mod < 3.9가 아닌 단계 전부."""
+    gap, out = spy / freq, []
+    for z in range(1, N + 1):
+        x = z + K23
+        ab = math.floor(x - gap * math.floor(x / gap))
+        if rule == "v530":
+            pay = (ab == 0 or z == N) if freq in (4, 2, 1) else (not 0.5 <= ab < 3.9) if freq == 12 else True
+        else:
+            pay = ab == 0 or z == N
+        if pay:
+            out.append(z)
+    return out
+
+
+def temp_redemption_ratio(p, issue, mat, c, cf):
+    """Temp Input C13 (만기상환할증R). 최초T = ROUND((만기−발행)/365, 1).
+    고정율 = RedemR / 분복리 = (1+y/n)^(Tn) − c/n·nT / 단리 = 1 + (y − c)·T / 연복리 = (1+y)^T − c·ROUNDUP(Tn)/n (n = 연간이자지급횟수)"""
+    y, comp = float(p.get("ytm") or 0), p.get("ytm_comp") or "연복리"
+    T0 = round_half_up((_d(mat) - _d(issue)).days / 365, 1)
+    if comp == "고정율":
+        return float(p.get("redem_ratio") or 1)
+    if comp == "분복리":
+        return (1 + y / cf) ** (T0 * cf) - c / cf * (cf * T0)
+    if comp == "단리":
+        return 1 + y / cf * (T0 * cf) - c * (cf * T0) / cf
+    return (1 + y) ** T0 - c * math.ceil(T0 * cf - 1e-9) / cf
+
+
+def temp_call_schedule(p, N, spy, val, issue):
+    """Temp Input H·I열 — [(step, 상환율)]. Call 금액은 표를 쓰지 않고 (1+YTC)^(Call초일 경과연수 + (step−초step)/연간step),
+    이자를 빼지도 더하지도 않는다.
+    I5 Call초일 = IF(Call_start>=평가기준일, Call_start, EDATE(평가기준일+DAY(Call_start), MOD(MONTH(Call_start)−1, 12/연회수)))
+    I11 Call초step = 연회수>12이고 이미 시작했으면 1, ROUND((Call초일−평가기준일)/365×연간step)이 0이면 ROUND(연간step/연회수)
+    I10 경과연수 = ROUND((Call초일−발행일)/365, 2)"""
+    cst = _d(p["call_start"])
+    cend = _d(p.get("call_end") or p["call_start"])
+    freq = float(p.get("call_freq") or 12)
+    if cst >= val:
+        first = cst
+    else:
+        first = add_months(val + dt.timedelta(days=cst.day), int(math.fmod(cst.month - 1, 12.0 / freq) + 1e-9))
+    if first > cend:
+        return []
+    gap = spy / freq
+    if freq > 12 and val > cst:
+        s1 = 1
+    else:
+        s1 = xround((first - val).days / 365 * spy)
+        if s1 == 0:
+            s1 = xround(spy / freq)
+    s_end = max(xround((cend - val).days / 365 * spy), 0)
+    t1 = round_half_up((first - _d(issue)).days / 365, 2)
+    steps = [s1]
+    for L in range(1, 2000):
+        x = s1 + gap * L
+        if math.floor(x + 1e-9) > s_end:
+            break
+        steps.append(xround(math.floor(x + 1e-9) if x > s_end else x))
+    y = float(p.get("ytc") or 0)
+    return [(s, (1 + y) ** ((t1 * spy + (s - s1)) / spy)) for s in steps if 0 <= s <= N]
+
+
 def refix_on(p):
     """Temp Input!Q18: 상하향이 '일반'이 아니고 '공모'가 들어가지 않으며 최저행사가가 숫자일 때만 리픽싱."""
     t = str(p.get("refix_type") or "일반")
@@ -258,8 +381,8 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None):
     if T <= 0:
         raise ValueError("평가기준일이 만기일 이후입니다.")
     spy = float(p.get("steps_per_year") or 52)
-    N = max(8, int(round(T * spy)))
     temp_grid = p.get("grid", "temp") == "temp"
+    N = max(8, int(xround(T * spy)) if temp_grid else int(round(T * spy)))
     dtt = 1.0 / spy if temp_grid else T / N
     zf, zd = p["_zf"], p["_zd"]
 
@@ -267,8 +390,21 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None):
         t0, t1 = i * dtt, (i + 1) * dtt
         return (z(t1) * t1 - (z(t0) * t0 if i else 0.0)) / dtt
 
-    rf = [fwd(zf, i) for i in range(N)]
-    rd = [fwd(zd, i) for i in range(N)]
+    temp_rate = temp_grid and (p.get("rf_kind") or p.get("curve_kind") or "par") == "par" and (p.get("curve_kind") or "par") == "par"
+    if temp_rate:
+        key = ("_trates", N, spy)
+        if p.get("_tcache", {}).get("key") != key:
+            EUf = temp_spots(RF_TENORS, p["rf_curve"], spy, N)
+            EUd = temp_spots(RD_TENORS, p["rd_curve"], spy, N)
+            p["_tcache"] = {"key": key, "rf": temp_rates(EUf, N), "rd": temp_rates(EUd, N),
+                            "DF": [1.0] + [(1 + EUd[k]) ** (-k / spy) for k in range(1, N + 1)]}
+        rf, rd, DFd = list(p["_tcache"]["rf"]), list(p["_tcache"]["rd"]), p["_tcache"]["DF"]
+    else:
+        rf = [fwd(zf, i) for i in range(N)]
+        rd = [fwd(zd, i) for i in range(N)]
+        DFd = [1.0]
+        for i in range(N):
+            DFd.append(DFd[-1] * math.exp(-rd[i] * dtt))
     sig = float(p["sigma"])
     if temp_grid:
         u = round(math.exp(round(sig * math.sqrt(dtt), 9)), 9)
@@ -284,14 +420,19 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None):
         t = yf(val, d)
         if t < -1e-9 or t > T + 1e-9:
             return None
-        return min(N, max(0, int(round(t * spy)) if temp_grid else int(round(t / dtt))))
+        return min(N, max(0, int(xround(t * spy)) if temp_grid else int(round(t / dtt))))
 
+    K23 = int(xround(yearfrac0(val, issue) * spy)) if temp_grid else 0
     coupon = [0.0] * (N + 1)
     if c > 0:
-        for d in coupon_dates(issue, mat, cf):
-            i = idx(d)
-            if i is not None and d > val:
-                coupon[i] += F * c / cf
+        if temp_grid:
+            for z in temp_coupon_steps(N, K23, spy, cf, p.get("temp_coupon_rule") or "fixed"):
+                coupon[z] += F * c / cf
+        else:
+            for d in coupon_dates(issue, mat, cf):
+                i = idx(d)
+                if i is not None and d > val:
+                    coupon[i] += F * c / cf
 
     def temp_put_prices():
         """Temp 방식 Put: 행사 step은 temp_put_steps, 상환율은 표(공시 일정표 = Temp Put_Table p1~)의 순번.
@@ -303,7 +444,11 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None):
         freq = float(p.get("put_freq") or 12)
         start = _d(p["put_start"])
         out = {}
-        for s, k in temp_put_steps(p, N, spy, val):
+        for L, (s, k) in enumerate(temp_put_steps(p, N, spy, val)):
+            if L >= 26:
+                t = (K23 + s) / spy
+                out[s] = F * ((1 + y) ** t - c * t) + coupon[s]
+                continue
             r = tbl[k] if k < len(tbl) else None
             if sched and r is None:
                 continue
@@ -319,6 +464,8 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None):
     def exercise_prices(kind):
         if kind == "put" and temp_grid and p.get("put_mode", "temp") == "temp" and p.get("put_start"):
             return temp_put_prices()
+        if kind == "call" and temp_grid and p.get("call_start"):
+            return {s: F * r for s, r in temp_call_schedule(p, N, spy, val, issue)}
         sched = p.get(f"{kind}_schedule")
         y = float(p.get("ytp" if kind == "put" else "ytc") or 0)
         comp = p.get("ytp_comp" if kind == "put" else "ytc_comp") or "연복리"
@@ -348,22 +495,37 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None):
     put_px = exercise_prices("put") if use_put else {}
     call_px = exercise_prices("call")
 
-    conv_from = idx(max(_d(p.get("conv_start") or issue), val)) if use_conv else None
-    conv_to = idx(min(_d(p.get("conv_end") or mat), mat)) if use_conv else None
-    if use_conv and conv_from is None:
-        conv_from = 0
+    if use_conv and temp_grid:
+        conv_from = max(xround((_d(p.get("conv_start") or issue) - val).days / 365 * spy), 1)
+        conv_to = min(max(xround((_d(p.get("conv_end") or mat) - val).days / 365 * spy), 0), N)
+    else:
+        conv_from = idx(max(_d(p.get("conv_start") or issue), val)) if use_conv else None
+        conv_to = idx(min(_d(p.get("conv_end") or mat), mat)) if use_conv else None
+        if use_conv and conv_from is None:
+            conv_from = 0
 
     Tm = years_between(issue, mat)
-    if p.get("ytm_comp") == "고정율" and p.get("redem_ratio"):
-        rm = float(p["redem_ratio"])
-        Rm = F * rm + coupon[N]
+    if temp_grid:
+        rm = temp_redemption_ratio(p, issue, mat, c, cf)
+        R = F * rm
+        thr = R
+        Rm = R + coupon[N] if (use_conv and conv_to == N) else R
     else:
-        rm = ratio_for(float(p.get("ytm") or 0), p.get("ytm_comp") or "연복리", Tm, 1)
-        Rm = accreted(F, rm, Tm, c, cf, float(p.get("ytm") or 0), p.get("ytm_comp") or "연복리", 1) + coupon[N]
+        if p.get("ytm_comp") == "고정율" and p.get("redem_ratio"):
+            rm = float(p["redem_ratio"])
+            Rm = F * rm + coupon[N]
+        else:
+            rm = ratio_for(float(p.get("ytm") or 0), p.get("ytm_comp") or "연복리", Tm, 1)
+            Rm = accreted(F, rm, Tm, c, cf, float(p.get("ytm") or 0), p.get("ytm_comp") or "연복리", 1) + coupon[N]
+        R, thr = Rm - coupon[N], Rm
 
     block_to = -1
     if use_call and call_px and p.get("cv_on_call", "N") == "N":
-        block_to = max(call_px)
+        if temp_grid and p.get("call_end"):
+            block_to = max(xround((_d(p["call_end"]) - val).days / 365 * spy), 0)
+        else:
+            block_to = max(call_px)
+    senior = p.get("cv_on_call", "N") == "N"
 
     def conv_ok(i):
         return (use_conv and conv_from is not None and conv_from <= i <= (conv_to if conv_to is not None else N)
@@ -382,10 +544,21 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None):
         s = S0 * u ** (2 * j - i)
         return (F / Xl[i][j]) * s if Xl is not None else CR * s
 
+    bond_pv = sum((coupon[z] + (R if z == N else 0.0)) * DFd[z] for z in range(1, N + 1))
+    put_first = 0.0
+    if put_px:
+        s1 = min(put_px)
+        pv1 = DFd[s1] * (put_px[s1] - coupon[s1]) + sum((coupon[z] + (R if z == N else 0.0)) * DFd[z] for z in range(1, s1 + 1))
+        put_first = max(pv1 - bond_pv, 0.0)
+    q = float(p.get("div_yield") or 0) if temp_grid else 0.0
+    qs = ((1 + q) ** dtt - 1) if q else 0.0
+
     if trace is not None:
         trace.update(N=N, dt=dtt, u=u, S0=S0, F=F, sigma=sig, spy=spy, temp_grid=temp_grid, rf=list(rf), rd=list(rd),
                      coupon=list(coupon), put_px=dict(put_px), call_px=dict(call_px) if use_call else {},
-                     conv=[bool(conv_ok(i)) for i in range(N + 1)], Rm=Rm, redem_ratio=rm, x0=float(p["conv_price"]),
+                     conv=[bool(conv_ok(i)) for i in range(N + 1)], Rm=Rm, R=R, thr=thr, redem_ratio=rm,
+                     x0=float(p["conv_price"]), s_fc=conv_to if (use_conv and temp_grid) else None, DF=list(DFd),
+                     K23=K23, senior=senior, qs=qs, bond_pv=bond_pv, put_first=put_first,
                      refix=Xl is not None, mode=p.get("call_mode") or "temp",
                      use=(bool(use_put), bool(use_conv), bool(use_call)))
         if Xl is not None:
@@ -398,7 +571,7 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None):
     E, D = [0.0] * (N + 1), [0.0] * (N + 1)
     for j in range(N + 1):
         cv = cvalue(N, j) if conv_ok(N) else 0.0
-        if cv > Rm:
+        if cv > thr:
             E[j], D[j] = cv, 0.0
         else:
             E[j], D[j] = 0.0, Rm
@@ -406,8 +579,9 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None):
         record[N] = [E[j] + D[j] for j in range(N + 1)]
 
     mode = p.get("call_mode") or "temp"
+    s_fc = conv_to if (use_conv and temp_grid and conv_to is not None and 0 < conv_to < N) else None
     for i in range(N - 1, -1, -1):
-        pu = (math.exp(rf[i] * dtt) - dn) / (u - dn)
+        pu = (math.exp(rf[i] * dtt - qs) - dn) / (u - dn)
         if not 0 < pu < 1:
             raise ValueError("격자 확률이 0~1을 벗어났습니다. 연 Step 수를 늘리거나 변동성을 확인하세요.")
         pd = 1 - pu
@@ -415,15 +589,26 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None):
         can_conv = conv_ok(i)
         cp = call_px.get(i) if use_call else None
         pp = put_px.get(i)
+        if i == s_fc and (mode == "temp" or cp is None):
+            for j in range(i + 1):
+                d_ = dfd * (pu * D[j + 1] + pd * D[j]) + coupon[i]
+                cv = cvalue(i, j) if can_conv else 0.0
+                E[j], D[j] = (cv, 0.0) if cv > d_ else (0.0, d_)
+            if record is not None and i in record:
+                record[i] = [E[j] + D[j] for j in range(i + 1)]
+            continue
         for j in range(i + 1):
             e = dfr * (pu * E[j + 1] + pd * E[j])
             d_ = dfd * (pu * D[j + 1] + pd * D[j]) + coupon[i]
             hold = e + d_
             cv = cvalue(i, j) if can_conv else 0.0
             if mode == "temp" or cp is None:
-                v = max(cv, pp or 0.0, hold)
-                if cp is not None:
-                    v = min(cp, v)
+                if cp is not None and temp_grid and not senior:
+                    v = max(cv, pp or 0.0, min(cp, hold))
+                else:
+                    v = max(cv, pp or 0.0, hold)
+                    if cp is not None:
+                        v = min(cp, v)
                 if can_conv and v == cv and cv > 0:
                     e, d_ = cv, 0.0
                 elif pp is not None and v == pp:
@@ -450,10 +635,11 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None):
             E[j], D[j] = e, d_
         if record is not None and i in record:
             record[i] = [E[j] + D[j] for j in range(i + 1)]
-    ctx = {"N": N, "dt": dtt, "rf": rf, "rd": rd, "u": u, "call_px": call_px, "put_px": put_px}
+    ctx = {"N": N, "dt": dtt, "rf": rf, "rd": rd, "u": u, "call_px": call_px, "put_px": put_px,
+           "bond_pv": bond_pv, "put_first": put_first}
     info = {"N": N, "T": T, "rf_T": math.exp(zf(T)) - 1, "rd_T": math.exp(zd(T)) - 1,
             "put_dates": len(put_px), "call_dates": len(call_px), "redem_ratio": rm,
-            "refix": bool(Xl is not None)}
+            "refix": bool(Xl is not None), "temp": temp_grid}
     if Xl is not None:
         xc = p["_xcache"]
         info.update({"refix_first": xc["first"].isoformat(), "refix_s0": xc["s0"], "refix_nodes": xc["n_adj"]})
@@ -491,9 +677,14 @@ def prepare(p):
 
 def value(p):
     p, has_put, has_call, h, mode = prepare(p)
+    temp_grid = p.get("grid", "temp") == "temp"
 
-    bond, _, _ = lattice(p, False, False, False)
     bp, _, ctx = lattice(p, has_put, False, False)
+    if temp_grid:
+        bond, put = ctx["bond_pv"], (ctx["put_first"] if has_put else 0.0)
+    else:
+        bond = lattice(p, False, False, False)[0]
+        put = bp - bond
     rec = {i: None for i in ctx["call_px"]} if (has_call and mode.startswith("option")) else None
     bpc, info, ctx2 = lattice(p, has_put, True, False, record=rec)
     if has_call and not ctx["call_px"]:
@@ -504,7 +695,7 @@ def value(p):
         full = bpc + h * (lattice(p, has_put, True, True)[0] - bpc)
     else:
         full = bpc
-    res = {"전체가치": full, "일반사채": bond, "Put": bp - bond, "전환권": bpc - bp, "Call": full - bpc}
+    res = {"전체가치": full, "일반사채": bond, "Put": put, "전환권": bpc - bond - put, "Call": full - bpc}
     res["파생상품 합계"] = res["Put"] + res["전환권"] + res["Call"]
     info["call_mode"] = mode
     return {"result": res, "info": info}

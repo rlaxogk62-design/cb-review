@@ -645,7 +645,7 @@ def route(method, path, query="", body=None):
                     raise ValueError("계산 과정 엑셀은 CB·BW·EB·RCPS 격자 평가에서 받을 수 있습니다.")
                 params = engine_params(st)
                 data = calcbook.calc_xlsx(st, params, engine.value(params))
-                name = f"{m['company']}_계산과정_{m.get('bd_tm') or ''}{m.get('kind') or 'CB'}_{ymd}.xlsx"
+                name = f"{m['company']}_계산과정_{m.get('bd_tm') or ''}{m.get('kind') or 'CB'}_{dt.datetime.now().strftime('%y%m%d_%H%M%S')}.xlsx"
             elif path.endswith("review"):
                 data, name = export.review_xlsx(st), f"{m['company']}_FV_review_RAS_{ymd}.xlsx"
             else:
