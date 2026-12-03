@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DART 복합금융상품 리뷰 대시보드</title>
-<link rel="stylesheet" href="css/style.css?v=202612011759">
-<link rel="stylesheet" href="css/web.css?v=202612011759">
+<link rel="stylesheet" href="css/style.css?v=202612030931">
+<link rel="stylesheet" href="css/web.css?v=202612030931">
 </head>
 <body>
 <header class="top">
@@ -14,7 +14,8 @@
 </header>
 <nav class="tabs" id="tabs">
   <button class="tab on" data-tab="review">① 회차 리뷰</button>
-  <button class="tab" data-tab="screen">② 딜 스크리닝 — 시장 전체 발행 회차 평가·순위</button>
+  <button class="tab" data-tab="book">② 장부 점검 — 재무상태표 vs 자동계산</button>
+  <button class="tab" data-tab="screen">③ 발행 조건 순위</button>
 </nav>
 
 <main>
@@ -83,15 +84,15 @@
       </div>
 
       <div class="card">
-        <div class="cardhead"><span class="kicker">6</span>신용등급 · 할인율 곡선 (연 %) — 직접 입력 <span id="curveCount" class="muted"></span></div>
+        <div class="cardhead"><span class="kicker">6</span>신용등급 · 할인율 곡선 (연 %) <span id="curveCount" class="muted"></span></div>
         <div class="grid2">
-          <label class="hidden">발행 구분 (곡선 종류)<select id="placement">
+          <label>발행 구분 (곡선 종류)<select id="placement">
             <option value="1">사모무보증 — 등급 그대로 (예: B0)</option>
             <option value="0">공모무보증 — 공모부+등급 (예: 공모부B+)</option></select></label>
           <label>곡선 등급코드 (Temp DU·EL열)<select id="credit_grade"></select></label>
         </div>
         <div id="niceBox" class="nice"></div>
-        <button id="btnCurves" class="ghost hidden">등급·곡선 다시 불러오기</button>
+        <button id="btnCurves" class="ghost">등급·곡선 다시 불러오기</button>
         <label>Rf 국고채 — Temp DW 시트 DV~EK 16칸 (0.25 0.5 0.75 1 1.5 2 2.5 3 4 5 7 10 15 20 30 50년)
           <textarea id="rf" rows="2" placeholder="2.79	3.01	3.24	3.34 …"></textarea></label>
         <label>Rd 등급별 — EM~EZ 14칸 (0.25 ~ 20년)
@@ -159,13 +160,36 @@
   </div>
 </main>
 
+<main id="bookTab" class="hidden">
+  <section class="hero">
+    <div class="eyebrow">장부 점검</div>
+    <h1>재무상태표의 파생상품 금액 vs 공시로 자동계산한 값</h1>
+    <p>회사 이름만 넣으면 됩니다. 발행·조정 공시와 정기보고서, 주가로 CB·BW·EB 파생상품의 공정가치를 계산해 <b>재무상태표에 적힌 금액과 나란히</b> 보여 줍니다.
+      행을 누르면 회차별 계산과, 차이가 나는 이유를 볼 수 있습니다.</p>
+  </section>
+  <div class="card">
+    <div class="bkform">
+      <label class="grow">회사 이름 (여러 곳은 쉼표로)<input id="bkNames" placeholder="예: 회사A, 회사B" autocomplete="off"></label>
+      <label>기준일 (분기말)<select id="bkDate"></select></label>
+      <label>할인율<select id="bkMode"><option value="auto">자동 (회사별 신용등급)</option><option value="manual">직접 입력</option></select></label>
+      <span id="bkManual" class="bkmanual hidden"><label>Rf %<input id="bkRf" value="3.5"></label><label>Rd %<input id="bkRd" value="12"></label></span>
+    </div>
+    <div class="scbar"><button id="bkStart" class="primary alt">비교하기</button><button id="bkStop" disabled>중지</button>
+      <button id="bkRecent" class="ghost">최근 한 달 발행사 10곳 넣기</button><button id="bkCsv" class="ghost">CSV 저장</button><span id="bkProg" class="muted"></span></div>
+  </div>
+  <div id="bkResult" class="card hidden">
+    <div class="scroll"><table id="bkTable" class="bktable"></table></div>
+    <div class="note"><b>자동계산</b>: 파생상품부채 = 조기상환청구권(풋) + 전환권(주석에서 부채로 본 회차만). 매도청구권 자산 = 회사가 가진 콜. 아래 작은 숫자는 할인율 ±5%p, 변동성을 바꿨을 때의 범위입니다.<br>
+      <b>결과</b>: 비슷함 = 차이 15% 이내 · 가정 차이 범위 = 장부가 위 범위 안 · 차이 큼 = 범위 밖. 점검용 추정치이며 평가 의견이 아닙니다.</div>
+  </div>
+</main>
+
 <main id="screenTab" class="hidden">
   <section class="hero">
-    <div class="eyebrow">딜 스크리닝 — CB · BW · EB · RCPS</div>
-    <h1>시장 전체 발행 회차를 같은 엔진으로 평가해 순위로</h1>
-    <p>기간 안에 발행결정 공시를 낸 상장사의 회차를 모두 불러와, 회차 리뷰와 같은 자동 입력(발행조건 + 조정·잔액 이력)과 Temp 규칙 이항모형으로 평가합니다.
-      <b>발행시점 이론가치</b>(발행가 100 기준)가 100보다 크면 발행 조건이 투자자에게 유리하다는 뜻이고,
-      <b>내재 스프레드</b>는 발행가를 정당화하는 신용 스프레드(Rd − Rf)입니다. 행을 누르면 회차 리뷰 탭에서 그 회차를 엽니다.</p>
+    <div class="eyebrow">발행 조건 순위 — CB · BW · EB · RCPS</div>
+    <h1>최근 발행된 회차의 이론가치를 계산해 순위로</h1>
+    <p>정한 기간에 발행을 공시한 상장사의 회차를 모두 계산합니다. <b>발행시점 이론가치</b>가 100보다 크면, 투자자가 100원을 내고 100원보다 비싼 것을 받았다는 뜻입니다.
+      <b>내재 스프레드</b>는 발행가와 이론가치를 같게 만드는 신용 금리(Rd − Rf)입니다. 행을 누르면 회차 리뷰에서 그 회차를 엽니다.</p>
   </section>
   <div class="card">
     <div class="cardhead"><span class="kicker">조건</span>스크리닝 조건</div>
@@ -205,8 +229,8 @@
   </div>
 </main>
 <div id="toast" class="toast hidden"></div>
-<script src="js/config.js?v=202612011759"></script>
-<script src="js/web.js?v=202612011759"></script>
-<script src="js/app.js?v=202612011759"></script>
+<script src="js/config.js?v=202612030931"></script>
+<script src="js/web.js?v=202612030931"></script>
+<script src="js/app.js?v=202612030931"></script>
 </body>
 </html>

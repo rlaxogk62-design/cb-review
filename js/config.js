@@ -1,1 +1,1 @@
-window.CBR_CONFIG = {"version": "202612011759", "proxy": "https://cb-review-proxy.vercel.app", "repo": "rlaxogk62-design/cb-review"};
+window.CBR_CONFIG = {"version": "202612030931", "proxy": "https://cb-review-proxy.vercel.app", "repo": "rlaxogk62-design/cb-review"};

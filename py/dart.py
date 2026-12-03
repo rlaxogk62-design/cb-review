@@ -717,8 +717,23 @@ def parse_cb(raw, kind="CB"):
             if m2:
                 lim = m2
                 break
+        if not lim:
+            for sec in (bcalls if body else calls) + cwins + ((calls + [p[q:q + 2500] for q in heads_c]) if body else []):
+                sec = re.sub(r"(\d+)\.\s+(\d+)(?=\s*%)", r"\1.\2", sec)
+                m2 = re.search(r"(?:원금|권면|전자등록|발행가액|사채)[^.%]{0,40}?(\d+(?:\.\d+)?)\s*%\s*(?:를|을)?\s*(?:초과하지|넘지|이내|이하|에\s*해당하는\s*금액[^.]{0,30}?(?:매도|매수))", sec)
+                if m2 and 0 < float(m2.group(1)) <= 100:
+                    lim = m2
+                    break
+        size = None
+        if not lim:
+            m3 = re.search(r"취득\s*규모\s*[:：]?\s*(?:최대\s*)?(?:금\s*)?([\d,]{9,})\s*원", p)
+            tot = num(raw.get("bd_fta"))
+            if m3 and tot and 0 < float(m3.group(1).replace(",", "")) <= tot:
+                size = (m3, float(m3.group(1).replace(",", "")) / tot)
         if lim:
             put("Call한도", float(lim.group(1)) / 100, ev(rc, "Call Option", lim.group(0)))
+        elif size:
+            put("Call한도", size[1], ev(rc, "취득규모", size[0].group(0)), note="‘취득규모 최대 금액’ ÷ 발행총액", conf="mid")
         else:
             put("Call한도", 1.0, None, note="한도 비율 표시 없음 → 100% (Temp 기준)", conf="low")
         third = find_in(lambda s: re.search(r"발행회사가\s*지정하는\s*(?:자|제3자)", s))

@@ -2,7 +2,7 @@
 
 - requests 대신 이 모듈의 get/post를 쓴다: DART·야후 주소를 중계 서버(Cloudflare Worker) 주소로 바꿔 동기 XHR로 받는다.
 - DART 인증키는 중계 서버가 붙인다. 브라우저·저장소에는 키가 없다.
-- 법인 서버(나이스 등급·금리 곡선)는 외부 사이트에서 쓰지 않는다 → 등급·곡선은 직접 입력.
+- 법인 서버는 외부 사이트에서 부르지 않는다 → 등급·곡선은 이 PC의 사내 대시보드(web.js) 또는 공개자료(pubrate.py), 아니면 직접 입력.
 """
 import json
 import os
@@ -17,6 +17,7 @@ os.environ["DART_API_KEY"] = "via-proxy"
 PROXY = ""
 
 DART_API = "https://opendart.fss.or.kr/api/"
+ECOS = "https://ecos.bok.or.kr/api/StatisticSearch/sample/json/kr/1/10/817Y002/D/"      # 한국은행 공개 금리
 YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/"
 
 
@@ -46,6 +47,9 @@ def get(url, params=None, headers=None, timeout=None):
         u = PROXY + "/dart/" + url[len(DART_API):]
     elif url.startswith(YAHOO):
         u = PROXY + "/yahoo/" + url[len(YAHOO):]
+    elif url.startswith(ECOS):
+        a, b, item = url[len(ECOS):].split("/")
+        u = f"{PROXY}/ecos/{item}?s={a}&e={b}"
     else:
         raise RuntimeError("허용되지 않은 주소입니다: " + url)
     if params:

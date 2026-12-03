@@ -14,6 +14,8 @@ import engine
 import export
 import market
 import notes
+import balance
+import pubrate
 import screen
 
 try:
@@ -569,6 +571,15 @@ def screen_corp(body):
                         short=lambda rows: any("수집 중" in (r.get("grade_src") or "") for r in rows))
 
 
+def book_corp(body):
+    """장부 점검: 회사 하나의 재무상태표 파생상품 ↔ 공시 자동계산. rf·rd를 주면 그 곡선, 아니면 사내 등급 곡선."""
+    rf, rd = _flat(body.get("rf") or []) or None, _flat(body.get("rd") or []) or None
+    cv = screen.Curves(None, rf, rd) if rf and rd else screen.Curves(ras)
+    key = ("bookcmp", body["corp"]["corp_code"], body.get("upto"), json.dumps([rf, rd, body.get("credit")], sort_keys=True))
+    return screen._memo(key, lambda: balance.compare_corp(body["corp"], body.get("upto"), body.get("credit"), cv, ras), ttl=1800,
+                        short=lambda o: any("수집 중" in (r.get("grade_src") or "") for r in o["rows"]))
+
+
 def route(method, path, query="", body=None):
     """API 한 건 처리 → (상태코드, 내용, 콘텐츠타입, 추가헤더)."""
     q = {k: v[0] for k, v in parse_qs(query or "").items()}
@@ -614,6 +625,8 @@ def route(method, path, query="", body=None):
         if path == "/api/screen/universe":
             kinds = tuple((q.get("kinds") or "CB,BW,EB").split(","))
             return 200, screen.universe(q["since"], q.get("until"), kinds), JSON, None
+        if path == "/api/public/rates":
+            return 200, pubrate.rates(q.get("corp_code"), q["val_date"], q.get("grade") or None), JSON, None
         if path == "/api/screen/info":
             return 200, {"ras": ras is not None}, JSON, None
         if path == "/api/latest":
@@ -624,6 +637,8 @@ def route(method, path, query="", body=None):
             return 200, book_check(st), JSON, None
         if path == "/api/implied":
             return 200, implied_for(st), JSON, None
+        if path == "/api/book/corp":
+            return 200, book_corp(st), JSON, None
         if path == "/api/screen/corp":
             return 200, screen_corp(st), JSON, None
         if path == "/api/value":

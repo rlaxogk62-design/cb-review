@@ -140,6 +140,22 @@ async function api(path, opts) {
 }
 function busy(on, btn) { st.loading = on; if (btn) btn.disabled = on; document.body.style.cursor = on ? 'progress' : ''; }
 
+/* 등급·곡선 받는 길 — 사내 화면: 서버. 웹: 이 PC에서 켜 둔 사내 대시보드(등급·곡선만 허용). 없으면 한 번 실패한 뒤 1분 동안 다시 묻지 않는다 */
+const PC_BOARD = 'http://127.0.0.1:8765';
+let pcFailed = 0;
+async function firmGet(path) {
+  if (!window.CBR_WEB) return api(path);
+  if (Date.now() - pcFailed < 60000) throw new Error('이 PC의 사내 대시보드에 연결되지 않았습니다.');
+  let r;
+  try { r = await fetch(PC_BOARD + path, { signal: AbortSignal.timeout(40000) }); } catch (e) {
+    pcFailed = Date.now();
+    throw new Error('이 PC의 사내 대시보드에 연결되지 않았습니다.');
+  }
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
 /* ------------------------------------------------------------ 1. 검색 */
 async function doSearch() {
   const q = $('#q').value.trim();
@@ -159,6 +175,7 @@ async function doSearch() {
 }
 
 async function pickCorp(c) {
+  if (!st.corp || st.corp.corp_code !== c.corp_code) st.curveManual = false;      // 다른 회사로 바꾸면 할인율을 다시 자동으로
   st.corp = c;
   const box = $('#issueList');
   box.innerHTML = '<span class="muted">발행결정 공시와 정기보고서 주석(RCPS·SO)을 불러오는 중…</span>';
@@ -258,11 +275,204 @@ async function doBook() {
 /* ------------------------------------------------------------ 탭 */
 function showTab(name) {
   document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
-  document.querySelector('main:not(#screenTab)').classList.toggle('hidden', name === 'screen');
+  document.querySelector('main:not(#screenTab):not(#bookTab)').classList.toggle('hidden', name !== 'review');
   $('#screenTab').classList.toggle('hidden', name !== 'screen');
-  if (name === 'screen') { if (location.hash !== '#screen') history.replaceState(null, '', '#screen'); scInit(); }
-  else if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  $('#bookTab').classList.toggle('hidden', name !== 'book');
+  if (name !== 'review') {
+    if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
+    if (name === 'screen') scInit(); else bkInit();
+  } else if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   window.scrollTo(0, 0);
+}
+
+/* ------------------------------------------------------------ 장부 점검: 재무상태표 파생상품 ↔ 공시 자동계산 */
+const bk = { list: [], running: false, stop: false, ready: false };
+const bkE = (v) => (v == null ? '' : (v / 1e8).toLocaleString('ko-KR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
+const bkTone = { same: 'good', range: 'warn', gap: 'bad', nobook: 'bad', nocalc: 'bad', part: 'warn' };
+/* 보고서가 나왔을 분기말 (분기·반기 45일, 사업보고서 90일) 최근 8개 */
+function bkDates() {
+  const out = [];
+  const now = new Date();
+  for (let y = now.getFullYear(); y > now.getFullYear() - 4 && out.length < 8; y -= 1) {
+    for (const md of ['12-31', '09-30', '06-30', '03-31']) {
+      const d = new Date(`${y}-${md}T00:00:00`);
+      if ((now - d) / 864e5 >= (md === '12-31' ? 90 : 46) && out.length < 8) out.push(`${y}-${md}`);
+    }
+  }
+  return out;
+}
+function bkInit() {
+  if (bk.ready) return;
+  bk.ready = true;
+  $('#bkDate').innerHTML = bkDates().map((d) => `<option>${d}</option>`).join('');
+  $('#bkMode').onchange = () => $('#bkManual').classList.toggle('hidden', $('#bkMode').value !== 'manual');
+  $('#bkStart').onclick = bkRun;
+  $('#bkStop').onclick = () => { bk.stop = true; $('#bkProg').textContent += ' — 중지하는 중…'; };
+  $('#bkCsv').onclick = bkCsv;
+  $('#bkRecent').onclick = bkRecent;
+  $('#bkNames').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); bkRun(); } });
+  $('#bkTable').addEventListener('click', (e) => {
+    const open = e.target.closest('[data-open]');
+    if (open) { const [i, j] = open.dataset.open.split(',').map(Number); bkOpen(bk.list[i].o, bk.list[i].o.rows[j]); return; }
+    const tr = e.target.closest('tr[data-i]');
+    if (tr && !e.target.closest('a')) { const z = bk.list[+tr.dataset.i]; z.open = !z.open; bkRender(); }
+  });
+}
+async function bkRecent() {
+  $('#bkProg').textContent = '최근 한 달 발행 공시를 찾는 중…';
+  try {
+    const until = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4);
+    const since = new Date(until); since.setMonth(since.getMonth() - 1);
+    const iso = (d) => d.toISOString().slice(0, 10);
+    const u = await api(`/api/screen/universe?since=${iso(since)}&until=${iso(until)}&kinds=CB,BW,EB`);
+    $('#bkNames').value = u.corps.slice(0, 10).map((c) => c.corp_name).join(', ');
+    $('#bkProg').textContent = `최근 한 달 발행사 ${u.corps.length}곳 중 최근 10곳을 넣었습니다.`;
+  } catch (e) { $('#bkProg').textContent = ''; toast(e.message, true, 6000); }
+}
+async function bkFind(name) {
+  const list = await api('/api/search?q=' + encodeURIComponent(name));
+  return list.find((c) => c.corp_name === name && c.stock_code) || list.find((c) => c.corp_name === name) || list.find((c) => c.stock_code) || list[0];
+}
+/* 회사의 금리 (웹): 이 PC의 사내 대시보드 → 공개자료 → 기본값. 사내 화면은 서버가 회사별로 고른다 */
+async function bkRates(corp, date) {
+  if ($('#bkMode').value === 'manual') {
+    const rf = num($('#bkRf').value), rd = num($('#bkRd').value);
+    if (rf == null || rd == null) throw new Error('Rf·Rd를 숫자로 넣어 주세요.');
+    return { rf: Array(16).fill(rf), rd: Array(14).fill(rd), credit: { mode: 'fixed', fallback: 'B+', src: `직접 입력 Rf ${rf}% · Rd ${rd}%` } };
+  }
+  if (!window.CBR_WEB) return { credit: { mode: 'nice', fallback: 'B+' } };
+  const txt = (xs) => xs.map((x) => (x == null ? '' : x));
+  try {
+    const cr = await firmGet(`/api/credit?corp_code=${corp.corp_code}&company=${encodeURIComponent(corp.corp_name)}&val_date=${date}&private=1`);
+    if (cr.asof && cr.code) {
+      const code = GRADES.includes(cr.code) ? cr.code : 'CCC+';
+      const c = await firmGet(`/api/curves?val_date=${date}&grade=${encodeURIComponent(code)}`);
+      return { rf: txt(c.rf), rd: txt(c.rd), credit: { mode: 'fixed', fallback: code, src: `나이스 ${cr.asof['신용등급']} (${cr.asof['평가일자']})` } };
+    }
+  } catch (e) { /* 사내 대시보드가 없으면 공개자료 */ }
+  const r = await api(`/api/public/rates?corp_code=${corp.corp_code}&val_date=${date}`);
+  if (r.rf && r.rd) return { rf: r.rf, rd: r.rd, credit: { mode: 'fixed', fallback: r.grade, src: r.src } };
+  return { rf: Array(16).fill(3.5), rd: Array(14).fill(12), credit: { mode: 'fixed', fallback: 'B+', note: true, src: '금리를 받지 못해 Rf 3.5% · Rd 12%로 가정' } };
+}
+async function bkRun() {
+  if (bk.running) return;
+  const names = [...new Set($('#bkNames').value.split(/[,\n]/).map((s) => s.trim()).filter(Boolean))];
+  if (!names.length) { toast('회사 이름을 넣어 주세요.', true); return; }
+  if (names.length > 30) { toast('DART 하루 조회 한도 때문에 한 번에 30곳까지만 됩니다.', true, 6000); return; }
+  const date = $('#bkDate').value;
+  bk.running = true; bk.stop = false;
+  bk.list = names.map((name) => ({ name, open: names.length === 1 }));
+  $('#bkStart').disabled = true; $('#bkStop').disabled = false; $('#bkResult').classList.remove('hidden');
+  const t0 = Date.now();
+  let done = 0;
+  const prog = () => { $('#bkProg').textContent = `${done}/${names.length}곳 · ${Math.round((Date.now() - t0) / 1000)}초`; };
+  bkRender(); prog();
+  const queue = bk.list.slice();
+  const worker = async () => {
+    while (queue.length && !bk.stop) {
+      const z = queue.shift();
+      z.state = '계산 중…'; bkRender();
+      try {
+        const c = await bkFind(z.name);
+        if (!c) throw new Error('회사를 찾지 못했습니다.');
+        const corp = { corp_code: c.corp_code, corp_name: c.corp_name, stock_code: c.stock_code };
+        z.o = await api('/api/book/corp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ corp, upto: date, ...(await bkRates(corp, date)) }) });
+        z.state = '';
+      } catch (e) { z.state = '못함: ' + e.message; }
+      done += 1; prog(); bkRender();
+    }
+  };
+  await Promise.all(Array.from({ length: window.CBR_WEB ? 1 : 2 }, worker));
+  $('#bkProg').textContent += bk.stop ? ' — 중지됨' : ' — 완료';
+  bk.running = false;
+  $('#bkStart').disabled = false; $('#bkStop').disabled = true;
+}
+const bkGap = (code, g) => (g != null ? `${g > 0 ? '+' : ''}${(g * 100).toFixed(0)}%` : { nobook: '장부 0', nocalc: '계산 0' }[code] || '');
+function bkSide(o, k) {
+  const c = o.calc, v = o.verdict, has = o.rows.some((r) => r.in_sum);
+  const rng = has && c[k + '_hi'] > 0 ? `<small>${bkE(c[k + '_lo'])} ~ ${bkE(c[k + '_hi'])}</small>` : '';
+  return `<td><b>${bkE(o[k].cmp)}</b></td><td>${has ? `<b>${bkE(c[k])}</b>${rng}` : '-'}</td><td class="${bkTone[v[k]] || ''}">${has && !o.foreign ? bkGap(v[k], v[k + '_gap']) : ''}</td>`;
+}
+/* 한 줄 결론 — 무엇이 얼마나 다르고, 무엇을 바꾸면 같아지는지 */
+function bkSay(o) {
+  const v = o.verdict, c = o.calc, b = o.liab.cmp, d = c.liab - b;
+  const head = {
+    foreign: '재무상태표가 외화라 비교하지 못했습니다.', nobond: '보고기간 말에 남은 CB·BW·EB가 없습니다.', perp: '남은 사채가 영구채뿐이라 파생상품을 계산하지 않았습니다.',
+    fail: '남은 회차를 계산하지 못했습니다. 아래 이유를 보세요.', none: '장부와 계산 모두 파생상품 금액이 거의 없습니다.',
+  }[v.code];
+  if (head) return head;
+  const n = o.whole ? '사채 전체 공정가치' : '파생상품부채';
+  let s = `${n}: 재무상태표 <b>${bkE(b)}억</b>, 자동계산 <b>${bkE(c.liab)}억</b>`;
+  if (v.liab === 'same') s += ' — 거의 같습니다.';
+  else if (v.liab === 'none') s = `매도청구권 자산: 재무상태표 <b>${bkE(o.asset.cmp)}억</b>, 자동계산 <b>${bkE(c.asset)}억</b>.`;
+  else if (v.liab === 'nobook') s += ' — 장부에 없는 금액이 계산됩니다. 다른 과목에 들어 있거나 파생을 떼지 않았을 수 있습니다.';
+  else if (v.liab === 'nocalc') s += ' — 계산값이 거의 없습니다. 장부에 다른 파생상품이 섞였는지 보세요.';
+  else {
+    s += ` — 계산이 <b>${bkE(Math.abs(d))}억 ${d > 0 ? '큽니다' : '작습니다'}</b>. `;
+    const im = o.implied || {};
+    const fits = [];
+    if (im.rd != null) fits.push(`할인율을 <b>${im.rd.toFixed(1)}%</b>로 (계산은 ${im.rd0.toFixed(1)}%)`);
+    if (im.vol != null) fits.push(`변동성을 <b>${im.vol.toFixed(0)}%</b>로 (계산은 ${im.vol0.toFixed(0)}%)`);
+    s += v.liab === 'range' ? '할인율·변동성 가정을 바꾸면 나올 수 있는 차이입니다.' : '할인율 ±5%p와 변동성 범위 안에서는 나오지 않는 차이입니다.';
+    if (fits.length) s += ` ${fits.join(' 또는 ')} 두면 장부와 같아집니다.`;
+    else if (v.liab === 'gap') s += ' 할인율이나 변동성 하나만 바꿔서는 장부와 같아지지 않으니 잔액·전환가·분류를 확인하세요.';
+  }
+  return s;
+}
+function bkDetail(o, i) {
+  const pct = (v) => (v == null ? '' : `${(+v).toFixed(2)}%`);
+  const rows = o.rows.map((r, j) => `<tr${r.in_sum ? '' : ' class="off"'}>
+    <td class="l"><b>${esc(r.name)}</b>${r.rcept_no ? ` <button class="mini" data-open="${i},${j}">회차 리뷰</button>` : ''}</td>
+    <td>${bkE(r.balance)}</td><td>${fmt(r.price)}</td><td>${esc(r.maturity || '')}</td><td>${r.in_sum ? pct(r.rd) : ''}</td>
+    <td>${r.in_sum ? bkE(r.put) : ''}</td><td>${r.in_sum ? bkE(r.conv) : ''}</td><td>${r.in_sum ? bkE(r.call) : ''}</td>
+    <td class="l">${r.in_sum ? `<b>${esc(r.class)}</b> <small>${esc(r.class_why || '')}</small>` : `<span class="muted">${esc(r.status)}</span>`}</td>
+    <td>${r.in_sum ? `<b>${bkE(r.liab)}</b>` : ''}</td><td>${bkE(r.book_liab)}</td></tr>`).join('');
+  const a = o.assume || {}, m = o.market || {};
+  const rg = (x) => (x ? (x[0] === x[1] ? `${x[0]}%` : `${x[0]}~${x[1]}%`) : '-');
+  const src = [...new Set(o.rows.filter((r) => r.in_sum).map((r) => r.grade_src))].join(' / ');
+  const tbl = `<table class="res"><tr><th></th><th>회사 주석</th><th>이 계산</th></tr>
+    <tr><td>변동성</td><td>${rg(a['변동성'])}</td><td>${m.vol ? `${(m.vol * 100).toFixed(1)}% <small>(${esc(m.price_date)} 주가 ${fmt(m.S)}원, 최근 1년)</small>` : esc(m.error || '-')}</td></tr>
+    <tr><td>할인율</td><td>${rg(a['할인율'])}</td><td>${esc(src) || '-'}</td></tr></table>`;
+  const brk = (o.liab.rows || []).length ? `<details><summary>장부 파생상품부채 내역 (주석)</summary><table class="res">${o.liab.rows.map((r) => `<tr><td>${esc(r.label)}</td><td>${bkE(r.amount)}억</td></tr>`).join('')}</table></details>` : '';
+  const alt = o.rows.some((r) => r.in_sum) ? `<p class="muted">분류를 바꿔 보면 — 조기상환권(풋)만: <b>${bkE(o.calc.put_only)}억</b> · 전환권까지 모두 부채: <b>${bkE(o.calc.with_conv)}억</b>${o.calc.liab_note != null ? ` · 회사 주석 변동성을 쓰면: <b>${bkE(o.calc.liab_note)}억</b>` : ''}</p>` : '';
+  return `<p class="bksay">${bkSay(o)}</p>
+    ${o.rows.length ? `<div class="scroll"><table class="sctable bkser"><tr><th class="l">회차</th><th>잔액(억)</th><th>전환가</th><th>만기</th><th>할인율</th><th>풋</th><th>전환권</th><th>콜</th><th class="l">전환권 분류와 근거</th><th>부채 계산(억)</th><th>주석 장부(억)</th></tr>${rows}</table></div>` : ''}
+    ${o.why.length ? `<b>확인할 점</b><ul>${o.why.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}${alt}${tbl}${brk}
+    <p><a class="link" target="_blank" rel="noopener" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${o.report.rcept_no}">${esc(o.report.report_nm)} 원문 (DART) ↗</a></p>`;
+}
+function bkRender() {
+  $('#bkTable').innerHTML = `<tr><th class="l" rowspan="2">회사 · 보고서</th><th colspan="3">파생상품부채 (억원)</th><th colspan="3">매도청구권 자산 (억원)</th><th class="l" rowspan="2">결과</th></tr>
+    <tr><th>재무상태표</th><th>자동계산</th><th>차이</th><th>재무상태표</th><th>자동계산</th><th>차이</th></tr>`
+    + bk.list.map((z, i) => {
+      if (!z.o) return `<tr><td class="l">${esc(z.name)}</td><td colspan="7" class="l muted">${esc(z.state || '기다리는 중')}</td></tr>`;
+      const o = z.o, v = o.verdict;
+      return `<tr data-i="${i}" class="bkrow"><td class="l">${z.open ? '▾' : '▸'} <b>${esc(o.corp.corp_name)}</b><small>${esc(o.period)} · ${esc(o.scope)}</small></td>
+        ${bkSide(o, 'liab')}${bkSide(o, 'asset')}<td class="l"><span class="bkpill ${bkTone[v.code] || ''}">${esc(v.text)}</span></td></tr>`
+        + (z.open ? `<tr class="bkdetail"><td colspan="8">${bkDetail(o, i)}</td></tr>` : '');
+    }).join('');
+}
+function bkCsv() {
+  const ok = bk.list.filter((z) => z.o);
+  if (!ok.length) { toast('저장할 결과가 없습니다.', true); return; }
+  const q = (x) => `"${String(x == null ? '' : x).replace(/<[^>]+>/g, '').replace(/"/g, '""')}"`;
+  const n = (x) => (x == null ? '' : Math.round(x));
+  const lines = [['회사', '기준일', '장부 파생상품부채(원)', '계산 파생상품부채(원)', '계산 하한', '계산 상한', '장부 파생상품자산(원)', '계산 매도청구권(원)', '결과', '설명', '확인할 점'].map(q).join(',')]
+    .concat(ok.map(({ o }) => [o.corp.corp_name, o.period, n(o.liab.cmp), n(o.calc.liab), n(o.calc.liab_lo), n(o.calc.liab_hi), n(o.asset.cmp), n(o.calc.asset), o.verdict.text, bkSay(o), o.why.join(' / ')].map(q).join(',')));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = `장부점검_${$('#bkDate').value}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+async function bkOpen(o, r) {
+  showTab('review');
+  $('#val_date').value = o.period;
+  await pickCorp(o.corp);
+  const it = (st.issues || []).find((x) => x.rcept_no === r.rcept_no) || (st.issues || []).find((x) => x.kind === r.kind && String(x.bd_tm).replace(/\D/g, '') === r.seq);
+  if (!it) { toast('회차 목록에서 이 회차를 찾지 못했습니다. 목록에서 직접 고르세요.', true); return; }
+  const card = [...document.querySelectorAll('#issueList .issue')][st.issues.indexOf(it)];
+  if (card) card.classList.add('on');
+  loadIssue(it);
 }
 
 /* ------------------------------------------------------------ 딜 스크리닝 */
@@ -371,6 +581,12 @@ async function scRun() {
     credit: { mode: !window.CBR_WEB && $('#scNice').checked ? 'nice' : 'fixed', fallback: $('#scGrade').value, company: $('#scCompany').checked } };
   if (window.CBR_WEB) {
     base.rf = scSplit('#scRf'); base.rd = scSplit('#scRd');
+    if (base.rf.length < 2 || base.rd.length < 2) {       // 비어 있으면 공개자료로 채운다
+      try {
+        const r = await api(`/api/public/rates?val_date=${vd}&grade=${encodeURIComponent($('#scGrade').value)}`);
+        if (r.rf) { base.rf = r.rf; base.rd = r.rd; $('#scRf').value = r.rf.join('\t'); $('#scRd').value = r.rd.join('\t'); }
+      } catch (e) { /* 아래에서 안내 */ }
+    }
     if (base.rf.length < 2 || base.rd.length < 2) { toast('외부 웹은 Rf·Rd 곡선을 붙여넣어야 합니다 (신용 가정 등급의 곡선).', true, 6000); return; }
   }
   sc.running = true; sc.stop = false; sc.rows = [];
@@ -481,14 +697,12 @@ async function autoMarketData() {
 
 async function loadCredit() {
   const box = $('#niceBox');
-  if (window.CBR_WEB) {
-    box.innerHTML = '<span class="muted">외부 사이트에서는 나이스 등급을 자동 조회하지 않습니다. 곡선 등급코드를 고르고, 아래 Rf·Rd에 Temp DW의 DV~EK · EM~EZ 값을 붙여넣으세요 (붙여넣은 값은 이 브라우저에 기억됩니다).</span>';
-    return;
-  }
-  box.innerHTML = '<span class="muted">나이스 신용등급 조회 중…</span>';
+  st.pub = null;
+  box.innerHTML = '<span class="muted">나이스 신용등급 조회 중…' + (window.CBR_WEB ? ' (브라우저가 이 기기·로컬 네트워크 연결을 물으면 [허용]을 눌러 주세요)' : '') + '</span>';
   try {
     const priv = $('#placement').value;
-    const r = await api(`/api/credit?corp_code=${st.corp.corp_code}&company=${encodeURIComponent(st.corp.corp_name)}&val_date=${$('#val_date').value}&private=${priv}`);
+    const r = await firmGet(`/api/credit?corp_code=${st.corp.corp_code}&company=${encodeURIComponent(st.corp.corp_name)}&val_date=${$('#val_date').value}&private=${priv}`);
+    if (window.CBR_WEB && !r.asof) throw new Error(r.collecting ? r.message : '나이스에 평가기준일 이전 등급이 없습니다.');
     st.credit = r; st.city = r.city;
     if (r.collecting) {
       box.innerHTML = `<span class="warnc">${esc(r.message)}</span>`;
@@ -509,24 +723,61 @@ async function loadCredit() {
       if (age > 1.5) box.insertAdjacentHTML('beforeend', `<div class="warnc">평가기준일 기준 최신 등급이 ${age.toFixed(1)}년 전(${esc(r.asof['평가일자'])}) 것입니다. 재무 상태·다른 평가로 등급을 판단해 곡선 등급코드를 직접 정하세요 (KICPA 3.7).</div>`);
     }
   } catch (e) {
+    if (window.CBR_WEB) { await publicCredit(box, e.message); return; }
     box.innerHTML = `<span class="warnc">나이스 등급을 불러오지 못했습니다: ${esc(e.message)} — 법인 서버(사내망) 연결을 확인하거나 등급코드를 직접 넣으세요.</span>`;
+  }
+}
+
+/* 웹에서 사내 대시보드가 없을 때: 정기보고서에 적힌 신용등급 */
+async function publicCredit(box, why) {
+  box.innerHTML = '<span class="muted">공개자료(정기보고서 신용등급)에서 찾는 중…</span>';
+  try {
+    const r = await api(`/api/public/rates?corp_code=${st.corp.corp_code}&val_date=${$('#val_date').value}`);
+    st.pub = r;
+    fillGradeOptions();
+    if (!st.gradeManual) setGrade(r.grade);
+    const n = r.note_rd;
+    box.innerHTML = `<div class="warnc">${esc(why)} 그래서 공개자료로 근사합니다 — Temp 곡선(나이스)과 값이 다릅니다.</div>
+      <div>${r.rating ? `신용등급 <b>${esc(r.rating.grade)}</b> <span class="muted">(${esc(r.rating.date)} ${esc(r.rating.agency)}, ${esc(r.report.report_nm)})</span>` : `<b>${esc(r.why)}</b>`}
+      ${n ? ` · 회사 주석 할인율 <b>${n[0] === n[1] ? n[0] : n[0] + '~' + n[1]}%</b>` : ''}</div>`;
+  } catch (e) {
+    box.innerHTML = `<span class="warnc">${esc(why)} 공개자료에서도 찾지 못했습니다: ${esc(e.message)} — 등급을 고르거나 Rf·Rd를 붙여넣으세요.</span>`;
+  }
+}
+async function publicCurves(grade, note) {
+  try {
+    const r = st.pub && st.pub.rf && st.pub.grade === grade ? st.pub
+      : await api(`/api/public/rates?val_date=${$('#val_date').value}&grade=${encodeURIComponent(grade)}`);
+    if (!r.rf) throw new Error(r.error || '금리를 받지 못했습니다.');
+    $('#rf').value = r.rf.join('\t'); $('#rd').value = r.rd.join('\t');
+    curveCount();
+    note.innerHTML = `${esc(r.src)}. <span class="warnc">근사값입니다</span> — BBB- 아래 등급은 한 단계마다 1.5%p를 더한 가정이고 3년물 스프레드를 모든 만기에 씁니다. Temp와 똑같이 맞추려면 DW의 DV~EK·EM~EZ를 붙여넣으세요.`;
+    markStale();
+  } catch (e) {
+    note.innerHTML = `<span class="warnc">할인율을 자동으로 받지 못했습니다.</span> ${esc(e.message)} 내 PC 대시보드를 켜고 다시 불러오거나, Temp DW의 DV~EK·EM~EZ를 붙여넣으세요.`
+      + (curve('#rf').length ? ' 아래 칸에는 마지막으로 쓴 값이 들어 있습니다.' : '');
   }
 }
 
 async function loadCurves() {
   const grade = $('#credit_grade').value.trim();
   const note = $('#curveNote');
-  if (window.CBR_WEB) { note.textContent = '직접 붙여넣은 값을 3개월 이표 YTM으로 보고 zero 금리로 부트스트랩합니다.'; return; }
+  if (window.CBR_WEB && st.curveManual) {
+    note.innerHTML = '직접 넣은 Rf·Rd를 쓰는 중입니다. 자동 값으로 바꾸려면 [등급·곡선 다시 불러오기]를 누르세요.';
+    return;
+  }
   note.textContent = '할인율 곡선 조회 중…';
+  if (window.CBR_WEB && st.pub) { await publicCurves(grade, note); return; }
   try {
-    const r = await api(`/api/curves?val_date=${$('#val_date').value}&grade=${encodeURIComponent(grade)}`);
+    const r = await firmGet(`/api/curves?val_date=${$('#val_date').value}&grade=${encodeURIComponent(grade)}`);
     $('#rf').value = r.rf.map((x) => (x == null ? '' : x)).join('\t');
     if (r.rd) $('#rd').value = r.rd.map((x) => (x == null ? '' : x)).join('\t');
     curveCount();
-    note.textContent = `법인 RAS 서버 (엑셀 매크로와 같은 곡선) · 국고채 ${r.rf_date}` + (r.rd ? ` · ${grade} ${r.rd_date} (${(r.rd_query || {})['구분'] || ''})` : ' · 등급코드가 없어 Rd는 비워 두었습니다')
+    note.textContent = `${window.CBR_WEB ? '이 PC의 사내 대시보드 — ' : ''}법인 RAS 서버 (엑셀 매크로와 같은 곡선) · 국고채 ${r.rf_date}` + (r.rd ? ` · ${grade} ${r.rd_date} (${(r.rd_query || {})['구분'] || ''})` : ' · 등급코드가 없어 Rd는 비워 두었습니다')
       + '. 3개월 이표 YTM으로 보고 zero 금리로 부트스트랩합니다.';
     markStale();
   } catch (e) {
+    if (window.CBR_WEB) { await publicCurves(grade, note); return; }
     note.innerHTML = `<span class="warnc">곡선을 불러오지 못했습니다: ${esc(e.message)}</span> — 사외라면 Temp DW의 DV~EK·EM~EZ를 붙여넣으세요.`;
   }
 }
@@ -1194,7 +1445,12 @@ window.addEventListener('DOMContentLoaded', () => {
   $('#btnReview2').onclick = () => doExport('review');
   $('#btnCalc').onclick = () => doExport('calc');
   $('#btnCalc2').onclick = () => doExport('calc');
-  ['#rf', '#rd', '#credit_grade'].forEach((id) => $(id).addEventListener('input', curveCount));
+  ['#rf', '#rd', '#credit_grade'].forEach((id) => $(id).addEventListener('input', () => curveCount()));
+  ['#rf', '#rd'].forEach((id) => $(id).addEventListener('input', () => {        // 사람이 넣은 값은 자동 값으로 덮지 않는다 (웹)
+    if (!window.CBR_WEB || st.curveManual) return;
+    st.curveManual = true;
+    $('#curveNote').textContent = '직접 넣은 Rf·Rd를 씁니다. 자동 값으로 바꾸려면 [등급·곡선 다시 불러오기]를 누르세요.';
+  }));
   ['#rf', '#rd'].forEach((id) => $(id).addEventListener('paste', (e) => {
     const vals = excelPasteNumbers(e);
     if (!vals) return;                                  // 엑셀 표가 아니면 평소처럼 붙여 넣기
@@ -1206,10 +1462,10 @@ window.addEventListener('DOMContentLoaded', () => {
   }));
   ['#S', '#sigma', '#steps_per_year'].forEach((id) => $(id).addEventListener('change', () => { st.market.source = '수동 입력'; markStale(); }));
   $('#val_date').addEventListener('change', () => { if (st.issue) loadIssue(st.issue, true); });
-  $('#btnCurves').onclick = async () => { st.gradeManual = false; await loadCredit(); await loadCurves(); };
+  $('#btnCurves').onclick = async () => { st.gradeManual = false; st.curveManual = false; pcFailed = 0; await loadCredit(); await loadCurves(); };
   $('#btnBook').onclick = doBook;
   document.querySelectorAll('#tabs .tab').forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
-  if (location.hash === '#screen') showTab('screen');
+  if (location.hash === '#screen' || location.hash === '#book') showTab(location.hash.slice(1));
   $('#placement').addEventListener('change', async () => { st.gradeManual = false; await loadCredit(); await loadCurves(); });
   $('#credit_grade').addEventListener('change', () => { st.gradeManual = true; loadCurves(); renderAssume(); });
   ['#period', '#window'].forEach((id) => $(id).addEventListener('change', loadMarket));
