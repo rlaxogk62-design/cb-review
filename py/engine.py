@@ -143,6 +143,17 @@ def datedif_m(a, b):
     return (b.year - a.year) * 12 + (b.month - a.month) - (1 if b.day < a.day else 0)
 
 
+def refix_flags(N, s0, interval):
+    """X!17·18행 그대로. 17행 = IF(AND(오른쪽 칸 17행=0, D7=E6), D7, ROUNDDOWN(MOD(step, D6), 0)), 18행 = step>=조정초step이고 17행이 조정초step의 값과 같음.
+    마지막 열의 오른쪽은 빈 칸(0)이다."""
+    d7 = 0 if s0 == interval else s0
+    e6 = math.floor(interval)
+    mod = [0] * (N + 2)
+    for n in range(N, -1, -1):
+        mod[n] = d7 if (mod[n + 1] == 0 and d7 == e6) else int(n - interval * math.floor(n / interval))
+    return [n >= s0 and s0 <= N and mod[n] == mod[s0] for n in range(N + 1)]
+
+
 def refix_schedule(p, N, spy, val):
     """조정초step과 단계별 조정일 여부. Temp Input!C31·C33, X!D6~D8·F7·17~18행을 그대로 따른다.
     전환가격조정시작일이 비어 있으면 Temp처럼 엑셀 날짜 0(1900-01-00 = 1899-12-31)을 기준으로 삼는다."""
@@ -155,19 +166,8 @@ def refix_schedule(p, N, spy, val):
     else:
         first = anchor
     s0 = max(xround((first - val).days / 365 * spy), 1) + int(p.get("refix_adjust") or 0)
-    interval = round(spy / freq, 1)
-    d7 = 0 if abs(s0 - interval) < 1e-9 else s0
-    e6 = math.floor(interval)
-
-    def raw(n):
-        return math.floor(math.fmod(n, interval) + 1e-9)
-
-    def mod(n):
-        return d7 if (raw(n + 1) == 0 and d7 == e6) else raw(n)
-
-    target = mod(s0)
-    adj = [n >= s0 and mod(n) == target for n in range(N + 1)]
-    return s0, adj, first
+    interval = round_half_up(spy / freq, 1)
+    return s0, refix_flags(N, s0, interval), first
 
 
 def x_lattice(p, N, S0, u, adj, s0):
@@ -554,7 +554,7 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None):
     qs = ((1 + q) ** dtt - 1) if q else 0.0
 
     if trace is not None:
-        trace.update(N=N, dt=dtt, u=u, S0=S0, F=F, sigma=sig, spy=spy, temp_grid=temp_grid, rf=list(rf), rd=list(rd),
+        trace.update(N=N, dt=dtt, u=u, S0=S0, F=F, sigma=sig, spy=spy, temp_grid=temp_grid, temp_rate=bool(temp_rate), rf=list(rf), rd=list(rd),
                      coupon=list(coupon), put_px=dict(put_px), call_px=dict(call_px) if use_call else {},
                      conv=[bool(conv_ok(i)) for i in range(N + 1)], Rm=Rm, R=R, thr=thr, redem_ratio=rm,
                      x0=float(p["conv_price"]), s_fc=conv_to if (use_conv and temp_grid) else None, DF=list(DFd),

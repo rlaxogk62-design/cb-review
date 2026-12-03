@@ -1470,7 +1470,7 @@ async function doExport(kind) {
     await doValue();
     if (!st.result) return;                     // 계산 실패 시 doValue가 오류를 보여 준다
   }
-  if (kind === 'calc') toast('계산 과정 엑셀을 만드는 중입니다 (격자가 크면 몇 초 걸립니다)…', false, 4000);
+  if (kind === 'calc') toast('계산 과정 엑셀을 만드는 중입니다 (격자가 크면 1분까지 걸립니다)…', false, 8000);
   try {
     const r = await api('/api/export/' + kind, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload()) });
     const blob = await r.blob();
