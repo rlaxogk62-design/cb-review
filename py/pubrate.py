@@ -17,6 +17,7 @@ import screen
 ECOS = "https://ecos.bok.or.kr/api/StatisticSearch/sample/json/kr/1/10/817Y002/D/"
 RF_ITEMS = [(0.25, "010400000"), (1, "010190000"), (2, "010195000"), (3, "010200000"), (5, "010200001"), (10, "010210000"), (20, "010220000"), (30, "010230000")]
 AA, BBB = "010300000", "010320000"
+TRIES = 5
 NOTCH = 1.5
 NOTCHES = ("AA-", "A+", "A0", "A-", "BBB+", "BBB0", "BBB-", "BB+", "BB0", "BB-", "B+", "B0", "B-", "CCC+")
 
@@ -27,12 +28,13 @@ def _item(code, date):
     u = f"{ECOS}{(d - dt.timedelta(days=13)):%Y%m%d}/{d:%Y%m%d}/{code}"
 
     def run():
-        j = requests.get(u, timeout=30)
-        j.raise_for_status()
-        rows = [(r["TIME"], float(r["DATA_VALUE"])) for r in (j.json().get("StatisticSearch") or {}).get("row", []) if r.get("DATA_VALUE")]
-        if not rows:
-            raise RuntimeError("한국은행 금리 자료가 없습니다.")
-        return max(rows)
+        for _ in range(TRIES):
+            j = requests.get(u, timeout=30)
+            j.raise_for_status()
+            rows = [(r["TIME"], float(r["DATA_VALUE"])) for r in (j.json().get("StatisticSearch") or {}).get("row", []) if r.get("DATA_VALUE")]
+            if rows:
+                return max(rows)
+        raise RuntimeError("한국은행 금리 자료가 없습니다.")
     return screen._memo(("ecos", code, date), run, ttl=12 * 3600)
 
 
