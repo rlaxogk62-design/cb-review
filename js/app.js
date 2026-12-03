@@ -175,8 +175,14 @@ async function doSearch() {
 }
 
 async function pickCorp(c) {
-  if (!st.corp || st.corp.corp_code !== c.corp_code) st.curveManual = false;      // 다른 회사로 바꾸면 할인율을 다시 자동으로
+  if (st.corp && st.corp.corp_code !== c.corp_code) {        // 다른 회사: 이전 회차 화면을 닫고 등급·할인율을 비운다
+    st.issue = null;
+    clearInterval(st.watch);
+    $('#newBanner').classList.add('hidden');
+    $('#work').classList.add('hidden'); $('#resultCard').classList.add('hidden');
+  }
   st.corp = c;
+  checkRates();
   const box = $('#issueList');
   box.innerHTML = '<span class="muted">발행결정 공시와 정기보고서 주석(RCPS·SO)을 불러오는 중…</span>';
   try {
@@ -200,12 +206,14 @@ async function pickCorp(c) {
 /* ------------------------------------------------------------ 2. 회차 불러오기 */
 async function loadIssue(it, keepManual = false) {
   st.issue = it;
+  checkRates();
   const vd = $('#val_date').value;
   toast('공시 원문·조정 이력·재무 정보를 읽는 중… (처음엔 20~40초)', false, 60000);
   busy(true);
   try {
     const extra = it.note ? `&kind=${it.kind}&key=${encodeURIComponent(it.key || '')}` : '';
     const r = await api(`/api/load?corp_code=${st.corp.corp_code}&rcept_no=${it.rcept_no}&val_date=${vd}${extra}`);
+    if (st.issue !== it) { busy(false); return false; }       // 읽는 동안 다른 회차·회사를 고름
     const prev = st.fields;
     const prevKind = st.loadedKind;
     st.loadedKind = it.kind;
@@ -224,6 +232,7 @@ async function loadIssue(it, keepManual = false) {
     st.related = r.related || [];
     renderFields(); renderAlerts(); renderReport(); renderAssume(); renderRelated();
     if (!keepManual) $('#placement').value = (st.fields['사모여부'] || {}).value === '공모' ? '0' : '1';
+    checkRates();
     applyKindLayout(it, prevKind);
     await showDoc(it.rcept_no);
     $('#docTitle').textContent = it.note
@@ -669,10 +678,11 @@ function applyKindLayout(it, prevKind) {
     $('#soNote').textContent = `측정일 ${measureDate()} — ${((st.fields['결제방식'] || {}).value || '주식결제형')}. `
       + '주가·변동성·Rf 칸에는 주석의 회사 가정이 들어가 있습니다 (회사 공정가치 재현용). 고쳐서 민감도를 볼 수 있습니다.';
     // 곡선은 CB용으로 기억해 둔 값을 보관해 두고 SO 가정을 넣는다
-    if (prevKind !== 'SO') st.savedCurves = { rf: $('#rf').value, rd: $('#rd').value };
+    if (prevKind !== 'SO' && !st.savedCurves) st.savedCurves = { rf: $('#rf').value, rd: $('#rd').value };
     const f = (k) => (st.fields[k] || {}).value;
     if (f('회사S') != null) $('#S').value = f('회사S');
     if (f('회사변동성') != null) $('#sigma').value = (+f('회사변동성')).toFixed(4);
+    $('#rf').value = ''; $('#rd').value = '';
     if (f('회사Rf') != null) { $('#rf').value = String(+(f('회사Rf') * 100).toFixed(4)); $('#rd').value = ''; }
     st.market = { S: num($('#S').value), sigma: num($('#sigma').value), source: '주석(회사 평가 가정)' };
     $('#mktSrc').textContent = '주석(회사 평가 가정)';
@@ -680,6 +690,7 @@ function applyKindLayout(it, prevKind) {
     curveCount(false);
   } else if (prevKind === 'SO' && st.savedCurves) {
     $('#rf').value = st.savedCurves.rf; $('#rd').value = st.savedCurves.rd; curveCount(false);
+    st.savedCurves = null;
   }
 }
 
@@ -690,22 +701,59 @@ async function autoMarketData() {
     toast('주식선택권 조건과 회사 평가 가정을 채웠습니다. [평가 계산]으로 회사 공정가치와 대조하세요.');
     return;
   }
+  const me = st.rateFor;
   await Promise.allSettled([loadMarket(), loadCredit()]);
+  if (me !== st.rateFor) return;                  // 그사이 다른 회사로 바꿈
   await loadCurves();
   toast('자동 입력 완료. 입력칸을 누르면 원문 근거가 형광펜으로 표시됩니다.');
 }
 
+/* 신용등급·할인율은 ‘회사 · 평가기준일 · 사모/공모’ 하나에만 쓴다.
+ * 하나라도 바뀌면 칸을 비우고 새로 받은 값만 채운다 — 이전 회사 값으로 평가되는 일이 없게. */
+function clearCurves() {
+  if (!$('#rf').value && !$('#rd').value) return;
+  $('#rf').value = ''; $('#rd').value = '';
+  curveCount(false);
+  markStale();
+}
+function checkRates() {
+  const o = st.rateFor, k = { corp: st.corp.corp_code, vd: $('#val_date').value, pl: $('#placement').value };
+  if (o && o.corp === k.corp && o.vd === k.vd && o.pl === k.pl) return;
+  if (!o || o.corp !== k.corp || o.pl !== k.pl) {
+    st.gradeManual = false;
+    $('#credit_grade').value = '';
+    $('#niceBox').innerHTML = '';
+    st.credit = null; st.city = null; st.pub = null;
+  }
+  st.rateFor = k; st.curveManual = false; st.savedCurves = null;
+  clearCurves();
+  $('#curveNote').textContent = '';
+  let c = {};
+  try { c = JSON.parse(localStorage.getItem('curves') || '{}'); } catch (e) { /* 무시 */ }
+  if (!o && c.manual && c.corp === k.corp && c.vd === k.vd && c.pl === k.pl) {     // 새로고침 전에 이 회사에 직접 넣은 값
+    $('#rf').value = c.rf || ''; $('#rd').value = c.rd || '';
+    st.curveManual = true;
+    if (c.gradeManual && c.grade) { setGrade(c.grade); st.gradeManual = true; }
+    curveCount(false);
+  }
+}
+const KEEP_NOTE = ' 직접 넣은 Rf·Rd는 그대로 두었습니다.';
+
 async function loadCredit() {
   const box = $('#niceBox');
+  const me = st.rateFor, seq = st.creditSeq = (st.creditSeq || 0) + 1;
+  const late = () => me !== st.rateFor || seq !== st.creditSeq;
   st.pub = null;
+  if (!st.gradeManual) $('#credit_grade').value = '';
   box.innerHTML = '<span class="muted">나이스 신용등급 조회 중…' + (window.CBR_WEB ? ' (브라우저가 이 기기·로컬 네트워크 연결을 물으면 [허용]을 눌러 주세요)' : '') + '</span>';
   try {
     const priv = $('#placement').value;
     const r = await firmGet(`/api/credit?corp_code=${st.corp.corp_code}&company=${encodeURIComponent(st.corp.corp_name)}&val_date=${$('#val_date').value}&private=${priv}`);
+    if (late()) return;
     if (window.CBR_WEB && !r.asof) throw new Error(r.collecting ? r.message : '나이스에 평가기준일 이전 등급이 없습니다.');
     st.credit = r; st.city = r.city;
     if (r.collecting) {
-      box.innerHTML = `<span class="warnc">${esc(r.message)}</span>`;
+      box.innerHTML = `<span class="warnc">${esc(r.message)} 그동안 등급과 Rd는 비워 둡니다 — 3분 뒤 [등급·곡선 다시 불러오기]를 누르세요.</span>`;
       return;
     }
     const asof = r.asof || {};
@@ -723,16 +771,18 @@ async function loadCredit() {
       if (age > 1.5) box.insertAdjacentHTML('beforeend', `<div class="warnc">평가기준일 기준 최신 등급이 ${age.toFixed(1)}년 전(${esc(r.asof['평가일자'])}) 것입니다. 재무 상태·다른 평가로 등급을 판단해 곡선 등급코드를 직접 정하세요 (KICPA 3.7).</div>`);
     }
   } catch (e) {
-    if (window.CBR_WEB) { await publicCredit(box, e.message); return; }
+    if (late()) return;
+    if (window.CBR_WEB) { await publicCredit(box, e.message, late); return; }
     box.innerHTML = `<span class="warnc">나이스 등급을 불러오지 못했습니다: ${esc(e.message)} — 법인 서버(사내망) 연결을 확인하거나 등급코드를 직접 넣으세요.</span>`;
   }
 }
 
 /* 웹에서 사내 대시보드가 없을 때: 정기보고서에 적힌 신용등급 */
-async function publicCredit(box, why) {
+async function publicCredit(box, why, late) {
   box.innerHTML = '<span class="muted">공개자료(정기보고서 신용등급)에서 찾는 중…</span>';
   try {
     const r = await api(`/api/public/rates?corp_code=${st.corp.corp_code}&val_date=${$('#val_date').value}`);
+    if (late()) return;
     st.pub = r;
     fillGradeOptions();
     if (!st.gradeManual) setGrade(r.grade);
@@ -741,44 +791,55 @@ async function publicCredit(box, why) {
       <div>${r.rating ? `신용등급 <b>${esc(r.rating.grade)}</b> <span class="muted">(${esc(r.rating.date)} ${esc(r.rating.agency)}, ${esc(r.report.report_nm)})</span>` : `<b>${esc(r.why)}</b>`}
       ${n ? ` · 회사 주석 할인율 <b>${n[0] === n[1] ? n[0] : n[0] + '~' + n[1]}%</b>` : ''}</div>`;
   } catch (e) {
+    if (late()) return;
     box.innerHTML = `<span class="warnc">${esc(why)} 공개자료에서도 찾지 못했습니다: ${esc(e.message)} — 등급을 고르거나 Rf·Rd를 붙여넣으세요.</span>`;
   }
 }
-async function publicCurves(grade, note) {
+async function publicCurves(grade, note, late) {
   try {
+    if (!grade) throw new Error('신용등급을 정하지 못했습니다.');
     const r = st.pub && st.pub.rf && st.pub.grade === grade ? st.pub
       : await api(`/api/public/rates?val_date=${$('#val_date').value}&grade=${encodeURIComponent(grade)}`);
+    if (late()) return;
     if (!r.rf) throw new Error(r.error || '금리를 받지 못했습니다.');
     $('#rf').value = r.rf.join('\t'); $('#rd').value = r.rd.join('\t');
     curveCount();
     note.innerHTML = `${esc(r.src)}. <span class="warnc">근사값입니다</span> — BBB- 아래 등급은 한 단계마다 1.5%p를 더한 가정이고 3년물 스프레드를 모든 만기에 씁니다. Temp와 똑같이 맞추려면 DW의 DV~EK·EM~EZ를 붙여넣으세요.`;
     markStale();
   } catch (e) {
+    if (late()) return;
     note.innerHTML = `<span class="warnc">할인율을 자동으로 받지 못했습니다.</span> ${esc(e.message)} 내 PC 대시보드를 켜고 다시 불러오거나, Temp DW의 DV~EK·EM~EZ를 붙여넣으세요.`
-      + (curve('#rf').length ? ' 아래 칸에는 마지막으로 쓴 값이 들어 있습니다.' : '');
+      + (st.curveManual ? KEEP_NOTE : ' 이전 값으로 평가되지 않게 칸을 비웠습니다.');
   }
 }
 
 async function loadCurves() {
   const grade = $('#credit_grade').value.trim();
   const note = $('#curveNote');
+  const me = st.rateFor, seq = st.curveSeq = (st.curveSeq || 0) + 1;
+  const late = () => me !== st.rateFor || seq !== st.curveSeq;
   if (window.CBR_WEB && st.curveManual) {
     note.innerHTML = '직접 넣은 Rf·Rd를 쓰는 중입니다. 자동 값으로 바꾸려면 [등급·곡선 다시 불러오기]를 누르세요.';
     return;
   }
+  if (!st.curveManual) clearCurves();              // 새 값을 받았을 때만 채운다
   note.textContent = '할인율 곡선 조회 중…';
-  if (window.CBR_WEB && st.pub) { await publicCurves(grade, note); return; }
+  if (window.CBR_WEB && st.pub) { await publicCurves(grade, note, late); return; }
   try {
     const r = await firmGet(`/api/curves?val_date=${$('#val_date').value}&grade=${encodeURIComponent(grade)}`);
+    if (late()) return;
     $('#rf').value = r.rf.map((x) => (x == null ? '' : x)).join('\t');
-    if (r.rd) $('#rd').value = r.rd.map((x) => (x == null ? '' : x)).join('\t');
+    $('#rd').value = r.rd ? r.rd.map((x) => (x == null ? '' : x)).join('\t') : '';
+    st.curveManual = false;
     curveCount();
     note.textContent = `${window.CBR_WEB ? '이 PC의 사내 대시보드 — ' : ''}법인 RAS 서버 (엑셀 매크로와 같은 곡선) · 국고채 ${r.rf_date}` + (r.rd ? ` · ${grade} ${r.rd_date} (${(r.rd_query || {})['구분'] || ''})` : ' · 등급코드가 없어 Rd는 비워 두었습니다')
       + '. 3개월 이표 YTM으로 보고 zero 금리로 부트스트랩합니다.';
     markStale();
   } catch (e) {
-    if (window.CBR_WEB) { await publicCurves(grade, note); return; }
-    note.innerHTML = `<span class="warnc">곡선을 불러오지 못했습니다: ${esc(e.message)}</span> — 사외라면 Temp DW의 DV~EK·EM~EZ를 붙여넣으세요.`;
+    if (late()) return;
+    if (window.CBR_WEB) { await publicCurves(grade, note, late); return; }
+    note.innerHTML = `<span class="warnc">곡선을 불러오지 못했습니다: ${esc(e.message)}</span> — 사외라면 Temp DW의 DV~EK·EM~EZ를 붙여넣으세요.`
+      + (st.curveManual ? KEEP_NOTE : ' 이전 값으로 평가되지 않게 칸을 비웠습니다.');
   }
 }
 
@@ -1219,7 +1280,7 @@ function curveCount(save = true) {
   const rf = curve('#rf').length, rd = curve('#rd').length;
   $('#curveCount').textContent = `Rf ${rf}/16 · Rd ${rd}/14`;
   $('#curveCount').className = 'muted' + (rf === 16 && rd === 14 ? '' : ' warnc');
-  if (save && !isSO()) localStorage.setItem('curves', JSON.stringify({ rf: $('#rf').value, rd: $('#rd').value, grade: $('#credit_grade').value }));
+  if (save && !isSO()) localStorage.setItem('curves', JSON.stringify({ rf: $('#rf').value, rd: $('#rd').value, grade: $('#credit_grade').value, ...(st.rateFor || {}), manual: !!st.curveManual, gradeManual: !!st.gradeManual }));
 }
 
 async function loadMarket() {
@@ -1445,11 +1506,10 @@ window.addEventListener('DOMContentLoaded', () => {
   $('#btnReview2').onclick = () => doExport('review');
   $('#btnCalc').onclick = () => doExport('calc');
   $('#btnCalc2').onclick = () => doExport('calc');
-  ['#rf', '#rd', '#credit_grade'].forEach((id) => $(id).addEventListener('input', () => curveCount()));
   ['#rf', '#rd'].forEach((id) => $(id).addEventListener('input', () => {        // 사람이 넣은 값은 자동 값으로 덮지 않는다 (웹)
-    if (!window.CBR_WEB || st.curveManual) return;
+    if (st.curveManual || isSO()) return;
     st.curveManual = true;
-    $('#curveNote').textContent = '직접 넣은 Rf·Rd를 씁니다. 자동 값으로 바꾸려면 [등급·곡선 다시 불러오기]를 누르세요.';
+    if (window.CBR_WEB) $('#curveNote').textContent = '직접 넣은 Rf·Rd를 씁니다. 자동 값으로 바꾸려면 [등급·곡선 다시 불러오기]를 누르세요.';
   }));
   ['#rf', '#rd'].forEach((id) => $(id).addEventListener('paste', (e) => {
     const vals = excelPasteNumbers(e);
@@ -1462,12 +1522,22 @@ window.addEventListener('DOMContentLoaded', () => {
   }));
   ['#S', '#sigma', '#steps_per_year'].forEach((id) => $(id).addEventListener('change', () => { st.market.source = '수동 입력'; markStale(); }));
   $('#val_date').addEventListener('change', () => { if (st.issue) loadIssue(st.issue, true); });
-  $('#btnCurves').onclick = async () => { st.gradeManual = false; st.curveManual = false; pcFailed = 0; await loadCredit(); await loadCurves(); };
+  $('#btnCurves').onclick = async () => {
+    const me = st.rateFor, typed = st.curveManual ? [$('#rf').value, $('#rd').value] : null;
+    st.gradeManual = false; st.curveManual = false; pcFailed = 0;
+    await loadCredit(); await loadCurves();
+    if (typed && me === st.rateFor && !$('#rf').value && !$('#rd').value) {      // 못 받았으면 직접 넣은 값을 되돌린다
+      [$('#rf').value, $('#rd').value] = typed;
+      st.curveManual = true; curveCount();
+      $('#curveNote').insertAdjacentHTML('beforeend', KEEP_NOTE);
+    }
+  };
   $('#btnBook').onclick = doBook;
   document.querySelectorAll('#tabs .tab').forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
   if (location.hash === '#screen' || location.hash === '#book') showTab(location.hash.slice(1));
-  $('#placement').addEventListener('change', async () => { st.gradeManual = false; await loadCredit(); await loadCurves(); });
-  $('#credit_grade').addEventListener('change', () => { st.gradeManual = true; loadCurves(); renderAssume(); });
+  ['#rf', '#rd', '#credit_grade'].forEach((id) => $(id).addEventListener('input', () => curveCount()));
+  $('#placement').addEventListener('change', async () => { checkRates(); st.gradeManual = false; await loadCredit(); await loadCurves(); });
+  $('#credit_grade').addEventListener('change', () => { st.gradeManual = true; curveCount(); loadCurves(); renderAssume(); });
   ['#period', '#window'].forEach((id) => $(id).addEventListener('change', loadMarket));
   $('#volMethod').addEventListener('change', () => { applyVolMethod(); markStale(); localStorage.setItem('volMethod', $('#volMethod').value); });
   if (localStorage.getItem('volMethod')) $('#volMethod').value = localStorage.getItem('volMethod');
@@ -1479,11 +1549,5 @@ window.addEventListener('DOMContentLoaded', () => {
   });
   $('#use_tables').addEventListener('change', markStale);
   fillGradeOptions();
-  try {
-    const c = JSON.parse(localStorage.getItem('curves') || '{}');
-    if (c.rf) $('#rf').value = c.rf;
-    if (c.rd) $('#rd').value = c.rd;
-    if (c.grade) setGrade(c.grade);
-  } catch (e) { /* 무시 */ }
-  curveCount();
+  curveCount(false);
 });
