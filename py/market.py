@@ -26,7 +26,8 @@ def edate(d, months):
     return dt.date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
 
 
-def prices_yahoo(code, market, dday, months=14):
+def yahoo_chart(code, market, dday, months=14):
+    """야후 일별 시세 원자료 (chart.result[0])와 종목 꼬리표(KS·KQ). meta에 첫 거래일(firstTradeDate)이 있다."""
     suffix = {"Y": "KS", "K": "KQ"}.get(market or "", "KS")
     end = _d(dday) + dt.timedelta(days=1)
     start = edate(end, -months)
@@ -39,13 +40,23 @@ def prices_yahoo(code, market, dday, months=14):
     res = (r.json().get("chart") or {}).get("result") or []
     if not res:
         raise RuntimeError("야후 파이낸스에 시세가 없습니다.")
-    ts = res[0].get("timestamp") or []
-    close = ((res[0].get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
+    return res[0], suffix
+
+
+def chart_rows(res, dday):
+    """야후 원자료 → [(날짜, 종가)] 최신순 (dday까지)."""
+    ts = res.get("timestamp") or []
+    close = ((res.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
     kst = dt.timezone(dt.timedelta(hours=9))
     rows = [(dt.datetime.fromtimestamp(t, kst).date().isoformat(), float(c)) for t, c in zip(ts, close) if c is not None]
     rows = [x for x in rows if x[0] <= _d(dday).isoformat()]
     rows.sort(reverse=True)
-    return rows, f"야후 파이낸스 직접 ({code}.{suffix})", (res[0].get("meta") or {}).get("longName")
+    return rows
+
+
+def prices_yahoo(code, market, dday, months=14):
+    res, suffix = yahoo_chart(code, market, dday, months)
+    return chart_rows(res, dday), f"야후 파이낸스 직접 ({code}.{suffix})", (res.get("meta") or {}).get("longName")
 
 
 def vol_temp(rows, dday, window=180):

@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DART 복합금융상품 리뷰 대시보드</title>
-<link rel="stylesheet" href="css/style.css?v=202612031223">
-<link rel="stylesheet" href="css/web.css?v=202612031223">
+<link rel="stylesheet" href="css/style.css?v=202612041019">
+<link rel="stylesheet" href="css/web.css?v=202612041019">
 </head>
 <body>
 <header class="top">
@@ -16,6 +16,7 @@
   <button class="tab on" data-tab="review">① 회차 리뷰</button>
   <button class="tab" data-tab="book">② 장부 점검 — 재무상태표 vs 자동계산</button>
   <button class="tab" data-tab="screen">③ 발행 조건 순위</button>
+  <button class="tab" data-tab="listing">④ 상장 유지 점검</button>
 </nav>
 
 <main>
@@ -228,9 +229,31 @@
       내재 스프레드 − 등급 스프레드가 양수면 발행가가 신용 가정 곡선보다 높은 스프레드를 전제한다는 뜻(투자자에게 유리한 조건). 참고 추정치 — 투자 판단 자료가 아닙니다.</div>
   </div>
 </main>
+
+<main id="listTab" class="hidden">
+  <section class="hero">
+    <div class="eyebrow">상장 유지 점검 — 코스닥 · 감사 계획용</div>
+    <h1>관리종목·퇴출 요건까지 얼마나 남았는지</h1>
+    <p>회사 이름만 넣으면 됩니다. 거래소 공시와 정기보고서, 주가로 <b>관리종목 지정·상장폐지 요건 9가지</b>를 따져 지금 숫자와 기준, 남은 여유를 보여 줍니다.
+      기준 근처에 있는 회사는 숫자를 맞추려는 유인이 커지므로 부정위험·계속기업 평가의 출발점으로 쓸 수 있습니다. 행을 누르면 요건별 근거가 펼쳐집니다.</p>
+  </section>
+  <div class="card">
+    <div class="bkform">
+      <label class="grow">회사 이름 또는 종목코드 (여러 곳은 쉼표로)<input id="lsNames" placeholder="예: 회사A, 회사B" autocomplete="off"></label>
+    </div>
+    <div class="scbar"><button id="lsStart" class="primary alt">점검하기</button><button id="lsStop" disabled>중지</button>
+      <button id="lsCsv" class="ghost">CSV 저장 (조서 첨부용)</button><span id="lsProg" class="muted"></span></div>
+  </div>
+  <div id="lsResult" class="card hidden">
+    <div class="scroll"><table id="lsTable" class="bktable"></table></div>
+    <div class="note"><b>상태</b>: 해당 = 최근 확정 자료(사업연도 말·거래소 안내)로 요건에 해당 · 이대로면 해당 = 진행 중인 숫자가 그대로 가면 해당 · 주의 = 기준에 가까움 · 여유 = 기준과 거리가 있음.<br>
+      <b>기준</b>: 한국거래소 '코스닥시장 관리종목 지정 사유 및 퇴출 요건' 표. <b>숫자</b>: 회사가 거래소에 낸 '감사보고서 제출' 공시, 사업·분기보고서 주요계정, 일별 종가.
+      거래소의 판정이 아니라 공개 자료로 본 추정이며, 시가총액은 가장 최근 정기보고서의 주식 수로 계산합니다. 투자 판단 자료가 아닙니다.</div>
+  </div>
+</main>
 <div id="toast" class="toast hidden"></div>
-<script src="js/config.js?v=202612031223"></script>
-<script src="js/web.js?v=202612031223"></script>
-<script src="js/app.js?v=202612031223"></script>
+<script src="js/config.js?v=202612041019"></script>
+<script src="js/web.js?v=202612041019"></script>
+<script src="js/app.js?v=202612041019"></script>
 </body>
 </html>

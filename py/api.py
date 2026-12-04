@@ -15,6 +15,7 @@ import export
 import market
 import notes
 import balance
+import listing
 import pubrate
 import screen
 
@@ -631,6 +632,8 @@ def route(method, path, query="", body=None):
             return 200, {"ras": ras is not None}, JSON, None
         if path == "/api/latest":
             return 200, dart.latest(q["corp_code"], int(q.get("days", 45))), JSON, None
+        if path == "/api/listing":
+            return 200, listing.check(q["corp_code"]), JSON, None
     if method == "POST":
         st = json.loads(body or "{}")
         if path == "/api/bookcheck":

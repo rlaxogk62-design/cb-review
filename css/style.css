@@ -192,4 +192,12 @@ table.bkser td { white-space: nowrap; cursor: default; } table.bkser td.l { whit
 table.bkser td.l small { max-width: 320px; }
 .bkdetail table.res { max-width: 720px; margin-top: 8px; } .bkdetail ul { margin: 4px 0 8px; padding-left: 20px; } .bkdetail details { margin-top: 8px; }
 button.mini { padding: 1px 8px; font-size: 11px; border-radius: 6px; }
+/* 상장 유지 점검 */
+.bkpill.line { background: transparent; box-shadow: inset 0 0 0 1.5px var(--bad); }
+table.bktable td.lshot { white-space: normal; min-width: 240px; } .lshot > span { display: inline-block; margin: 0 14px 5px 0; font-family: var(--sans); }
+table.lsrows th { position: static; } table.lsrows td { vertical-align: top; font: 13px var(--sans); } table.lsrows tr:hover td { background: transparent; cursor: default; }
+table.lsrows td.lswhy { white-space: normal; min-width: 380px; max-width: 720px; } table.lsrows td.lswhy ul { margin: 0 0 4px; padding-left: 16px; font-size: 12.5px; line-height: 1.55; }
+table.lsrows .link, .lsrefs .link, table.lsev .link { margin-left: 0; margin-right: 10px; white-space: normal; }
+.bkdetail table.lsev { max-width: 980px; font-family: var(--sans); } table.lsev td { text-align: left; white-space: nowrap; } table.lsev td:last-child { white-space: normal; width: 100%; }
+.lsrefs { margin: 12px 0 0; } .bkdetail summary { cursor: pointer; font-weight: 600; color: var(--ink); }
 .scroll { overflow-x: auto; }

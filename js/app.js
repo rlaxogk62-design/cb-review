@@ -284,14 +284,119 @@ async function doBook() {
 /* ------------------------------------------------------------ 탭 */
 function showTab(name) {
   document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
-  document.querySelector('main:not(#screenTab):not(#bookTab)').classList.toggle('hidden', name !== 'review');
+  document.querySelector('main:not(#screenTab):not(#bookTab):not(#listTab)').classList.toggle('hidden', name !== 'review');
   $('#screenTab').classList.toggle('hidden', name !== 'screen');
   $('#bookTab').classList.toggle('hidden', name !== 'book');
+  $('#listTab').classList.toggle('hidden', name !== 'listing');
   if (name !== 'review') {
     if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
-    if (name === 'screen') scInit(); else bkInit();
+    ({ screen: scInit, book: bkInit, listing: lsInit })[name]();
   } else if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   window.scrollTo(0, 0);
+}
+
+/* ------------------------------------------------------------ 상장 유지 점검: 코스닥 관리종목·퇴출 요건까지의 거리 */
+const ls = { list: [], running: false, stop: false, ready: false };
+const LS_ST = { hit: ['bad', '해당'], risk: ['bad line', '이대로면 해당'], near: ['warn', '주의'], ok: ['good', '여유'], na: ['', '확인 불가'] };
+const LS_HOT = ['hit', 'risk', 'near'];
+const lsPill = (s) => `<span class="bkpill ${LS_ST[s][0]}">${LS_ST[s][1]}</span>`;
+const lsLink = (x) => `<a class="link" target="_blank" rel="noopener" href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${x.rc}">${esc(x.t)} ↗</a>`;
+function lsInit() {
+  if (ls.ready) return;
+  ls.ready = true;
+  $('#lsStart').onclick = lsRun;
+  $('#lsStop').onclick = () => { ls.stop = true; $('#lsProg').textContent += ' — 중지하는 중…'; };
+  $('#lsCsv').onclick = lsCsv;
+  $('#lsNames').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); lsRun(); } });
+  $('#lsTable').addEventListener('click', (e) => {
+    const tr = e.target.closest('tr[data-i]');
+    if (tr && !e.target.closest('a')) { const z = ls.list[+tr.dataset.i]; z.open = !z.open; lsRender(); }
+  });
+}
+async function lsRun() {
+  if (ls.running) return;
+  const names = [...new Set($('#lsNames').value.split(/[,\n]/).map((s) => s.trim()).filter(Boolean))];
+  if (!names.length) { toast('회사 이름을 넣어 주세요.', true); return; }
+  if (names.length > 20) { toast('DART 하루 조회 한도 때문에 한 번에 20곳까지만 됩니다.', true, 6000); return; }
+  ls.running = true; ls.stop = false;
+  ls.list = names.map((name) => ({ name, open: names.length === 1 }));
+  $('#lsStart').disabled = true; $('#lsStop').disabled = false; $('#lsResult').classList.remove('hidden');
+  const t0 = Date.now();
+  let done = 0;
+  const prog = () => { $('#lsProg').textContent = `${done}/${names.length}곳 · ${Math.round((Date.now() - t0) / 1000)}초`; };
+  lsRender(); prog();
+  for (const z of ls.list) {
+    if (ls.stop) break;
+    z.state = '점검 중…'; lsRender();
+    try {
+      const c = await bkFind(z.name);
+      if (!c) throw new Error('회사를 찾지 못했습니다.');
+      z.o = await api('/api/listing?corp_code=' + c.corp_code);
+      z.state = '';
+    } catch (e) { z.state = '못함: ' + e.message; }
+    done += 1; prog(); lsRender();
+  }
+  $('#lsProg').textContent += ls.stop ? ' — 중지됨' : ' — 완료';
+  ls.running = false;
+  $('#lsStart').disabled = false; $('#lsStop').disabled = true;
+}
+const lsWorst = (o) => LS_HOT.find((s) => o.count[s]) || 'ok';
+const lsCount = (o) => LS_HOT.filter((s) => o.count[s]).map((s) => `${LS_ST[s][1]} ${o.count[s]}`).join(' · ');
+function lsFy(o) {
+  if (!o.fy) return '재무 자료 없음';
+  const c = o.fy.cur;
+  return `${o.fy.last.slice(0, 7)} 결산${c ? ` · ${c.label}보고서(${c.end.slice(0, 7)})까지 반영` : ''}`;
+}
+function lsDetail(o) {
+  const rows = o.rows.map((r) => `<tr><td class="l"><b>${esc(r.name)}</b><small>${esc(r.basis)}</small></td><td class="l">${lsPill(r.status)}</td>
+    <td>${esc(r.value)}</td><td>${esc(r.limit)}</td><td>${esc(r.room)}</td>
+    <td class="l lswhy"><ul>${r.lines.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${r.refs.map(lsLink).join(' ')}</td></tr>`).join('');
+  const tone = { bad: 'bad', warn: 'warn', good: 'good', info: '' };
+  const evs = o.events.map((e) => `<tr><td>${esc(e.date)}</td><td><span class="bkpill ${tone[e.tone] || ''}">${esc(e.group)}</span></td>
+    <td>${lsLink({ t: e.title, rc: e.rc })}${e.n > 1 ? ` <span class="muted">같은 제목 ${e.n}건</span>` : ''}</td></tr>`).join('');
+  const n = o.count.hit + o.count.risk + o.count.near;
+  const say = n ? `요건 ${o.rows.length}가지 가운데 <b>${lsCount(o)}</b>입니다.` : `요건 ${o.rows.length}가지 모두 기준과 거리가 있습니다.`;
+  return `<p class="bksay">${say} <span class="muted">${esc(lsFy(o))}${o.fy && o.fy.auditor ? ` · 감사인 ${esc(o.fy.auditor)}` : ''} · 점검일 ${esc(o.asof)}</span></p>
+    <div class="scroll"><table class="sctable bkser lsrows"><tr><th class="l">요건</th><th class="l">상태</th><th>지금 숫자</th><th>기준</th><th>여유</th><th class="l">근거와 계산</th></tr>${rows}</table></div>
+    ${o.signals.length ? `<b>감사에서 살펴볼 점</b><ul>${o.signals.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}
+    ${o.events.length ? `<details${o.events.some((e) => e.tone === 'bad' || e.tone === 'warn') ? ' open' : ''}><summary>상장 유지와 관계있는 공시 ${o.events.length}건 (최근 3년)</summary><table class="res lsev">${evs}</table></details>`
+    : '<p class="muted">최근 3년 동안 거래소 조치·사건 공시가 없습니다.</p>'}
+    ${o.notes.length ? `<b>자료 메모</b><ul>${o.notes.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}
+    <details><summary>이 화면이 따지지 않는 요건</summary><ul>${o.skipped.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></details>
+    <p class="lsrefs"><span class="muted">근거 자료</span> ${o.refs.map(lsLink).join(' ')}
+      <a class="link" target="_blank" rel="noopener" href="${esc(o.rule.url)}">거래소 요건 표 (${esc(o.rule.checked)} 확인) ↗</a>
+      <a class="link" target="_blank" rel="noopener" href="${esc(o.rule.status_url)}">거래소 관리종목 현황 (지정일·사유) ↗</a></p>`;
+}
+function lsRender() {
+  $('#lsTable').innerHTML = '<tr><th class="l">회사</th><th class="l">결과</th><th class="l">눈여겨볼 요건</th></tr>'
+    + ls.list.map((z, i) => {
+      if (!z.o) return `<tr><td class="l">${esc(z.name)}</td><td colspan="2" class="l muted">${esc(z.state || '기다리는 중')}</td></tr>`;
+      const o = z.o;
+      if (!o.supported) return `<tr><td class="l"><b>${esc(o.corp.corp_name)}</b></td><td colspan="2" class="l muted">${esc(o.why)}</td></tr>`;
+      const hot = o.rows.filter((r) => LS_HOT.includes(r.status));
+      return `<tr data-i="${i}" class="bkrow"><td class="l">${z.open ? '▾' : '▸'} <b>${esc(o.corp.corp_name)}</b><small>${esc(o.corp.stock_code || '')} · ${esc(lsFy(o))}</small></td>
+        <td class="l">${lsPill(lsWorst(o))}<small>${lsCount(o) || '모두 여유'}</small></td>
+        <td class="l lshot">${hot.map((r) => `<span>${lsPill(r.status)} ${esc(r.name)} <b>${esc(r.value)}</b></span>`).join('') || '<span class="muted">없음</span>'}</td></tr>`
+        + (z.open ? `<tr class="bkdetail"><td colspan="3">${lsDetail(o)}</td></tr>` : '');
+    }).join('');
+}
+function lsCsv() {
+  const ok = ls.list.filter((z) => z.o && z.o.supported);
+  if (!ok.length) { toast('저장할 결과가 없습니다.', true); return; }
+  const q = (x) => `"${String(x == null ? '' : x).replace(/"/g, '""')}"`;
+  const lines = [['회사', '종목코드', '점검일', '요건', '재무제표·자료 기준', '상태', '지금 숫자', '기준', '여유', '근거와 계산', '근거 공시 (DART 접수번호)'].map(q).join(',')];
+  ok.forEach(({ o }) => {
+    const head = [o.corp.corp_name, o.corp.stock_code, o.asof];
+    o.rows.forEach((r) => lines.push([...head, r.name, r.basis, LS_ST[r.status][1], r.value, r.limit, r.room, r.lines.join(' / '), r.refs.map((x) => x.rc).join(' ')].map(q).join(',')));
+    if (o.signals.length) lines.push([...head, '감사에서 살펴볼 점', '', '', '', '', '', o.signals.join(' / '), ''].map(q).join(','));
+    lines.push([...head, '근거 자료', '', '', '', '', '', `거래소 요건 표 ${o.rule.url} (${o.rule.checked} 확인) / 거래소 관리종목 현황 ${o.rule.status_url}`, o.refs.map((x) => x.rc).join(' ')].map(q).join(','));
+  });
+  ls.list.filter((z) => z.o && !z.o.supported).forEach(({ o }) => lines.push([o.corp.corp_name, o.corp.stock_code, o.asof, '점검 대상 아님', '', '', '', '', '', o.why, ''].map(q).join(',')));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = `상장유지점검_${ok[0].o.asof}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
 /* ------------------------------------------------------------ 장부 점검: 재무상태표 파생상품 ↔ 공시 자동계산 */
@@ -1534,7 +1639,7 @@ window.addEventListener('DOMContentLoaded', () => {
   };
   $('#btnBook').onclick = doBook;
   document.querySelectorAll('#tabs .tab').forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
-  if (location.hash === '#screen' || location.hash === '#book') showTab(location.hash.slice(1));
+  if (['#screen', '#book', '#listing'].includes(location.hash)) showTab(location.hash.slice(1));
   ['#rf', '#rd', '#credit_grade'].forEach((id) => $(id).addEventListener('input', () => curveCount()));
   $('#placement').addEventListener('change', async () => { checkRates(); st.gradeManual = false; await loadCredit(); await loadCurves(); });
   $('#credit_grade').addEventListener('change', () => { st.gradeManual = true; curveCount(); loadCurves(); renderAssume(); });
