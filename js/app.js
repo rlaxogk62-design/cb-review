@@ -348,16 +348,16 @@ function lsFy(o) {
   return `${o.fy.last.slice(0, 7)} 결산${c ? ` · ${c.label}보고서(${c.end.slice(0, 7)})까지 반영` : ''}`;
 }
 function lsDetail(o) {
-  const rows = o.rows.map((r) => `<tr><td class="l"><b>${esc(r.name)}</b><small>${esc(r.basis)}</small></td><td class="l">${lsPill(r.status)}</td>
-    <td>${esc(r.value)}</td><td>${esc(r.limit)}</td><td>${esc(r.room)}</td>
-    <td class="l lswhy"><ul>${r.lines.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${r.refs.map(lsLink).join(' ')}</td></tr>`).join('');
+  const rows = o.rows.map((r) => `<tr class="lsrow"><td class="l"><b>${esc(r.name)}</b><small>${esc(r.basis)}</small></td><td class="l">${lsPill(r.status)}</td>
+    <td>${esc(r.value)}</td><td>${esc(r.limit)}</td><td>${esc(r.room)}</td></tr>
+    <tr class="lswhyrow"><td colspan="5" class="l lswhy"><ul>${r.lines.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${r.refs.map(lsLink).join(' ')}</td></tr>`).join('');
   const tone = { bad: 'bad', warn: 'warn', good: 'good', info: '' };
   const evs = o.events.map((e) => `<tr><td>${esc(e.date)}</td><td><span class="bkpill ${tone[e.tone] || ''}">${esc(e.group)}</span></td>
     <td>${lsLink({ t: e.title, rc: e.rc })}${e.n > 1 ? ` <span class="muted">같은 제목 ${e.n}건</span>` : ''}</td></tr>`).join('');
   const n = o.count.hit + o.count.risk + o.count.near;
   const say = n ? `요건 ${o.rows.length}가지 가운데 <b>${lsCount(o)}</b>입니다.` : `요건 ${o.rows.length}가지 모두 기준과 거리가 있습니다.`;
   return `<p class="bksay">${say} <span class="muted">${esc(lsFy(o))}${o.fy && o.fy.auditor ? ` · 감사인 ${esc(o.fy.auditor)}` : ''} · 점검일 ${esc(o.asof)}</span></p>
-    <div class="scroll"><table class="sctable bkser lsrows"><tr><th class="l">요건</th><th class="l">상태</th><th>지금 숫자</th><th>기준</th><th>여유</th><th class="l">근거와 계산</th></tr>${rows}</table></div>
+    <div class="scroll"><table class="sctable bkser lsrows"><tr><th class="l">요건</th><th class="l">상태</th><th>지금 숫자</th><th>기준</th><th>여유</th></tr>${rows}</table></div>
     ${o.signals.length ? `<b>감사에서 살펴볼 점</b><ul>${o.signals.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}
     ${o.events.length ? `<details${o.events.some((e) => e.tone === 'bad' || e.tone === 'warn') ? ' open' : ''}><summary>상장 유지와 관계있는 공시 ${o.events.length}건 (최근 3년)</summary><table class="res lsev">${evs}</table></details>`
     : '<p class="muted">최근 3년 동안 거래소 조치·사건 공시가 없습니다.</p>'}

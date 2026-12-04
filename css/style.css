@@ -146,8 +146,8 @@ table.assume td:last-child { white-space: nowrap; font-size: 12px; }
 @media (max-width: 1100px) { .work { grid-template-columns: 1fr; } .right .sticky, .right .doccard { position: static; } #doc { height: 70vh; } }
 
 /* 탭 */
-.tabs { position: sticky; top: 60px; z-index: 9; background: var(--surface); border-bottom: 1px solid var(--line); display: flex; gap: 4px; padding: 0 24px; }
-.tab { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: transparent; padding: 10px 14px; color: var(--muted); font-weight: 700; }
+.tabs { position: sticky; top: 60px; z-index: 9; background: var(--surface); border-bottom: 1px solid var(--line); display: flex; gap: 4px; padding: 0 24px; overflow-x: auto; scrollbar-width: thin; }
+.tab { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: transparent; padding: 10px 14px; color: var(--muted); font-weight: 700; white-space: nowrap; flex: none; }
 .tab.on { color: var(--ink); border-bottom-color: var(--accent); }
 /* 내재 스프레드 · 차입이자율 */
 /* 딜 스크리닝 */
@@ -194,9 +194,12 @@ table.bkser td.l small { max-width: 320px; }
 button.mini { padding: 1px 8px; font-size: 11px; border-radius: 6px; }
 /* 상장 유지 점검 */
 .bkpill.line { background: transparent; box-shadow: inset 0 0 0 1.5px var(--bad); }
-table.bktable td.lshot { white-space: normal; min-width: 240px; } .lshot > span { display: inline-block; margin: 0 14px 5px 0; font-family: var(--sans); }
-table.lsrows th { position: static; } table.lsrows td { vertical-align: top; font: 13px var(--sans); } table.lsrows tr:hover td { background: transparent; cursor: default; }
-table.lsrows td.lswhy { white-space: normal; min-width: 380px; max-width: 720px; } table.lsrows td.lswhy ul { margin: 0 0 4px; padding-left: 16px; font-size: 12.5px; line-height: 1.55; }
+table.bktable td.lshot { white-space: normal; min-width: 200px; } .lshot > span { display: inline-block; margin: 0 14px 5px 0; font-family: var(--sans); }
+#lsTable > tbody > tr > td { white-space: normal; } #lsTable > tbody > tr.bkrow > td:first-child { min-width: 150px; } #lsTable > tbody > tr.bkrow > td:nth-child(2) { min-width: 120px; }
+table.lsrows th { position: static; } table.lsrows td { vertical-align: top; font: 13px var(--sans); white-space: normal; } table.lsrows tr:hover td { background: transparent; cursor: default; }
+table.lsrows tr.lsrow td { border-bottom: 0; padding-top: 10px; } table.lsrows tr.lsrow td:first-child { min-width: 96px; } table.lsrows tr.lsrow td:nth-child(2) { white-space: nowrap; }
+.bkdetail table.lsrows { max-width: 980px; } @media (min-width: 1000px) { #lsTable > tbody > tr.bkrow > td:first-child { min-width: 300px; } }
+table.lsrows td.lswhy { padding: 0 6px 10px; } table.lsrows td.lswhy ul { margin: 2px 0 4px; padding-left: 18px; font-size: 12.5px; line-height: 1.55; color: var(--text); }
 table.lsrows .link, .lsrefs .link, table.lsev .link { margin-left: 0; margin-right: 10px; white-space: normal; }
 .bkdetail table.lsev { max-width: 980px; font-family: var(--sans); } table.lsev td { text-align: left; white-space: nowrap; } table.lsev td:last-child { white-space: normal; width: 100%; }
 .lsrefs { margin: 12px 0 0; } .bkdetail summary { cursor: pointer; font-weight: 600; color: var(--ink); }
