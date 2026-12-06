@@ -91,8 +91,58 @@ def _room(v, thr):
 
 
 def _row(key, name, basis, status, value, limit, room, lines, refs=None):
+    """lines의 원소는 글자 또는 (글자, 근거). 근거 = _ev()가 만든 '어느 공시의 어느 자리' — 화면이 그 자리를 형광펜으로 칠한다."""
+    items = [x if isinstance(x, tuple) else (x, None) for x in lines if x]
     return {"key": key, "name": name, "basis": basis, "status": status, "value": value, "limit": limit, "room": room,
-            "lines": [x for x in lines if x], "refs": refs or []}
+            "lines": [t for t, _ in items], "evs": [e for _, e in items], "refs": refs or []}
+
+
+def _add(row, text, ev=None):
+    """만든 뒤의 요건 행에 설명 한 줄을 더한다 (근거 줄과 어긋나지 않게)."""
+    row["lines"].append(text)
+    row.setdefault("evs", []).extend([None] * (len(row["lines"]) - 1 - len(row.get("evs") or [])) + [ev])
+
+
+def _mark(label, *texts, sec=None):
+    """원문에서 형광펜을 칠할 자리 — sec(구간 제목) 뒤에서, label(항목 이름. 여럿이면 앞에서부터) 다음에 오는 texts(값 글자, 앞에서부터)."""
+    texts = [t for t in texts if t]
+    return {"label": label, "texts": texts, "sec": sec} if texts else None
+
+
+def _ev(rc, title, *marks):
+    """근거 한 건 = 공시(접수번호·제목) + 칠할 자리들. 접수번호가 없으면 None."""
+    return {"rc": rc, "t": title, "marks": [m for m in marks if m]} if rc else None
+
+
+def _evj(src, *keys):
+    """사업연도·분기 자료(src)에 적어 둔 근거들을 한 공시로 묶는다 (keys = 숫자 이름, 첫 근거와 같은 공시에 있는 것만)."""
+    got = [g for g in ((src.get("ev") or {}).get(k) for k in keys) if g]
+    return _ev(got[0][0], got[0][1], *[m for rc, _, m in got if rc == got[0][0]]) if got else None
+
+
+def _won(v):
+    """거래소 공시에 적힌 금액 글자 (원 단위, 쉼표)."""
+    return None if v is None else f"{v:,.0f}"
+
+
+def _written(t, a, b):
+    """본문 t의 a~b 글자를 적힌 그대로 — 앞에 숫자가 이어져 있으면 거기부터 ('2026.11.27'에서 '26.11.27'만 떼면 형광펜이 찾지 못한다)."""
+    while a > 0 and t[a - 1].isdigit():
+        a -= 1
+    return t[a:b]
+
+
+def _amounts(v):
+    """정기보고서 본문에 적혔을 금액 글자 후보 — 원 · 천원 · 백만원 (부호·괄호 없이 숫자만. 단위는 보고서마다 다르다)."""
+    if v is None:
+        return []
+    a = abs(v)
+    out = [f"{a:,.0f}"]
+    for unit in (1e3, 1e6):
+        for s in (f"{round(a / unit):,}", f"{int(a // unit):,}"):
+            if len(s) >= 3 and s not in out:
+                out.append(s)
+    return out
 
 
 def _try(key, fn, ttl=3 * 3600):
@@ -143,17 +193,19 @@ def _cum(fs, names, prev=False):
 
 
 def _shares(corp_code, year, reprt):
+    """→ (보통주 발행주식 수, 그 정기보고서 접수번호) 또는 None"""
     def run():
         rows = dart._json("stockTotqySttus.json", corp_code=corp_code, bsns_year=str(year), reprt_code=reprt).get("list") or []
         se = {(r.get("se") or "").strip(): dart.num(r.get("istc_totqy")) for r in rows}
-        return se.get("보통주") or se.get("보통주식") or se.get("합계")
-    return _try(("lst_sh", corp_code, year, reprt), run)
+        n = se.get("보통주") or se.get("보통주식") or se.get("합계")
+        return (n, rows[0].get("rcept_no")) if n else None
+    return _try(("lst_shr", corp_code, year, reprt), run)
 
 
 def _share_count(corp_code, annual, interim):
-    """가장 최근 정기보고서의 보통주 발행주식 수 → (주식 수, 기준일). 분기보고서는 표가 비어 있는 일이 있어 앞 보고서로 내려간다."""
+    """가장 최근 정기보고서의 보통주 발행주식 수 → (주식 수, 기준일, 근거). 분기보고서는 표가 비어 있는 일이 있어 앞 보고서로 내려간다."""
     if not annual:
-        return None, None
+        return None, None, None
     tries = []
     if interim and interim["year"] == annual["year"] + 1:
         order = ["11014", "11012", "11013"]
@@ -161,10 +213,11 @@ def _share_count(corp_code, annual, interim):
             tries.append((interim["year"], rc, market.edate(annual["end"], _Q[rc]).isoformat()))
     tries.append((annual["year"], "11011", annual["end"]))
     for y, rc, end in tries:
-        n = _shares(corp_code, y, rc)
-        if n:
-            return n, end
-    return None, None
+        got = _shares(corp_code, y, rc)
+        if got:
+            return got[0], end, _ev(got[1], f"{REPORT.get(rc, '')}보고서 ({end[:7]}) — 주식의 총수".replace("사업연도보고서", "사업보고서"),
+                                    _mark(["발행주식의 총수", "발행주식총수", "유통주식수"], f"{got[0]:,.0f}"))
+    return None, None, None
 
 
 def notice_text(rcept_no):
@@ -244,36 +297,57 @@ def _notice(items):
 _EMPTY = ("rev_sep", "rev_con", "pretax", "equity", "capital", "eq_ctrl")
 
 
+_LABELS = {"rev": ["매출액", "영업수익", "매출"], "pretax": ["법인세비용차감전", "법인세차감전"], "equity": ["자본총계"], "capital": ["자본금"]}
+_SEC_CON, _SEC_SEP, _SEC_ERO, _SEC_LOSS = "연결재무제표 기준 감사의견", "개별/별도재무제표 관련", "[자본잠식률]", "[최근 3사업연도"
+
+
 def build_years(annual, notice):
-    """{결산일: {rev_sep, rev_con, pretax, equity(비지배 포함), eq_ctrl(비지배 제외), capital, loss(공시된 손실)…}}"""
+    """{결산일: {rev_sep, rev_con, pretax, equity(비지배 포함), eq_ctrl(비지배 제외), capital, loss(공시된 손실)…, ev: {숫자 이름: 근거}}}"""
     yrs = {}
     if annual:
         main = annual["CFS"] or annual["OFS"]
+        title = f"사업보고서 ({annual['end'][:7]})"
         for k, f in enumerate(("thstrm_amount", "frmtrm_amount", "bfefrmtrm_amount")):
-            yrs[_add_year(annual["end"], -k)] = {
-                "rev_sep": _amt(annual["OFS"], REV, f), "rev_con": _amt(annual["CFS"], REV, f), "pretax": _amt(main, PRETAX, f),
-                "equity": _amt(main, EQUITY, f), "capital": _amt(main, CAPITAL, f), "eq_ctrl": None, "src": "사업보고서 주요계정"}
+            y = yrs[_add_year(annual["end"], -k)] = {"eq_ctrl": None, "src": "사업보고서 주요계정", "ev": {}}
+            for key, fs, names in (("rev_sep", annual["OFS"], REV), ("rev_con", annual["CFS"], REV), ("pretax", main, PRETAX),
+                                   ("equity", main, EQUITY), ("capital", main, CAPITAL)):
+                y[key] = v = _amt(fs, names, f)
+                if v is not None:
+                    y["ev"][key] = (annual["rcept_no"], title, _mark(_LABELS[key[:3] if key.startswith("rev") else key], *_amounts(v)))
     if notice and notice.get("ends"):
         blocks = [b for b in (notice["con"], notice["sep"]) if b]
         main = blocks[0]
+        rc, title = notice.get("rcept_no"), f"감사보고서 제출 공시 ({notice.get('date') or ''})"
+        sec = _SEC_CON if notice["con"] else _SEC_SEP
         for k, end in enumerate(notice["ends"]):
             y = yrs.setdefault(end, dict.fromkeys(_EMPTY))
-            for key, v in (("rev_sep", notice["sep"]["rev"][k]), ("rev_con", notice["con"]["rev"][k] if notice["con"] else None),
-                           ("pretax", main["pretax"][k]), ("equity", main["equity"][k]), ("capital", main["capital"][k]),
-                           ("eq_ctrl", notice["eq_ctrl"][k])):
+            ev = y.setdefault("ev", {})
+            for key, v, where, label in (("rev_sep", notice["sep"]["rev"][k], _SEC_SEP, "매출액"),
+                                         ("rev_con", notice["con"]["rev"][k] if notice["con"] else None, _SEC_CON, "매출액"),
+                                         ("pretax", main["pretax"][k], sec, "법인세비용차감전계속사업이익"), ("equity", main["equity"][k], sec, "자본총계"),
+                                         ("capital", main["capital"][k], sec, "자본금"), ("eq_ctrl", notice["eq_ctrl"][k], _SEC_ERO, "자기자본")):
                 if v is not None:
                     y[key] = v
+                    ev[key] = (rc, title, _mark(label, _won(v), sec=where))
+            if notice["cap"][k] is not None:
+                ev["cap_ero"] = (rc, title, _mark("자본금", _won(notice["cap"][k]), sec=_SEC_ERO))
             y["src"] = "거래소 감사보고서 제출 공시"
             y["opinion"] = [b["opinion"][k] for b in blocks if b["opinion"][k] and b["opinion"][k] != "-"]
             y["gc"] = any((b[g][k] or "") in ("해당", "기재") for b in blocks for g in ("gc", "gc_other"))
             y["icfr"] = any((b["icfr"][k] or "") == "해당" for b in blocks)
+            for key, label in (("opinion", "- 감사의견"), ("gc", "계속기업 존속불확실성 사유 해당여부")):
+                ev[key] = (rc, title, _mark(label, "".join(x for x in main[key] if x), sec=sec))
         for k, v in enumerate(notice["loss"]):
             if v is None and notice["eq_all"][k] is None:
                 continue
             y = yrs.setdefault(_add_year(notice["ends"][0], -k), dict.fromkeys(_EMPTY))
+            ev = y.setdefault("ev", {})
             y["loss"] = v or 0.0
+            if v:
+                ev["loss"] = (rc, title, _mark("법인세비용차감전계속사업손실", _won(v), sec=_SEC_LOSS))
             if notice["eq_all"][k] is not None:
                 y["equity"] = notice["eq_all"][k]
+                ev["equity"] = (rc, title, _mark("자기자본", _won(notice["eq_all"][k]), sec=_SEC_LOSS))
         yrs[notice["ends"][0]]["excl"] = notice.get("excl")
     return yrs
 
@@ -287,9 +361,12 @@ def build_cur(interim, last):
     fy_end = _add_year(last, 1)
     while fy_end < interim["end"]:
         fy_end = _add_year(fy_end, 1)
-    return {"label": REPORT.get(interim["reprt"], "분기"), "end": interim["end"], "fy_end": fy_end, "rcept_no": interim["rcept_no"],
-            "follows": fy_end == _add_year(last, 1), "rev": _cum(sep, REV), "rev_prev": _cum(sep, REV, True),
-            "pretax": _cum(main, PRETAX), "equity": _amt(main, EQUITY), "capital": _amt(main, CAPITAL), "consol": bool(interim["CFS"])}
+    cur = {"label": REPORT.get(interim["reprt"], "분기"), "end": interim["end"], "fy_end": fy_end, "rcept_no": interim["rcept_no"],
+           "follows": fy_end == _add_year(last, 1), "rev": _cum(sep, REV), "rev_prev": _cum(sep, REV, True),
+           "pretax": _cum(main, PRETAX), "equity": _amt(main, EQUITY), "capital": _amt(main, CAPITAL), "consol": bool(interim["CFS"])}
+    title = f"{cur['label']}보고서 ({cur['end'][:7]})"
+    cur["ev"] = {k: (interim["rcept_no"], title, _mark(_LABELS[k], *_amounts(cur[k]))) for k in _LABELS if cur.get(k) is not None}
+    return cur
 
 
 def _rev(y):
@@ -307,7 +384,8 @@ def row_revenue(yrs, last, cur, avg_cur=None, avg_last=None):
     lines, st = [], "na"
     if v is not None:
         st = "hit" if v < thr else "near" if v < thr * NEAR else "ok"
-        lines.append(f"{_fy(last)} 매출 {_eok(v)} — 그해 기준 {_eok(thr)}" + (" 미달 (관리종목 지정 사유)" if v < thr else ""))
+        lines.append((f"{_fy(last)} 매출 {_eok(v)} — 그해 기준 {_eok(thr)}" + (" 미달 (관리종목 지정 사유)" if v < thr else ""),
+                      _evj(y, "rev_sep" if y.get("rev_sep") is not None else "rev_con")))
         p = yrs.get(_add_year(last, -1))
         pv = _rev(p) if p else None
         if v < thr and pv is not None and pv < _step(REV_STEPS, _judge_day(_add_year(last, -1)))[0]:
@@ -325,11 +403,11 @@ def row_revenue(yrs, last, cur, avg_cur=None, avg_last=None):
         head = f"{_fy(cur['fy_end'])} {cur['label']} 누적 매출 {_eok(ytd)} — 그해 기준 {_eok(thr2)}" + (f" ({_ym(eff2)} 시행)" if eff2 > "2001" else "")
         if ytd >= thr2:
             st2, base, room = "ok", ytd + (rest or 0), _room(ytd, thr2)
-            lines.append(head + " — 이미 넘음")
+            lines.append((head + " — 이미 넘음", _evj(cur, "rev")))
         else:
             need = thr2 - ytd
             room = f"남은 기간에 {_eok(need)} 필요"
-            lines.append(head + f" — 남은 기간에 {_eok(need)} 더 필요")
+            lines.append((head + f" — 남은 기간에 {_eok(need)} 더 필요", _evj(cur, "rev")))
             if rest is None:
                 st2, base = "near", ytd
             else:
@@ -349,7 +427,7 @@ def row_revenue(yrs, last, cur, avg_cur=None, avg_last=None):
         st = _worst(st, "near")
     con = y.get("rev_con")
     if con is not None and y.get("rev_sep") is not None and abs(con - y["rev_sep"]) > 0.005 * abs(con):
-        lines.append(f"별도(개별) 매출 기준입니다. 지주회사는 연결 매출({_fy(last)} {_eok(con)})로 판정합니다.")
+        lines.append((f"별도(개별) 매출 기준입니다. 지주회사는 연결 매출({_fy(last)} {_eok(con)})로 판정합니다.", _evj(y, "rev_con")))
     else:
         lines.append("별도(개별) 매출 기준입니다. 지주회사는 연결 매출로 판정합니다.")
     r = _row("rev", "매출액", "별도", st, value, limit, room, lines)
@@ -383,7 +461,8 @@ def row_loss(yrs, last, cur, consol):
         loss = y["loss"] if y.get("loss") is not None else max(-y["pretax"], 0.0)
         hit, ratio = _loss_hit(loss, y.get("equity"))
         hits[e], lossy[e] = hit, loss > 0
-        lines.append(_loss_line(_fy(e), loss, y.get("equity"), ratio, hit))
+        lines.append((_loss_line(_fy(e), loss, y.get("equity"), ratio, hit),
+                      _evj(y, "loss" if "loss" in (y.get("ev") or {}) else "pretax", "equity")))
     n3 = sum(hits.values())
     n2 = int(hits.get(last, False)) + int(hits.get(prev, False))
     desig = n3 >= 2 and lossy.get(last, False)
@@ -394,7 +473,8 @@ def row_loss(yrs, last, cur, consol):
     if cur and cur.get("pretax") is not None:
         loss = max(-cur["pretax"], 0.0)
         hit, ratio = _loss_hit(loss, cur.get("equity"))
-        lines.append(_loss_line(f"{_fy(cur['fy_end'])} {cur['label']} 누적", loss, cur.get("equity"), ratio, hit, " (사업연도 말까지 이어지면)"))
+        lines.append((_loss_line(f"{_fy(cur['fy_end'])} {cur['label']} 누적", loss, cur.get("equity"), ratio, hit, " (사업연도 말까지 이어지면)"),
+                      _evj(cur, "pretax", "equity")))
         if cur["follows"] and last in hits:
             after, nxt = n2 + int(hit), "ok"
             if desig and hit:
@@ -443,6 +523,10 @@ def _eq(y):
     return y.get("eq_ctrl") if y.get("eq_ctrl") is not None else y.get("equity")
 
 
+def _eq_key(y):
+    return "eq_ctrl" if y.get("eq_ctrl") is not None else "equity"
+
+
 def _nci(y):
     """사업연도 말 비지배지분 = 공시의 자기자본(비지배 포함) − 자기자본(비지배 제외). 모르거나 없으면 None."""
     a, b = y.get("equity"), y.get("eq_ctrl")
@@ -456,8 +540,9 @@ def row_erosion(yrs, last, cur, consol):
     lines, st = [], "na"
     if r is not None:
         st = "hit" if r >= 0.5 else "near" if r > 0 else "ok"
-        lines.append(f"{_fy(last)} 말: 자기자본 {_eok(eq)} · 자본금 {_eok(cap)} → {_ero_say(r)}"
-                     + (" (형식적 상장폐지 사유)" if r >= 1 else " — 관리종목 지정 사유" if r >= 0.5 else " (부분 자본잠식)" if r > 0 else ""))
+        lines.append((f"{_fy(last)} 말: 자기자본 {_eok(eq)} · 자본금 {_eok(cap)} → {_ero_say(r)}"
+                      + (" (형식적 상장폐지 사유)" if r >= 1 else " — 관리종목 지정 사유" if r >= 0.5 else " (부분 자본잠식)" if r > 0 else ""),
+                      _evj(y, _eq_key(y), "cap_ero" if "cap_ero" in (y.get("ev") or {}) else "capital")))
         p = yrs.get(_add_year(last, -1))
         rp = _erosion(_eq(p), p.get("capital")) if p else None
         if r >= 0.5 and rp is not None and rp >= 0.5:
@@ -483,7 +568,7 @@ def row_erosion(yrs, last, cur, consol):
             nxt, line = "risk", line + " — 사업연도 말까지 이어지면 관리종목 지정 사유"
         else:
             nxt = "near" if rr > 0 else "ok"
-        lines.append(line)
+        lines.append((line, _evj(cur, "equity", "capital")))
         if st == "hit" and rr < 0.5:
             lines.append("그 뒤 잠식률이 50% 아래로 내려왔습니다 — 결산 뒤 증자·감자로 해소한 경우도 실질심사 사유(자구이행)입니다.")
         st = "hit" if st == "hit" else nxt
@@ -505,7 +590,7 @@ def row_equity(yrs, last, cur, consol):
     lines, st = [], "na"
     if eq is not None:
         st = "hit" if eq < EQUITY_MIN else "near" if eq < EQUITY_MIN * 3 else "ok"
-        lines.append(f"{_fy(last)} 말 자기자본 {_eok(eq)}" + (" — 관리종목 지정 사유" if eq < EQUITY_MIN else ""))
+        lines.append((f"{_fy(last)} 말 자기자본 {_eok(eq)}" + (" — 관리종목 지정 사유" if eq < EQUITY_MIN else ""), _evj(yrs[last], _eq_key(yrs[last]))))
         p = yrs.get(_add_year(last, -1))
         if eq < EQUITY_MIN and p and _eq(p) is not None and _eq(p) < EQUITY_MIN:
             lines.append("2개 사업연도 연속 10억 미만 — 상장적격성 실질심사 사유")
@@ -516,9 +601,9 @@ def row_equity(yrs, last, cur, consol):
         qa = q - nci if nci else q
         est = _eq_band(qa) != _eq_band(q)
         nxt = _eq_band(qa)
-        lines.append(f"{cur['end']} ({cur['label']} 말) 자기자본 {_eok(q)}"
-                     + (f" · 비지배지분을 {_fy(last)} 말 금액({_eok(nci)})만큼 빼면 약 {_eok(qa)} (추정)" if est else "")
-                     + (" — 사업연도 말까지 이어지면 관리종목 지정 사유" if qa < EQUITY_MIN else ""))
+        lines.append((f"{cur['end']} ({cur['label']} 말) 자기자본 {_eok(q)}"
+                      + (f" · 비지배지분을 {_fy(last)} 말 금액({_eok(nci)})만큼 빼면 약 {_eok(qa)} (추정)" if est else "")
+                      + (" — 사업연도 말까지 이어지면 관리종목 지정 사유" if qa < EQUITY_MIN else ""), _evj(cur, "equity")))
         if st == "hit" and qa >= EQUITY_MIN:
             lines.append("그 뒤 10억을 넘었습니다 — 결산 뒤 증자 등으로 해소한 경우도 실질심사 사유(자구이행)입니다.")
         st = "hit" if st == "hit" else nxt
@@ -541,22 +626,23 @@ def row_audit(yrs, last, api_rows):
         bad_p = any(map(_bad_opinion, ops_p))
         st = "hit" if bad else "ok"
         clear = any(re.search(r"부적정|의견\s*거절", o) for o in ops)
-        lines.append(f"{_fy(last)} 감사의견: {' · '.join(dict.fromkeys(ops))}"
-                     + (" — 비적정: 형식적 상장폐지 사유" if clear else " — 감사범위 제한에 따른 한정이면 형식적 상장폐지 사유 (감사보고서에서 한정 사유 확인)" if bad else ""))
+        lines.append((f"{_fy(last)} 감사의견: {' · '.join(dict.fromkeys(ops))}"
+                      + (" — 비적정: 형식적 상장폐지 사유" if clear else " — 감사범위 제한에 따른 한정이면 형식적 상장폐지 사유 (감사보고서에서 한정 사유 확인)" if bad else ""),
+                      _evj(y, "opinion")))
         if ops_p:
-            lines.append(f"{_fy(_add_year(last, -1))} 감사의견: {' · '.join(dict.fromkeys(ops_p))}")
+            lines.append((f"{_fy(_add_year(last, -1))} 감사의견: {' · '.join(dict.fromkeys(ops_p))}", _evj(p, "opinion")))
         if bad and bad_p:
             lines.append("2년 연속 비적정 — 이의신청 없이 즉시 상장폐지")
     gc, gc_p = y.get("gc"), p.get("gc")
     if gc is not None:
         if gc and gc_p:
             st = "hit"
-            lines.append("계속기업 불확실성이 2개 사업연도 연속 기재됨 — 상장적격성 실질심사 사유")
+            lines.append(("계속기업 불확실성이 2개 사업연도 연속 기재됨 — 상장적격성 실질심사 사유", _evj(y, "gc")))
         elif gc:
             st = _worst(st, "risk")
-            lines.append(f"{_fy(last)}에 계속기업 불확실성이 기재됨 — 다음 사업연도에도 기재되면 2개 사업연도 연속으로 실질심사 사유")
+            lines.append((f"{_fy(last)}에 계속기업 불확실성이 기재됨 — 다음 사업연도에도 기재되면 2개 사업연도 연속으로 실질심사 사유", _evj(y, "gc")))
         else:
-            lines.append(f"{_fy(last)}: 계속기업 불확실성 기재 없음")
+            lines.append((f"{_fy(last)}: 계속기업 불확실성 기재 없음", _evj(y, "gc")))
     elif ops:
         lines.append("계속기업 불확실성 기재 여부는 받지 못했습니다 (거래소 감사보고서 제출 공시가 없음).")
     if y.get("icfr"):
@@ -603,11 +689,12 @@ def _flag_lines(flag, st, run, up, what):
         return st, []
     if flag["kind"] == "warn":
         head = f"거래소 안내 ({flag['date']}): " + (f"{flag['asof']} 현재 {flag['n']}거래일 연속 미달 — {RUN}거래일이면 관리종목 지정" if flag.get("n") else "관리종목 지정 우려 종목")
-        return _worst(st, "near"), [head]
+        return _worst(st, "near"), [(head, flag.get("ev"))]
     bits = [f"{flag['since']} 관리종목 지정" if flag.get("since") else "관리종목 지정 사유 발생",
             f"지정 뒤 {flag['passed']}거래일" if flag.get("passed") is not None else None,
             f"기준 이상 연속 {flag['good']}일" if flag.get("good") is not None else None]
-    lines = [f"거래소 안내 ({flag['date']}): " + " · ".join(b for b in bits if b) + f" — {CURE_SPAN}일 안에 {CURE_RUN}일 연속 기준 이상이 아니면 상장폐지 사유"]
+    lines = [(f"거래소 안내 ({flag['date']}): " + " · ".join(b for b in bits if b) + f" — {CURE_SPAN}일 안에 {CURE_RUN}일 연속 기준 이상이 아니면 상장폐지 사유",
+              flag.get("ev"))]
     if up >= CURE_RUN:
         return "near", lines + [f"지금 {what} 기준 이상이 {up}거래일째 — 해제 요건({CURE_RUN}일 연속)을 채운 것으로 보입니다 (해제 여부는 아래 '거래소 관리종목 현황'에서 확인)."]
     return "hit", lines + [f"지금 {what} 기준 이상이 {up}거래일째입니다 ({CURE_RUN}거래일 연속이면 해제 사유)." if up else f"지금도 {what} 기준에 못 미칩니다 ({run}거래일째)."]
@@ -673,6 +760,12 @@ def row_price(closes, today, acts=(), flag=None):
                 f"미달 {run}거래일째" if run else f"{now - PRICE_MIN:,.0f}원 여유", lines, [{"t": flag["title"], "rc": flag["rc"]}] if flag else None)
 
 
+def _title(d):
+    """공시 한 건의 제목 (접수일 붙임) — 원문 창 머리에 쓴다."""
+    name = re.sub(r"\s+", " ", d.get("report_nm") or "").strip()
+    return f"{name} ({dart._iso(d['rcept_dt'])})"
+
+
 _PTS_OWN = re.compile(r"부과\s*벌점\s+([\d.]+)")
 _PTS_YEAR = re.compile(r"최근\s*1\s*년간\s*불성실공시법인\s*부과\s*벌점\s*(?:\([^)]*\))?\s*([\d.]+)")
 
@@ -692,24 +785,26 @@ def row_penalty(items, today, read=notice_text):
     if not firm and not pending:
         return _row("penalty", "불성실공시 벌점", "최근 1년", "ok", "지정 없음", f"{PENALTY_MAX}점 미만", "-",
                     ["최근 1년 동안 불성실공시법인 지정 공시가 없습니다."])
-    lines, pts, stated = [], 0.0, None
+    lines, pts, stated, stated_txt = [], 0.0, None, None
     for i, d in enumerate(firm[:6]):
         try:
             t = read(d["rcept_no"])
             own = _PTS_OWN.search(t)
             if i == 0:
                 m = _PTS_YEAR.search(t)
-                stated = float(m.group(1)) if m else None
+                stated, stated_txt = (float(m.group(1)), m.group(1)) if m else (None, None)
             if not own:
                 raise ValueError
             pts += float(own.group(1))
-            lines.append(f"{dart._iso(d['rcept_dt'])} 지정 — 벌점 {float(own.group(1)):g}점")
+            lines.append((f"{dart._iso(d['rcept_dt'])} 지정 — 벌점 {float(own.group(1)):g}점",
+                          _ev(d["rcept_no"], _title(d), _mark("부과벌점", own.group(1)))))
         except Exception:
             pts = None
-            lines.append(f"{dart._iso(d['rcept_dt'])} 지정 — 본문에서 벌점을 읽지 못했습니다")
+            lines.append((f"{dart._iso(d['rcept_dt'])} 지정 — 본문에서 벌점을 읽지 못했습니다", _ev(d["rcept_no"], _title(d))))
             break
     if firm and stated is not None:
-        lines.append(f"가장 최근 지정 공시에 적힌 최근 1년 누계: {stated:g}점")
+        lines.append((f"가장 최근 지정 공시에 적힌 최근 1년 누계: {stated:g}점",
+                      _ev(firm[0]["rcept_no"], _title(firm[0]), _mark("최근 1년간 불성실공시법인 부과벌점", stated_txt))))
         if pts is None or (stated > pts and _days(dart._iso(firm[0]["rcept_dt"]), today) <= 30):
             pts = stated
     if pending:
@@ -742,11 +837,11 @@ def row_filing(items, today):
         m = _PERIODIC.match((d.get("report_nm") or "").strip())
         if m:
             key = (m.group(1), int(m.group(2)), int(m.group(3)))
-            first[key] = min(first.get(key, "99999999"), d["rcept_dt"])
+            first[key] = min(first.get(key, ("99999999", None)), (d["rcept_dt"], d.get("rcept_no") or ""))
     if not first:
         return _row("filing", "정기보고서 제출", "최근 2년", "na", "-", "기한 안 제출", "-", ["정기보고서 공시를 찾지 못했습니다."])
-    late, grace, lines = 0, 0, []
-    for (kind, y, mth), filed in sorted(first.items(), key=lambda kv: kv[1], reverse=True):
+    late, grace, lines, refs = 0, 0, [], []
+    for (kind, y, mth), (filed, rc) in sorted(first.items(), key=lambda kv: kv[1], reverse=True):
         if filed < since:
             continue
         day = dt.date.fromisoformat(dart._iso(filed))
@@ -754,6 +849,8 @@ def row_filing(items, today):
         if day <= due:
             continue
         head = f"{kind}보고서 ({y}.{mth:02d}): 기한 {due.isoformat()} · 제출 {day.isoformat()}"
+        if rc:
+            refs.append({"t": f"{kind}보고서 ({y}.{mth:02d}) — 접수 {day.isoformat()}", "rc": rc})
         if kind != "사업" and day <= _due(y, mth, 60):
             grace += 1
             lines.append(head + " — 45일 뒤 60일 안에 제출 (연결재무제표를 처음 만든 회사의 60일 특례인지 확인)")
@@ -767,7 +864,7 @@ def row_filing(items, today):
     lines.append("기한 뒤 제출은 관리종목 지정 사유, 2년간 3회이거나 사업보고서를 기한 뒤 10일 안에 내지 않으면 상장폐지 사유" if st != "ok"
                  else "최근 2년 정기보고서를 모두 법정 기한 안에 냈습니다 (공휴일 미반영).")
     value = f"늦게 낸 것 {late}건" if late else f"60일 안 제출 {grace}건" if grace else "모두 기한 안"
-    return _row("filing", "정기보고서 제출", "최근 2년", st, value, "기한 안 제출", f"3회면 상장폐지 사유 (지금 {late}회)" if late else "-", lines)
+    return _row("filing", "정기보고서 제출", "최근 2년", st, value, "기한 안 제출", f"3회면 상장폐지 사유 (지금 {late}회)" if late else "-", lines, refs[:4])
 
 
 _HALT_WHY = re.compile(r"상장폐지|실질심사|투자자보호|풍문|영업정지|관리종목|회생|파산|부도|불성실|개선기간|감사의견|횡령|배임|미제출")
@@ -875,18 +972,23 @@ def flag_of(items, word, today, days=120, read=notice_text):
             continue
         f = {"kind": "delist" if "상장폐지우려" in s else "warn", "date": dart._iso(d["rcept_dt"]),
              "title": re.sub(r"\s+", " ", d["report_nm"]).strip(), "rc": d["rcept_no"]}
+        marks = []
         try:
             t = read(d["rcept_no"])
             if f["kind"] == "warn":
                 m = _ASOF.search(t)
                 if m:
                     f.update(asof=f"20{m.group(1)}-{m.group(2)}-{m.group(3)}", n=int(m.group(4)))
+                    marks = [_mark("연속하여", f"{m.group(4)}매매거래일"), _mark(None, _written(t, m.start(1), m.end(3)) + " 현재")]
             else:
                 m, p, g = _SINCE.search(t), _PASSED.search(t), _GOOD.search(t)
                 f.update(since=f"20{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else None, passed=int(p.group(1)) if p else None,
                          good=int(g.group(1)) if g else None)
+                marks = [m and _mark(None, _written(t, m.start(1), m.end(3)) + "자로"), p and _mark("경과일수", f"{p.group(1)}일"),
+                         g and _mark("연속충족일수", f"{g.group(1)}일")]
         except Exception:
             pass
+        f["ev"] = _ev(f["rc"], f"{f['title']} ({f['date']})", *marks)
         return f
     return None
 
@@ -925,23 +1027,22 @@ def settle(rows, evs, last, first_trade=None):
     for r in rows:
         k = r["key"]
         if k in ("rev", "loss") and r["status"] in ("near", "risk", "hit") and rev_until and rev_until >= last:
-            r["lines"].append(
-                f"첫 거래일 {first_trade}(야후) 기준 — 기술성장기업·이익미실현기업이면 {_fy(rev_until)}까지 매출 요건을 적용받지 않습니다." if k == "rev" else
-                f"첫 거래일 {first_trade}(야후) 기준 — 이익미실현기업이면 {_fy(rev_until)}까지"
-                + (f", 기술성장기업이면 {_fy(loss_until)}까지" if loss_until >= last else "") + " 손실 요건을 적용받지 않습니다.")
+            _add(r, f"첫 거래일 {first_trade}(야후) 기준 — 기술성장기업·이익미실현기업이면 {_fy(rev_until)}까지 매출 요건을 적용받지 않습니다." if k == "rev" else
+                 f"첫 거래일 {first_trade}(야후) 기준 — 이익미실현기업이면 {_fy(rev_until)}까지"
+                 + (f", 기술성장기업이면 {_fy(loss_until)}까지" if loss_until >= last else "") + " 손실 요건을 적용받지 않습니다.")
         if r["status"] != "hit" or k not in ("rev", "loss", "erosion", "equity"):
             continue
         if proof:
-            r["lines"].append(f"관련 공시: {proof['date']} {proof['title']}")
+            _add(r, f"관련 공시: {proof['date']} {proof['title']}", _ev(proof["rc"], f"{proof['title']} ({proof['date']})"))
             r["refs"].append({"t": proof["title"], "rc": proof["rc"]})
         elif k in ("rev", "loss") and rev_until and (rev_until if k == "rev" else max(loss_until, rev_until)) >= last:
             r["status"] = "near"
-            r["lines"].append("다만 결산 뒤 관리종목 관련 공시가 없습니다 — 숫자로는 해당하지만 유예 대상(기술성장기업·이익미실현기업)으로 보입니다. 유예가 끝나는 사업연도를 확인하세요.")
+            _add(r, "다만 결산 뒤 관리종목 관련 공시가 없습니다 — 숫자로는 해당하지만 유예 대상(기술성장기업·이익미실현기업)으로 보입니다. 유예가 끝나는 사업연도를 확인하세요.")
         elif k == "rev" and r.get("con_ok"):
             r["status"] = "near"
-            r["lines"].append("다만 결산 뒤 관리종목 관련 공시가 없습니다 — 연결 매출로 판정받는 지주회사로 보입니다 (연결 매출은 기준을 넘음).")
+            _add(r, "다만 결산 뒤 관리종목 관련 공시가 없습니다 — 연결 매출로 판정받는 지주회사로 보입니다 (연결 매출은 기준을 넘음).")
         else:
-            r["lines"].append("다만 결산 뒤 회사·거래소의 관리종목 관련 공시는 찾지 못했습니다 — 숫자와 아래 '거래소 관리종목 현황'을 확인하세요.")
+            _add(r, "다만 결산 뒤 회사·거래소의 관리종목 관련 공시는 찾지 못했습니다 — 숫자와 아래 '거래소 관리종목 현황'을 확인하세요.")
 
 
 def signals(rows, evs, today):
@@ -999,7 +1100,7 @@ def _prices(co, corp_code, items, annual, interim, today, notes):
     closes = [(d, c / dart.price_divisor_after(acts, d, today)[0]) for d, c in rows]
     if rows and _days(rows[0][0], today) > 7:
         notes.append(f"마지막 종가가 {rows[0][0]}입니다 — 거래정지 중일 수 있습니다.")
-    shares, asof = _share_count(corp_code, annual, interim)
+    shares, asof, sh_ev = _share_count(corp_code, annual, interim)
     if not shares:
         return closes, [], acts, "정기보고서에서 발행주식 수를 받지 못해 시가총액을 계산하지 못했습니다.", first
     now = shares / dart.price_divisor_after(acts, asof, today)[0]
@@ -1007,8 +1108,9 @@ def _prices(co, corp_code, items, annual, interim, today, notes):
     cut = asof.replace("-", "")
     more = sum(1 for d in items if d["rcept_dt"] > cut and dart.own(d.get("report_nm") or "") and _NEW_SHARES.search(re.sub(r"\s+", "", d.get("report_nm") or "")))
     note = (f"시가총액 = 종가 × 보통주 {now:,.0f}주 ({asof} 정기보고서 기준, 추정)."
+            + (f" 보고서에 적힌 {shares:,.0f}주를 그 뒤의 주식병합·분할 비율로 바꾼 수입니다." if abs(now - shares) >= 1 else "")
             + (f" 그 뒤 주식 수가 늘어나는 공시(증자·전환 청구 등)가 {more}건 있어 실제 시가총액은 더 클 수 있습니다." if more else ""))
-    return closes, caps, acts, note, first
+    return closes, caps, acts, (note, sh_ev), first
 
 
 def _audit_api(corp_code, year):
@@ -1070,6 +1172,9 @@ def _check(corp_code, today):
     else:
         notes.append("재무 자료(사업보고서 주요계정·감사보고서 제출 공시)를 받지 못해 재무 요건은 점검하지 못했습니다.")
     rows += [row_cap(caps, today, cap_note, flag_of(items, "시가총액", today)), row_price(closes, today, acts, flag_of(items, "주가", today))]
+    if closes:
+        for r in rows[-2:]:
+            r["refs"].append({"t": "일별 종가 (야후 파이낸스)", "url": f"https://finance.yahoo.com/quote/{co['stock_code']}.KQ/history"})
     if items:
         rows += [row_penalty(items, today), row_filing(items, today)]
     evs = events(items, today)

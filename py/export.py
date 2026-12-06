@@ -470,3 +470,189 @@ def dw_xlsx(st):
     bio = io.BytesIO()
     wb.save(bio)
     return bio.getvalue()
+
+
+VOL_MAX = 12
+PCT, PCT4, RET = "0.00%", "0.0000%", "0.000000"
+VOL_NOTES = (
+    "· Temp S_vol 방식 [S_vol 시트]: 일간 로그수익률 LN(종가 ÷ 직전 거래일 종가) 가운데 최근 {window}개의 표본표준편차(일 vol) × √(평가기준일 이전 1년의 관측일수).",
+    "   Temp_v530 S_vol 시트와 같은 칸·같은 수식입니다 (주가 C~N열, 수익률 Q~AB열, 9행부터 최신순) — Temp의 주가 열과 나란히 놓고 줄마다 견줄 수 있습니다.",
+    "   수익률이 측정일수보다 적은 종목은 있는 만큼만 씁니다 (Temp 원래 수식은 이때 빈칸). 종목이 여럿이면 종목별 연 vol의 단순 평균(S_vol!I2)입니다.",
+    "· 1년·IQR 방식 [IQR 시트]: 1년 수익률을 Q1 − 1.5×(Q3−Q1) ~ Q3 + 1.5×(Q3−Q1) 안으로 조정한 뒤 표본표준편차 × √250.",
+    "· 1년 MAD 방식 [MAD 시트]: |수익률 − 중앙값|의 중앙값 × 1.4826 × √(1년 관측일수).",
+    "· 주가 자료에 따라 값이 조금 달라집니다: 야후 파이낸스 종가는 분할·병합·무상증자만 소급 반영하고, yfinance 수정종가(Temp 매크로가 받는 값)는 배당까지 반영합니다.",
+    "   그래서 최근 측정일수 안에 배당락일이 있는 종목은 그 하루의 수익률이 달라 변동성이 소수점 아래에서 달라집니다.",
+    "· 주가는 받은 날 기준으로 소급 조정된 값입니다 — 평가기준일 뒤의 분할·병합이 반영돼 당시 실제 주가와 다를 수 있습니다 (비율이 일정해 변동성은 그대로).",
+)
+
+
+def _put(ws, addr, value, fmt=None, bold=False, fill=None, box=False):
+    c = ws[addr]
+    c.value = value
+    if fmt:
+        c.number_format = fmt
+    if bold:
+        c.font = Font(bold=True)
+    if fill:
+        c.fill = fill
+    if box:
+        c.border = BOX
+    return c
+
+
+def vol_xlsx(items, val_date, window=180, period="1년", title="", fails=()):
+    """변동성 계산 과정 엑셀. S_vol 시트는 Temp_v530 S_vol과 같은 칸·같은 수식이고, 요약 시트에서 엑셀 수식 값과 대시보드 값을 나란히 놓는다.
+    items = [{code, name, fetched(자료의 종목명), source, rows [(날짜, 종가)] 최신순, calc {temp, iqr, mad}}] — 12개까지."""
+    from openpyxl.worksheet.formula import ArrayFormula
+    items = list(items)[:VOL_MAX]
+    days = sorted({d for it in items for d, _ in it["rows"]}, reverse=True)
+    first, last = 9, 8 + len(days)
+    cnt_end, end = max(760, last), max(1000, last + 1)
+    pc = [get_column_letter(3 + k) for k in range(VOL_MAX)]
+    rc = [get_column_letter(17 + k) for k in range(VOL_MAX)]
+    lab = dict(bold=True, fill=HEAD)
+    wb = Workbook()
+    sm = wb.active
+    sm.title = "요약"
+
+    ws = wb.create_sheet("S_vol")
+    _put(ws, "B1", "▣ 기초자산 변동성", bold=True)
+    for a, t in (("P1", "표준편차(S/P)"), ("B2", "평가기준일"), ("D2", "연관측일수"), ("F2", "측정일수"), ("H2", "평균연 vol"), ("J2", "평균일 vol"),
+                 ("L2", "연변환vol"), ("B3", "측정기간"), ("B4", "Pcode사용"), ("B5", "주가"), ("B6", "종목코드"), ("B7", "종목명"), ("B8", "종목명(수집)"),
+                 ("P2", "관측개수"), ("P3", "연 vol"), ("P4", "일 vol"), ("P5", "수익률"), ("P6", "종목코드"), ("P7", "종목명")):
+        _put(ws, a, t, **lab)
+    _put(ws, "Q1", "S")
+    _put(ws, "C2", _date(val_date), fmt="yyyy-mm-dd")
+    _put(ws, "E2", '=COUNTIFS($B$1:$B$1048576,">="&EDATE($C$2,-12)+1,$B$1:$B$1048576,"<="&$C$2)')
+    _put(ws, "G2", int(window))
+    _put(ws, "I2", "=AVERAGE(Q3:AB3)", fmt=PCT)
+    _put(ws, "K2", "=AVERAGE(Q4:AB4)", fmt=PCT4)
+    _put(ws, "M2", '=IFERROR(K2*SQRT(E2),"")', fmt=PCT)
+    _put(ws, "C3", period)
+    _put(ws, "C4", "Y")
+    for k in range(VOL_MAX):
+        P, R = pc[k], rc[k]
+        _put(ws, f"{P}5", f"pcode{k + 1}", **lab)
+        _put(ws, f"{R}2", f'=COUNTIFS($B$9:$B${cnt_end},">"&EDATE($C$2,-12),{P}9:{P}{cnt_end},"<>")')
+        _put(ws, f"{R}3", f'=IFERROR({R}4*SQRT({R}2),"")', fmt=PCT)
+        nth = (f'_xlfn.AGGREGATE(15,6,(ROW({R}9:{R}{end})-ROW({R}9)+1)/({R}9:{R}{end}<>""),'
+               f'MIN($G$2,COUNT({R}9:{R}{end})))')
+        rng = f"{R}9:INDEX({R}9:{R}{end},{nth})"
+        ws[f"{R}4"] = ArrayFormula(f"{R}4", f'=IFERROR(CHOOSE(MATCH($Q$1,{{"S","P"}},0),_xlfn.STDEV.S({rng}),_xlfn.STDEV.P({rng})),"")')
+        ws[f"{R}4"].number_format = PCT4
+        for r in (5, 6, 7):
+            _put(ws, f"{R}{r}", f'=IF({P}{r}="","",{P}{r})')
+    for i, d in enumerate(days):
+        ws[f"A{first + i}"] = i
+        _put(ws, f"B{first + i}", _date(d), fmt="yyyy-mm-dd")
+    for k, it in enumerate(items):
+        P, R = pc[k], rc[k]
+        px = dict(it["rows"])
+        _put(ws, f"{P}6", str(it["code"]))
+        _put(ws, f"{P}7", it.get("name") or "")
+        _put(ws, f"{P}8", it.get("fetched") or "")
+        for i, d in enumerate(days):
+            if d in px:
+                r = first + i
+                _put(ws, f"{P}{r}", px[d], fmt="#,##0.00")
+                _put(ws, f"{R}{r}", f'=IFERROR(LN({P}{r}/OFFSET({P}{r},MATCH(TRUE,INDEX({P}{r + 1}:{P}${end}<>"",0),0),0)),"")', fmt=RET)
+    ws.freeze_panes = "C9"
+
+    wi, wm = wb.create_sheet("IQR"), wb.create_sheet("MAD")
+    _put(wi, "B1", "▣ 1년 일간 수익률 · 이상치 조정(IQR 1.5배) × √250", bold=True)
+    _put(wm, "B1", "▣ 1년 일간 수익률 · MAD(중앙값 절대편차) × 1.4826 × √(1년 관측일수)", bold=True)
+    for a, t in (("B2", "종목코드"), ("B3", "종목명"), ("B4", "수익률 개수(1년)"), ("B5", "1사분위(Q1)"), ("B6", "3사분위(Q3)"),
+                 ("B7", "하한 Q1 − 1.5×(Q3−Q1)"), ("B8", "상한 Q3 + 1.5×(Q3−Q1)"), ("P2", "종목코드"), ("P3", "종목명"), ("P4", "조정된 개수"),
+                 ("P5", "일 vol (조정 뒤)"), ("P6", "연환산 일수"), ("P7", "연 vol"), ("P8", "평균 연 vol")):
+        _put(wi, a, t, **lab)
+    for a, t in (("B2", "종목코드"), ("B3", "종목명"), ("B4", "수익률 개수(1년)"), ("B5", "중앙값"), ("P2", "종목코드"), ("P3", "종목명"),
+                 ("P4", "MAD = |수익률 − 중앙값|의 중앙값"), ("P5", "일 vol = MAD × 1.4826"), ("P6", "1년 관측일수"), ("P7", "연 vol"), ("P8", "평균 연 vol")):
+        _put(wm, a, t, **lab)
+    for w in (wi, wm):
+        _put(w, "Q8", '=IFERROR(AVERAGE(Q7:AB7),"")', fmt=PCT)
+        for i in range(len(days)):
+            _put(w, f"B{first + i}", f"=S_vol!B{first + i}", fmt="yyyy-mm-dd")
+        w.freeze_panes = "C9"
+    for k, it in enumerate(items):
+        P, R = pc[k], rc[k]
+        px = dict(it["rows"])
+        for w in (wi, wm):
+            _put(w, f"{P}2", f"=S_vol!{P}6"); _put(w, f"{P}3", f"=S_vol!{P}7")
+            _put(w, f"{R}2", f"={P}2"); _put(w, f"{R}3", f"={P}3")
+            _put(w, f"{P}4", f"=COUNT({P}9:{P}{end})")
+        _put(wi, f"{P}5", f'=IFERROR(QUARTILE({P}9:{P}{end},1),"")', fmt=RET)
+        _put(wi, f"{P}6", f'=IFERROR(QUARTILE({P}9:{P}{end},3),"")', fmt=RET)
+        _put(wi, f"{P}7", f'=IFERROR({P}5-1.5*({P}6-{P}5),"")', fmt=RET)
+        _put(wi, f"{P}8", f'=IFERROR({P}6+1.5*({P}6-{P}5),"")', fmt=RET)
+        _put(wi, f"{R}4", f'=IF({P}4=0,"",COUNTIF({P}9:{P}{end},"<"&{P}7)+COUNTIF({P}9:{P}{end},">"&{P}8))')
+        _put(wi, f"{R}5", f'=IFERROR(_xlfn.STDEV.S({R}9:{R}{end}),"")', fmt=PCT4)
+        _put(wi, f"{R}6", 250)
+        _put(wi, f"{R}7", f'=IF({P}4<20,"",{R}5*SQRT({R}6))', fmt=PCT)
+        _put(wm, f"{P}5", f'=IFERROR(MEDIAN({P}9:{P}{end}),"")', fmt=RET)
+        _put(wm, f"{R}4", f'=IFERROR(MEDIAN({R}9:{R}{end}),"")', fmt=RET)
+        _put(wm, f"{R}5", f'=IFERROR({R}4*1.4826,"")', fmt=PCT4)
+        _put(wm, f"{R}6", f"=S_vol!{R}2")
+        _put(wm, f"{R}7", f'=IF({P}4<20,"",{R}5*SQRT({R}6))', fmt=PCT)
+        for i, d in enumerate(days):
+            if d in px:
+                r = first + i
+                year = f'=IF(AND(S_vol!$B{r}>EDATE(S_vol!$C$2,-12),ISNUMBER(S_vol!{R}{r})),S_vol!{R}{r},"")'
+                _put(wi, f"{P}{r}", year, fmt=RET)
+                _put(wm, f"{P}{r}", year, fmt=RET)
+                _put(wi, f"{R}{r}", f'=IF({P}{r}="","",MIN(MAX({P}{r},{P}$7),{P}$8))', fmt=RET)
+                _put(wm, f"{R}{r}", f'=IF({P}{r}="","",ABS({P}{r}-{P}$5))', fmt=RET)
+    for w in (ws, wi, wm):
+        w.column_dimensions["A"].width = 5
+        w.column_dimensions["B"].width = 24 if w is not ws else 13
+        w.column_dimensions["P"].width = 30 if w is not ws else 14
+        for col in pc + rc:
+            w.column_dimensions[col].width = 12
+
+    sm.sheet_view.showGridLines = False
+    _put(sm, "B1", f"{title + ' — ' if title else ''}변동성 계산 과정 (평가기준일 {val_date})").font = Font(bold=True, size=14, color=NAVY)
+    _put(sm, "B2", "엑셀 수식이 계산한 값과 대시보드가 계산한 값을 나란히 놓았습니다. '차이'가 0이면 같은 계산입니다 (엑셀에서 '편집 사용'을 눌러야 수식이 계산됩니다).")
+    heads = ("종목코드", "종목명", "주가 자료", "마지막 종가일", "종가 (자료 값)", "1년 관측일수", "Temp S_vol (엑셀 수식)", "대시보드 값", "차이",
+             "1년·IQR (엑셀 수식)", "대시보드 값", "차이", "1년 MAD (엑셀 수식)", "대시보드 값", "차이")
+    for j, h in enumerate(heads):
+        c = sm.cell(4, 2 + j, h)
+        c.fill = HEAD; c.font = Font(bold=True); c.border = BOX
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        sm.column_dimensions[get_column_letter(2 + j)].width = (11, 20, 30, 13, 13, 11, 14, 12, 11, 14, 12, 11, 14, 12, 11)[j]
+    sm.row_dimensions[4].height = 32
+
+    def pair(r, col, formula, value):
+        """엑셀 수식 · 대시보드 값 · 차이 세 칸"""
+        a, b, c = (get_column_letter(col + x) for x in range(3))
+        _put(sm, f"{a}{r}", formula, fmt=PCT, box=True)
+        _put(sm, f"{b}{r}", value, fmt=PCT, box=True)
+        _put(sm, f"{c}{r}", f'=IF(OR({a}{r}="",{b}{r}=""),"",{a}{r}-{b}{r})', fmt="0.000000%", box=True)
+
+    for k, it in enumerate(items):
+        r, R = 5 + k, rc[k]
+        calc = it.get("calc") or {}
+        for j, v in enumerate((str(it["code"]), it.get("name") or "", it.get("source") or "", _date(it["rows"][0][0]), it["rows"][0][1], f"=S_vol!{R}2")):
+            c = _put(sm, f"{get_column_letter(2 + j)}{r}", v, box=True)
+            c.number_format = ("@", "@", "@", "yyyy-mm-dd", "#,##0.00", "0")[j]
+        pair(r, 8, f"=S_vol!{R}3", calc.get("temp"))
+        pair(r, 11, f"=IQR!{R}7", calc.get("iqr"))
+        pair(r, 14, f"=MAD!{R}7", calc.get("mad"))
+    r = 5 + len(items)
+
+    def mean(key):
+        xs = [(it.get("calc") or {}).get(key) for it in items]
+        xs = [x for x in xs if x]
+        return sum(xs) / len(xs) if xs else None
+
+    for j in range(6):
+        _put(sm, f"{get_column_letter(2 + j)}{r}", f"평균 ({len(items)}개)" if j == 0 else None, bold=True, fill=HEAD, box=True)
+    pair(r, 8, "=S_vol!I2", mean("temp"))
+    pair(r, 11, "=IQR!Q8", mean("iqr"))
+    pair(r, 14, "=MAD!Q8", mean("mad"))
+    notes = [t.format(window=int(window)) for t in VOL_NOTES]
+    if fails:
+        notes.append("· 주가를 받지 못해 뺀 종목: " + " / ".join(fails))
+    for i, t in enumerate(notes):
+        _put(sm, f"B{r + 2 + i}", t)
+    bio = io.BytesIO()
+    wb.save(bio)
+    return bio.getvalue()

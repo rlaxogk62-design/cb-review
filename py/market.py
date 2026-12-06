@@ -121,8 +121,9 @@ def vol_mad(rows, dday):
             "annual": n_year, "k": MAD_K}
 
 
-def stock(code, dday, market=None, period_type="1년", maturity=None, window=180, ras=None):
-    """ras: 사내 전용 법인 서버 모듈(ras.py). 주면 먼저 쓰고, 안 되면 야후."""
+def _fetch(code, dday, market=None, period_type="1년", maturity=None, window=180, ras=None):
+    """주가를 출처 순서(법인 서버 → 야후)대로 받아, Temp 방식 변동성이 계산되는 첫 출처의 것을 돌려준다.
+    → (rows [(날짜, 종가)] 최신순, 출처, 종목명, vol_temp 결과, 앞선 출처의 실패 사유)"""
     errors = []
     sources = []
     if ras is not None:
@@ -137,21 +138,40 @@ def stock(code, dday, market=None, period_type="1년", maturity=None, window=180
             rows, src, name = fetch()
             if not rows:
                 raise RuntimeError("시세가 비어 있습니다.")
-            v = vol_temp(rows, dday, window)
-            try:
-                vi = vol_iqr(rows, dday)
-            except Exception:
-                vi = None
-            try:
-                vm = vol_mad(rows, dday)
-            except Exception:
-                vm = None
-            return {"price": rows[0][1], "price_date": rows[0][0], "vol": v["vol"], "daily_vol": v["daily"],
-                    "n_returns": v["n_returns"], "n_year": v["n_year"], "vol_iqr": vi, "vol_mad": vm, "source": src, "name": name,
-                    "series": rows[:260], "errors": errors}
+            return rows, src, name, vol_temp(rows, dday, window), errors
         except Exception as ex:
             errors.append(f"{label}: {ex}")
     raise RuntimeError(" / ".join(errors))
+
+
+def _others(rows, dday):
+    """Temp 방식 말고 나머지 두 방식 (1년 수익률이 모자라면 None)."""
+    try:
+        vi = vol_iqr(rows, dday)
+    except Exception:
+        vi = None
+    try:
+        vm = vol_mad(rows, dday)
+    except Exception:
+        vm = None
+    return vi, vm
+
+
+def stock(code, dday, market=None, period_type="1년", maturity=None, window=180, ras=None):
+    """ras: 사내 전용 법인 서버 모듈(ras.py). 주면 먼저 쓰고, 안 되면 야후."""
+    rows, src, name, v, errors = _fetch(code, dday, market, period_type, maturity, window, ras)
+    vi, vm = _others(rows, dday)
+    return {"price": rows[0][1], "price_date": rows[0][0], "vol": v["vol"], "daily_vol": v["daily"],
+            "n_returns": v["n_returns"], "n_year": v["n_year"], "vol_iqr": vi, "vol_mad": vm, "source": src, "name": name,
+            "series": rows[:260], "errors": errors}
+
+
+def history(code, dday, market=None, period_type="1년", maturity=None, window=180, ras=None):
+    """변동성 계산 과정 엑셀용: stock()과 같은 출처의 주가 전체와 세 방식의 계산값."""
+    rows, src, name, v, errors = _fetch(code, dday, market, period_type, maturity, window, ras)
+    vi, vm = _others(rows, dday)
+    return {"rows": rows, "source": src, "fetched": name, "errors": errors,
+            "calc": {"temp": v["vol"], "iqr": vi and vi["vol"], "mad": vm and vm["vol"]}}
 
 
 GRADE_ORDER = ["AAA", "AA+", "AA0", "AA-", "A+", "A0", "A-", "BBB+", "BBB0", "BBB-", "BB+", "BB0", "BB-",

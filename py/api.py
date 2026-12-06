@@ -15,6 +15,7 @@ import export
 import market
 import notes
 import balance
+import funds
 import listing
 import pubrate
 import screen
@@ -442,6 +443,30 @@ def peers(codes, val_date, period="1년", maturity=None, window=180):
     return {"rows": rows, "avg": avg, "avg_iqr": avg2, "avg_mad": avg3, "n": len(ok)}
 
 
+def vol_book(codes, val_date, period="1년", maturity=None, window=180, mkt=None, title=""):
+    """변동성 계산 과정 엑셀 — 상장사는 자기 종목, 비상장은 유사기업(12개까지). 화면의 주가·변동성 조회와 같은 출처·같은 계산."""
+    by_code = {c["stock_code"]: c for c in dart.corps() if c.get("stock_code")}
+    items, fails = [], []
+    for code in [c for c in re.split(r"[\s,;/]+", codes) if c][:export.VOL_MAX]:
+        code = code.zfill(6)
+        c = by_code.get(code)
+        mk = mkt
+        if not mk and c:
+            try:
+                mk = dart.company(c["corp_code"]).get("corp_cls")
+            except Exception:
+                mk = None
+        try:
+            h = market.history(code, val_date, mk, period, maturity, window, ras=ras)
+            items.append({"code": code, "name": (c or {}).get("corp_name") or h.get("fetched") or code, **h})
+        except Exception as ex:
+            fails.append(f"{code} ({ex})")
+    if not items:
+        raise ValueError("주가를 받지 못했습니다 — " + " / ".join(fails) if fails else "종목코드를 넣어 주세요.")
+    name = f"{title + '_' if title else ''}변동성계산_{val_date}_{dt.datetime.now().strftime('%H%M%S')}.xlsx"
+    return export.vol_xlsx(items, val_date, window, period, title, fails), name
+
+
 JSON = "application/json; charset=utf-8"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -594,6 +619,10 @@ def route(method, path, query="", body=None):
         if path == "/api/peers":
             return 200, peers(q.get("codes") or "", q["val_date"], q.get("period") or "1년", q.get("maturity") or None,
                               int(q.get("window", 180))), JSON, None
+        if path == "/api/export/vol":
+            data, name = vol_book(q.get("codes") or "", q["val_date"], q.get("period") or "1년", q.get("maturity") or None,
+                                  int(q.get("window", 180)), q.get("market") or None, q.get("title") or "")
+            return 200, data, XLSX, {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"}
         if path == "/api/doc":
             if not re.fullmatch(r"\d{14}", q.get("rcept_no", "")):
                 raise ValueError("접수번호 형식 오류")
@@ -634,6 +663,8 @@ def route(method, path, query="", body=None):
             return 200, dart.latest(q["corp_code"], int(q.get("days", 45))), JSON, None
         if path == "/api/listing":
             return 200, listing.check(q["corp_code"]), JSON, None
+        if path == "/api/funds":
+            return 200, funds.check(q["corp_code"]), JSON, None
     if method == "POST":
         st = json.loads(body or "{}")
         if path == "/api/bookcheck":

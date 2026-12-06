@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DART 복합금융상품 리뷰 대시보드</title>
-<link rel="stylesheet" href="css/style.css?v=202612041025">
-<link rel="stylesheet" href="css/web.css?v=202612041025">
+<link rel="stylesheet" href="css/style.css?v=202612070846">
+<link rel="stylesheet" href="css/web.css?v=202612070846">
 </head>
 <body>
 <header class="top">
@@ -81,6 +81,7 @@
           <div id="peerNote" class="note"></div>
         </div>
         <button id="btnMarket" class="ghost">주가·변동성 다시 불러오기</button>
+        <button id="btnVolXlsx" class="ghost" title="주가·일간 수익률·표준편차·연환산을 Temp S_vol 시트와 같은 칸·같은 수식으로 담은 엑셀 (비상장은 유사기업 종목으로)">변동성 계산 엑셀 받기</button>
         <div id="marketNote" class="note">회차를 고르면 야후 파이낸스에서 받아 Temp S_vol 방식으로 계산합니다.</div>
       </div>
 
@@ -251,9 +252,40 @@
       거래소의 판정이 아니라 공개 자료로 본 추정이며, 시가총액은 가장 최근 정기보고서의 주식 수로 계산합니다. 투자 판단 자료가 아닙니다.</div>
   </div>
 </main>
+
+<main id="fundTab" class="hidden">
+  <section class="hero">
+    <div class="eyebrow">자금 흐름 추적 — 조달한 돈의 행방 · 감사 계획용</div>
+    <h1>조달한 돈을 어디에 쓴다고 했고, 그 뒤 어디로 나갔는지</h1>
+    <p>회사 이름만 넣으면 됩니다. 최근 3년의 <b>전환사채·신주인수권부사채·교환사채·유상증자</b>를 찾아, 공시 때 밝힌 목적 → 회사가 정기보고서에 적은 실제 사용
+      → 그 뒤에 나온 출자·대여·자산 취득 공시를 시간 순서로 나란히 놓습니다. 계획과 다른 사용, 목적에 없던 출자, 최대주주 쪽으로 간 대여처럼
+      감사에서 확인할 자리를 짚어 줍니다. 행을 누르면 조달마다의 흐름이 펼쳐집니다.</p>
+  </section>
+  <div class="card">
+    <div class="bkform">
+      <label class="grow">회사 이름 또는 종목코드 (여러 곳은 쉼표로)<input id="fdNames" placeholder="예: 회사A, 회사B" autocomplete="off"></label>
+    </div>
+    <div class="scbar"><button id="fdStart" class="primary alt">추적하기</button><button id="fdStop" disabled>중지</button>
+      <button id="fdCsv" class="ghost">CSV 저장 (조서 첨부용)</button><span id="fdProg" class="muted"></span></div>
+  </div>
+  <div id="fdResult" class="card hidden">
+    <div class="scroll"><table id="fdTable" class="bktable"></table></div>
+    <div class="note"><b>상태</b>: 확인 필요 = 계획과 다른 사용, 목적에 없던 큰 출자, 최대주주 쪽 대여처럼 증빙을 봐야 할 것 · 눈여겨볼 것 = 오래 남은 돈, 납입일 변경, 표에 없는 조달 ·
+      진행 중 = 납입 전이거나 쓰는 중 · 계획대로 = 회사가 계획대로 다 썼다고 밝힘.<br>
+      <b>자료</b>: 발행결정 공시의 '자금조달의 목적', 가장 최근 정기보고서의 '증권의 발행을 통해 조달된 자금의 사용실적' 표, 타법인 출자·금전대여·유형자산 취득·영업양수·사채 만기 전 취득 공시.
+      돈에는 꼬리표가 없어 '이 조달로 저 지출을 했다'는 뜻이 아닙니다 — 시간 순서로 나란히 놓아 확인할 자리를 찾는 화면입니다.
+      공시 기준에 못 미치는 지출과 실제 계좌의 움직임은 보이지 않습니다. 투자 판단 자료가 아닙니다.</div>
+  </div>
+</main>
+<aside id="evPane" class="evpane hidden" aria-label="근거 원문">
+  <div class="cardhead"><span class="kicker">원문</span><span id="evTitle"></span>
+    <a id="evLink" target="_blank" rel="noopener" class="link">DART에서 열기 ↗</a><button id="evClose" class="mini" title="원문 창 닫기 (Esc)">닫기</button></div>
+  <div id="evNote" class="evbox"></div>
+  <iframe id="evDoc" sandbox="allow-same-origin" title="근거 공시 원문"></iframe>
+</aside>
 <div id="toast" class="toast hidden"></div>
-<script src="js/config.js?v=202612041025"></script>
-<script src="js/web.js?v=202612041025"></script>
-<script src="js/app.js?v=202612041025"></script>
+<script src="js/config.js?v=202612070846"></script>
+<script src="js/web.js?v=202612070846"></script>
+<script src="js/app.js?v=202612070846"></script>
 </body>
 </html>
