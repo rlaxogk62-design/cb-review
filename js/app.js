@@ -570,7 +570,7 @@ function lsRender() {
       return `<tr data-i="${i}" class="bkrow"><td class="l">${z.open ? '▾' : '▸'} <b>${esc(o.corp.corp_name)}</b><small>${esc(o.corp.stock_code || '')} · ${esc(lsFy(o))}</small></td>
         <td class="l">${lsPill(lsWorst(o))}<small>${lsCount(o) || '모두 여유'}</small></td>
         <td class="l lshot">${hot.map((r) => `<span>${lsPill(r.status)} ${esc(r.name)} <b>${esc(r.value)}</b></span>`).join('') || '<span class="muted">없음</span>'}</td></tr>`
-        + (z.open ? `<tr class="bkdetail"><td colspan="3">${lsDetail(o)}</td></tr>` : '');
+        + (z.open ? `<tr class="bkdetail"><td colspan="3"><div class="bkdin">${lsDetail(o)}</div></td></tr>` : '');
     }).join('');
 }
 function lsCsv() {
@@ -676,7 +676,7 @@ function fdRender() {
         <td>${o.totals.n ? `${o.totals.n}건 ${fdEok(o.totals.amount)}` : '-'}<small>${o.totals.left ? `남은 돈 ${fdEok(o.totals.left)}` : ''}</small></td>
         <td class="l lshot fdhot">${hot.slice(0, 3).map((s) => `<span>${fdPill(s.tone)} ${esc(s.text.length > 74 ? `${s.text.slice(0, 73)}…` : s.text)}</span>`).join('')
           + (hot.length > 3 ? `<span class="muted">외 ${hot.length - 3}가지</span>` : '') || '<span class="muted">없음</span>'}</td></tr>`
-        + (z.open ? `<tr class="bkdetail"><td colspan="4">${fdDetail(o)}</td></tr>` : '');
+        + (z.open ? `<tr class="bkdetail"><td colspan="4"><div class="bkdin">${fdDetail(o)}</div></td></tr>` : '');
     }).join('');
 }
 function fdCsv() {
@@ -867,7 +867,7 @@ function bkRender() {
       const o = z.o, v = o.verdict;
       return `<tr data-i="${i}" class="bkrow"><td class="l">${z.open ? '▾' : '▸'} <b>${esc(o.corp.corp_name)}</b><small>${esc(o.period)} · ${esc(o.scope)}</small></td>
         ${bkSide(o, 'liab')}${bkSide(o, 'asset')}<td class="l"><span class="bkpill ${bkTone[v.code] || ''}">${esc(v.text)}</span></td></tr>`
-        + (z.open ? `<tr class="bkdetail"><td colspan="8">${bkDetail(o, i)}</td></tr>` : '');
+        + (z.open ? `<tr class="bkdetail"><td colspan="8"><div class="bkdin">${bkDetail(o, i)}</div></td></tr>` : '');
     }).join('');
 }
 function bkCsv() {

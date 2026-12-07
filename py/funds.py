@@ -659,7 +659,8 @@ def _out_say(o):
 def _roll_say(o):
     last = o["rolls"][-1]
     less = last.get("amount") and o.get("amount") and last["amount"] < o["amount"] * 0.995
-    return f"그 뒤 {len(o['rolls'])}번 연장" + (f" — 지금 만기 {last['end']}" if last.get("end") else "") + (f", 남은 대여 {_amt(last['amount'])}" if less else "")
+    more = ", ".join(x for x in (f"지금 만기 {last['end']}" if last.get("end") else None, f"남은 대여 {_amt(last['amount'])}" if less else None) if x)
+    return f"그 뒤 {len(o['rolls'])}번 연장" + (f" ({more})" if more else "")
 
 
 def _out_ev(o):
