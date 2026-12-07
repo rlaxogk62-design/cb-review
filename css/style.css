@@ -188,7 +188,7 @@ table.bktable td.good { color: var(--good); } table.bktable td.warn { color: var
 .bkpill.good { background: var(--good-bg); color: var(--good); } .bkpill.warn { background: var(--warn-bg); color: var(--warn); } .bkpill.bad { background: var(--bad-bg); color: var(--bad); }
 table.bktable > tbody > tr.bkdetail > td { text-align: left; white-space: normal; font-family: var(--sans); background: var(--bg); padding: 14px 18px; }
 /* 표가 옆으로 넘치는 좁은 화면에서도 펼친 상세는 보이는 너비 안에서 줄을 바꾼다 (표를 옆으로 밀어도 제자리) */
-#bkResult > .scroll, #lsResult > .scroll, #fdResult > .scroll { container-type: inline-size; }
+#bkResult > .scroll, #lsResult > .scroll, #fdResult > .scroll, #rpResult > .scroll { container-type: inline-size; }
 tr.bkdetail > td > .bkdin { position: sticky; left: 18px; max-width: calc(100cqw - 36px); }
 .bksay { font-size: 15px; color: var(--ink); margin: 0 0 10px; }
 table.bkser td { white-space: nowrap; cursor: default; } table.bkser td.l { white-space: normal; min-width: 120px; } table.bkser tr.off td { color: var(--muted); }
@@ -198,9 +198,9 @@ button.mini { padding: 1px 8px; font-size: 11px; border-radius: 6px; }
 /* 상장 유지 점검 */
 .bkpill.line { background: transparent; box-shadow: inset 0 0 0 1.5px var(--bad); }
 table.bktable td.lshot { white-space: normal; min-width: 200px; } .lshot > span { display: inline-block; margin: 0 14px 5px 0; font-family: var(--sans); }
-#lsTable > tbody > tr > td, #fdTable > tbody > tr > td { white-space: normal; }
-#lsTable > tbody > tr.bkrow > td:first-child, #fdTable > tbody > tr.bkrow > td:first-child { min-width: 150px; }
-#lsTable > tbody > tr.bkrow > td:nth-child(2), #fdTable > tbody > tr.bkrow > td:nth-child(2) { min-width: 120px; }
+#lsTable > tbody > tr > td, #fdTable > tbody > tr > td, #rpTable > tbody > tr > td { white-space: normal; }
+#lsTable > tbody > tr.bkrow > td:first-child, #fdTable > tbody > tr.bkrow > td:first-child, #rpTable > tbody > tr.bkrow > td:first-child { min-width: 150px; }
+#lsTable > tbody > tr.bkrow > td:nth-child(2), #fdTable > tbody > tr.bkrow > td:nth-child(2), #rpTable > tbody > tr.bkrow > td:nth-child(2) { min-width: 120px; }
 table.lsrows th { position: static; } table.lsrows td { vertical-align: top; font: 13px var(--sans); white-space: normal; } table.lsrows tr:hover td { background: transparent; cursor: default; }
 table.lsrows tr.lsrow td { border-bottom: 0; padding-top: 10px; } table.lsrows tr.lsrow td:first-child { min-width: 96px; } table.lsrows tr.lsrow td:nth-child(2) { white-space: nowrap; }
 .bkdetail table.lsrows { max-width: 980px; } @media (min-width: 1000px) { #lsTable > tbody > tr.bkrow > td:first-child { min-width: 300px; } }
@@ -239,11 +239,13 @@ table.lsrule .nx { display: block; margin-top: 3px; font-size: 12px; }
   table.lsrule td[data-h]::before { content: attr(data-h); display: inline-block; margin-right: 8px; font: 700 11px var(--sans); color: var(--ink); background: var(--surface-2); border-radius: 5px; padding: 1px 6px; }
 }
 /* 자금 흐름 추적 */
-#fdTable > tbody > tr.bkrow > td:nth-child(3) { min-width: 110px; white-space: nowrap; }
+#fdTable > tbody > tr.bkrow > td:nth-child(3), #rpTable > tbody > tr.bkrow > td:nth-child(3) { min-width: 110px; white-space: nowrap; }
 .fdhot > span { display: block; margin: 0 0 5px; font-size: 12.5px; line-height: 1.5; } .fdhot .bkpill { margin-right: 4px; }
 .bkdetail ul.fdsig { list-style: none; padding-left: 0; max-width: 980px; } ul.fdsig li { margin: 0 0 7px; line-height: 1.55; } ul.fdsig .bkpill { margin-right: 6px; white-space: nowrap; }
 td.fduse > span { display: inline-block; margin: 0 10px 2px 0; white-space: nowrap; }
 .bkdetail ul.lswhy { font-size: 12.5px; line-height: 1.55; max-width: 980px; }
+/* 12개월 상환 부담 — 회차 표의 숫자 칸은 한 줄로 */
+table.rprows tr.lsrow td:not(.l) { white-space: nowrap; text-align: right; } table.rprows th:not(.l) { text-align: right; }
 .scroll { overflow-x: auto; }
 /* 근거 원문 창 — 상장 유지 점검·자금 흐름 추적이 같이 쓴다. 넓은 화면은 오른쪽에, 좁은 화면은 아래에 붙는다 */
 .evpane { position: fixed; top: 107px; right: 0; bottom: 0; width: min(46vw, 760px); z-index: 8; display: flex; flex-direction: column;
@@ -254,13 +256,13 @@ td.fduse > span { display: inline-block; margin: 0 10px 2px 0; white-space: nowr
 .evpane .evbox { max-height: 24vh; overflow: auto; }
 .evpane .evbox .q { display: inline-block; margin: 2px 6px 0 0; font-family: var(--sans); }
 #evDoc { flex: 1; min-height: 0; width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-body.evopen #listTab, body.evopen #fundTab { margin-right: min(46vw, 760px); }
+body.evopen #listTab, body.evopen #fundTab, body.evopen #repayTab { margin-right: min(46vw, 760px); }
 li.evline { cursor: pointer; border-radius: 6px; } li.evline:hover { background: var(--surface-2); } li.evline.on { background: #FFF8D6; box-shadow: 0 0 0 1px #F5D76E; }
 li.evline .evbtn { margin-left: 6px; vertical-align: 1px; }
 li.evline, a.evdoc { scroll-margin: 124px 0 24px; }
 a.evdoc { cursor: pointer; } a.evdoc.on { background: #FFF8D6; box-shadow: 0 0 0 1px #F5D76E; border-radius: 4px; }
 @media (max-width: 1000px) {
   .evpane { top: auto !important; left: 0; width: auto; height: 62vh; border-left: 0; border-top: 1px solid var(--line-2); box-shadow: 0 -10px 26px rgba(21, 35, 59, .14); }
-  body.evopen #listTab, body.evopen #fundTab { margin-right: auto; padding-bottom: 64vh; }
+  body.evopen #listTab, body.evopen #fundTab, body.evopen #repayTab { margin-right: auto; padding-bottom: 64vh; }
   .evpane .evbox { max-height: 15vh; }
 }

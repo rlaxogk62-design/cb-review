@@ -19,6 +19,7 @@ PROXY = ""
 DART_API = "https://opendart.fss.or.kr/api/"
 ECOS = "https://ecos.bok.or.kr/api/StatisticSearch/sample/json/kr/1/10/817Y002/D/"      # 한국은행 공개 금리
 YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/"
+NAVER = "https://fchart.stock.naver.com/sise.nhn"
 
 
 class Resp:
@@ -47,6 +48,9 @@ def get(url, params=None, headers=None, timeout=None):
         u = PROXY + "/dart/" + url[len(DART_API):]
     elif url.startswith(YAHOO):
         u = PROXY + "/yahoo/" + url[len(YAHOO):]
+    elif url == NAVER:
+        u = f"{PROXY}/naver/{(params or {}).get('symbol', '')}"
+        params = {"count": (params or {}).get("count", 400)}
     elif url.startswith(ECOS):
         a, b, item = url[len(ECOS):].split("/")
         u = f"{PROXY}/ecos/{item}?s={a}&e={b}"

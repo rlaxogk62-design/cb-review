@@ -389,6 +389,18 @@ def sections(p):
 
 
 _BODY_HEAD = re.compile(r"금융위원회[^가-힣]{0,5}(?:한국거래소)?\s*귀\s*중")
+_DROP_TAIL = r"(?:\s*\(\s*(?:Put|Call)\s*Option\s*\))?(?:\s*에\s*관한\s*사항)?(?:\s*(?:관련\s*)?(?:조항|내용))?\s*(?:삭제|소멸|폐지)(?![가-힣])"
+_PUT_DROPPED = re.compile(r"(?:조기\s*상환\s*청구권|풋\s*옵션|Put\s*Option)" + _DROP_TAIL, re.I)
+_CALL_DROPPED = re.compile(r"(?:매도\s*청구권|중도\s*상환\s*청구권|콜\s*옵션|Call\s*Option)" + _DROP_TAIL, re.I)
+
+
+def quoted(word):
+    """'…'라고 · '…'이라고 — 끝 글자의 받침에 맞춘다 (글 안의 빈칸은 하나로)."""
+    w = re.sub(r"\s+", " ", word or "").strip()
+    last = w[-1:] or " "
+    return f"'{w}'" + ("이라고" if "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 else "라고")
+
+
 TABLE_ROW = re.compile(rf"((?:\d+\s*차\s+)?(?:{DATE}[\s:]+){{1,3}}(?:[가-힣()]{{0,12}}의\s*)?)(\d{{2,3}}\.\d+)\s*%")
 TABLE_ROW_LOOSE = re.compile(rf"(\d+\s*차\s+(?:{DATE}[\s:]+){{1,3}})(\d{{2,3}}\.\d+)(?![\d.])(?!\s*%)")
 _TABLE_LINE = re.compile(r"\d+\s*차\s+\d{4}[^%]{0,200}?%")
@@ -583,12 +595,20 @@ def parse_cb(raw, kind="CB"):
     put_rule = rf"{DATE}[^.]{{0,40}}?이후\s*매\s*(\d+)\s*개월"
     ptab = pick_table(bputs)
     m = first_rule(bputs, put_rule)
+    put_cut = None
     if fixed and not ptab and not m:
-        ptab = pick_table(puts)
-        m = first_rule(puts, put_rule)
-    if not ptab and (puts or re.search(r"조기\s*상환", p)):
+        put_cut = _PUT_DROPPED.search(p[:b0])
+        if not put_cut:
+            ptab = pick_table(puts)
+            m = first_rule(puts, put_rule)
+    if not ptab and not put_cut and (puts or re.search(r"조기\s*상환", p)):
         ptab = run_table("put")
-    if ptab:
+    if put_cut:
+        why = ("정정 공시에 " + quoted(put_cut.group(0)) + " 적혀 있고 정정 후 본문에 조기상환 조항이 없어 Put을 넣지 않았습니다. "
+               "정정 전 조건(Put)이 평가에 남아 있지 않은지 원문을 확인하세요.")
+        put("Put삭제", True, ev(rc, "정정사유", put_cut.group(0)), note=why, conf="mid")
+        put("Put초일", None, ev(rc, "정정사유", put_cut.group(0)), note=why, conf="mid")
+    elif ptab:
         lab = "조기상환율"
         put("Put초일", ptab[0][0], ev(rc, lab, ptab[0][2]))
         put("Put말일", ptab[-1][0], ev(rc, lab, ptab[-1][2]))
@@ -613,11 +633,11 @@ def parse_cb(raw, kind="CB"):
         put("Put말일", last, None, note="Put 초일부터 주기대로 셌을 때 만기 전 마지막 날(자동 계산). 원문과 대조하세요.", conf="mid")
     elif puts:
         put("Put초일", None, None, note="조기상환 조항은 있는데 시작일을 찾지 못했습니다. 원문을 확인하세요.", conf="low")
-    if "Put연회수" not in f and puts:
+    if "Put연회수" not in f and puts and not put_cut:
         put("Put연회수", 12, None, note="주기 표시 없음 → 12 (Temp 기준)", conf="low")
 
     t = None
-    for sec in sorted(bputs, key=len, reverse=True) + (sorted(puts, key=len, reverse=True) if fixed else []):
+    for sec in [] if put_cut else sorted(bputs, key=len, reverse=True) + (sorted(puts, key=len, reverse=True) if fixed else []):
         for s in ((latest(sec), sec) if fixed else (sec,)):
             t = rate_text(_TABLE_LINE.sub(" ", s))
             if t:
@@ -628,7 +648,7 @@ def parse_cb(raw, kind="CB"):
         y, comp, months, note = parse_rate(t)
         put("YTP", y, ev(rc, "조기상환", t), note=note)
         put("YTP복리", comp, ev(rc, "조기상환", t), note=note)
-    elif puts:
+    elif puts and not put_cut:
         mi = f["만기이자율"]["value"]
         note = "조기상환수익률 문구가 없어 만기이자율(명목)과 같다고 두었습니다."
         if ptab and f["발행일"]["value"]:
@@ -638,7 +658,16 @@ def parse_cb(raw, kind="CB"):
         put("YTP", mi, None, note=note, conf="mid" if ptab else "low")
         put("YTP복리", "연복리", None, note="복리·단리 표시 없음 → 연복리(기본값)", conf="mid" if ptab else "low")
 
-    if calls:
+    call_cut = None
+    if fixed and calls and not bcalls and not any(mm_.start() >= b0 for mm_ in re.finditer(r"Call Option|매도청구권에\s*관한", p)):
+        call_cut = _CALL_DROPPED.search(p[:b0])
+    if call_cut:
+        why = ("정정 공시에 " + quoted(call_cut.group(0)) + " 적혀 있고 정정 후 본문에 매도청구권 조항이 없어 Call을 넣지 않았습니다. "
+               "정정 전 조건(Call)이 평가에 남아 있지 않은지 원문을 확인하세요.")
+        put("Call삭제", True, ev(rc, "정정사유", call_cut.group(0)), note=why, conf="mid")
+        put("Call초일", None, ev(rc, "정정사유", call_cut.group(0)), note=why, conf="mid")
+        put("Call한도", 0, None, note="정정으로 Call 조항 없음 → 0", conf="mid")
+    elif calls:
         heads_c = [mm_.start() for mm_ in re.finditer(r"Call Option|매도청구권에\s*관한", p)]
         r1 = rf"{DATE}\s*\)?\s*(?:으로|로)?\s*(?:부터|~)\s*{DATE}\s*까지"
         r2 = rf"{DATE}\s*\)?\s*(?:으로|로)?\s*부터[^.]{{0,40}}?{DATE}[^.]{{0,60}}?까지"

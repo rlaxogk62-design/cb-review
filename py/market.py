@@ -97,6 +97,65 @@ def vol_iqr(rows, dday, annual=250):
             "lo": a, "hi": b, "annual": annual}
 
 
+def vol_q180(rows, dday, n=180, annual=250):
+    """외부평가사 '4분위법' 엑셀과 같은 방식 (평가사 변동성 파일 152개 시트와 소수점까지 일치 확인):
+    평가기준일 이전 최근 n개 일간 로그수익률 → 2분위 = MEDIAN(전체), 1분위 = MEDIAN(2분위보다 작은 값),
+    3분위 = MEDIAN(2분위보다 큰 값) (2분위와 같은 값은 양쪽 다 빠짐) → 1분위 − 1.5×(3분위−1분위) ~ 3분위 + 1.5×(…)
+    밖의 수익률은 '비경상'으로 빼고 STDEV.S × √250."""
+    d0 = _d(dday).isoformat()
+    px = [p for d, p in rows if d <= d0]
+    rets = [math.log(a / b) for a, b in zip(px, px[1:]) if a > 0 and b > 0][:n]
+    if len(rets) < 20:
+        raise ValueError("수익률이 부족합니다.")
+    q2 = _median(rets)
+    low, high = [x for x in rets if x < q2], [x for x in rets if x > q2]
+    if not low or not high:
+        raise ValueError("사분위를 구할 수 없습니다.")
+    q1, q3 = _median(low), _median(high)
+    a, b = q1 - 1.5 * (q3 - q1), q3 + 1.5 * (q3 - q1)
+    k = [x for x in rets if a <= x <= b]
+    mu = sum(k) / len(k)
+    sd = math.sqrt(sum((x - mu) ** 2 for x in k) / (len(k) - 1))
+    return {"vol": sd * math.sqrt(annual), "daily": sd, "n": len(rets), "kept": len(k), "excluded": len(rets) - len(k),
+            "q1": q1, "q2": q2, "q3": q3, "lo": a, "hi": b, "annual": annual}
+
+
+NAVER = "https://fchart.stock.naver.com/sise.nhn"
+
+
+def prices_naver(code, dday):
+    """네이버 일별 종가(거래소 종가, 액면분할 등은 소급조정 · 배당은 조정 안 함) → [(날짜, 종가)] 최신순 (dday까지).
+    외부평가사 변동성 파일의 주가와 같은 값이다."""
+    import re
+    back = (dt.date.today() - _d(dday)).days
+    r = requests.get(NAVER, params={"symbol": code, "timeframe": "day", "count": max(0, back) * 5 // 7 + 400, "requestType": 0},
+                     headers={"User-Agent": "Mozilla/5.0"}, timeout=40)
+    r.raise_for_status()
+    rows = []
+    for m in re.finditer(r'data="(\d{4})(\d\d)(\d\d)\|[^|]*\|[^|]*\|[^|]*\|([0-9.]+)\|', r.text):
+        rows.append((f"{m.group(1)}-{m.group(2)}-{m.group(3)}", float(m.group(4))))
+    rows = [x for x in rows if x[0] <= _d(dday).isoformat()]
+    rows.sort(reverse=True)
+    if len(rows) < 30:
+        raise RuntimeError("네이버 시세가 없습니다.")
+    return rows
+
+
+def q180(code, dday, rows):
+    """4분위법(180개) — 평가사와 같은 네이버 종가로, 안 되면 이미 받은 주가(rows)로 계산하고 그 사실을 note에 적는다."""
+    try:
+        v = vol_q180(prices_naver(code, dday), dday)
+        v["source"] = "네이버 종가"
+    except Exception as ex:
+        try:
+            v = vol_q180(rows, dday)
+        except Exception:
+            return None
+        v["source"] = "기본 주가 자료"
+        v["note"] = f"네이버 종가를 받지 못해({ex}) 위 주가 자료로 계산 — 평가사 값과 소수점이 조금 다를 수 있음"
+    return v
+
+
 MAD_K = 1.4826
 
 
@@ -157,13 +216,17 @@ def _others(rows, dday):
     return vi, vm
 
 
-def stock(code, dday, market=None, period_type="1년", maturity=None, window=180, ras=None):
-    """ras: 사내 전용 법인 서버 모듈(ras.py). 주면 먼저 쓰고, 안 되면 야후."""
+def stock(code, dday, market=None, period_type="1년", maturity=None, window=180, ras=None, q4=False):
+    """ras: 사내 전용 법인 서버 모듈(ras.py). 주면 먼저 쓰고, 안 되면 야후.
+    q4: 4분위법(180개)도 계산 (네이버 종가를 한 번 더 받으므로 화면에서 부를 때만)."""
     rows, src, name, v, errors = _fetch(code, dday, market, period_type, maturity, window, ras)
     vi, vm = _others(rows, dday)
-    return {"price": rows[0][1], "price_date": rows[0][0], "vol": v["vol"], "daily_vol": v["daily"],
-            "n_returns": v["n_returns"], "n_year": v["n_year"], "vol_iqr": vi, "vol_mad": vm, "source": src, "name": name,
-            "series": rows[:260], "errors": errors}
+    out = {"price": rows[0][1], "price_date": rows[0][0], "vol": v["vol"], "daily_vol": v["daily"],
+           "n_returns": v["n_returns"], "n_year": v["n_year"], "vol_iqr": vi, "vol_mad": vm, "source": src, "name": name,
+           "series": rows[:260], "errors": errors}
+    if q4:
+        out["vol_q180"] = q180(code, dday, rows)
+    return out
 
 
 def history(code, dday, market=None, period_type="1년", maturity=None, window=180, ras=None):

@@ -284,15 +284,16 @@ async function doBook() {
 /* ------------------------------------------------------------ 탭 */
 function showTab(name) {
   document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
-  document.querySelector('main:not(#screenTab):not(#bookTab):not(#listTab):not(#fundTab)').classList.toggle('hidden', name !== 'review');
+  document.querySelector('main:not(#screenTab):not(#bookTab):not(#listTab):not(#fundTab):not(#repayTab)').classList.toggle('hidden', name !== 'review');
   $('#screenTab').classList.toggle('hidden', name !== 'screen');
   $('#bookTab').classList.toggle('hidden', name !== 'book');
   $('#listTab').classList.toggle('hidden', name !== 'listing');
   $('#fundTab').classList.toggle('hidden', name !== 'funds');
+  $('#repayTab').classList.toggle('hidden', name !== 'repay');
   evClose();
   if (name !== 'review') {
     if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
-    ({ screen: scInit, book: bkInit, listing: lsInit, funds: fdInit })[name]();
+    ({ screen: scInit, book: bkInit, listing: lsInit, funds: fdInit, repay: rpInit })[name]();
   } else if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   window.scrollTo(0, 0);
 }
@@ -700,6 +701,136 @@ function fdCsv() {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
   a.download = `자금흐름추적_${ok[0].o.asof}.csv`;                // 위 Blob 맨 앞 글자는 엑셀이 한글을 알아보게 하는 표시(BOM)
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* ------------------------------------------------------------ 12개월 상환 부담: 조기상환·만기 ↔ 현금성 자산, 유동·비유동 분류 */
+const rp = { list: [], evs: [], running: false, stop: false, ready: false };
+const RP_TONE = { bad: ['bad', '확인 필요'], warn: ['warn', '눈여겨볼 것'], info: ['', '참고'], good: ['good', '여유'], na: ['', '자료 없음'] };
+const RP_HOT = ['bad', 'warn'];
+const RP_BASIS = "K-IFRS 제1001호 문단 69·76B, 금융감독원 2025.6.23 '2025년 재무제표 중점심사 회계이슈'. 현금성 자산의 100%·50%는 이 화면이 정한 어림 기준입니다.";
+const rpPill = (tone, text) => `<span class="bkpill ${RP_TONE[tone][0]}">${esc(text || RP_TONE[tone][1])}</span>`;
+const rpWon = (v) => (v == null ? '-' : `${Math.round(v).toLocaleString('ko-KR')}원`);
+const rpCover = (c) => (c == null ? '' : c >= 10 ? `${Math.round(c).toLocaleString('ko-KR')}배` : `${Math.round(c * 100)}%`);     // 상환 가능액 ÷ 현금성 자산
+const rpRate = (n) => (n.rate ? `${(n.rate * 100).toFixed(2)}%${n.est ? ' (추정)' : ''}` : '원금 기준');
+function rpInit() {
+  if (rp.ready) return;
+  rp.ready = true;
+  $('#rpStart').onclick = rpRun;
+  $('#rpStop').onclick = () => { rp.stop = true; $('#rpProg').textContent += ' — 중지하는 중…'; };
+  $('#rpCsv').onclick = rpCsv;
+  $('#rpNames').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); rpRun(); } });
+  $('#rpTable').addEventListener('click', (e) => {
+    if (evClick(rp.evs, e)) return;
+    const tr = e.target.closest('tr[data-i]');
+    if (tr && !e.target.closest('a')) { const z = rp.list[+tr.dataset.i]; z.open = !z.open; rpRender(); }
+  });
+}
+async function rpRun() {
+  if (rp.running) return;
+  const names = [...new Set($('#rpNames').value.split(/[,\n]/).map((s) => s.trim()).filter(Boolean))];
+  if (!names.length) { toast('회사 이름을 넣어 주세요.', true); return; }
+  if (names.length > 10) { toast('공시 원문을 여러 건 읽기 때문에 한 번에 10곳까지만 됩니다 (DART 하루 조회 한도).', true, 6000); return; }
+  rp.running = true; rp.stop = false;
+  rp.list = names.map((name) => ({ name, open: names.length === 1 }));
+  $('#rpStart').disabled = true; $('#rpStop').disabled = false; $('#rpResult').classList.remove('hidden');
+  const t0 = Date.now();
+  let done = 0;
+  const prog = () => { $('#rpProg').textContent = `${done}/${names.length}곳 · ${Math.round((Date.now() - t0) / 1000)}초`; };
+  rpRender(); prog();
+  for (const z of rp.list) {
+    if (rp.stop) break;
+    z.state = '공시와 보고서를 읽는 중… (회사마다 5~30초)'; rpRender();
+    try {
+      const c = await bkFind(z.name);
+      if (!c) throw new Error('회사를 찾지 못했습니다.');
+      z.o = await api('/api/repay?corp_code=' + c.corp_code);
+      z.state = '';
+    } catch (e) { z.state = '못함: ' + e.message; }
+    done += 1; prog(); rpRender();
+  }
+  $('#rpProg').textContent += rp.stop ? ' — 중지됨' : ' — 완료';
+  rp.running = false;
+  $('#rpStart').disabled = false; $('#rpStop').disabled = true;
+}
+function rpSay(o) {                   // 회사 한 줄 요약
+  const t = o.totals;
+  if (!t.n) return '남아 있는 전환사채·신주인수권부사채·교환사채를 찾지 못했습니다.';
+  const cash = t.cash ? ` — 현금성 자산 <b>${fdEok(t.cash)}</b>의 <b>${rpCover(t.cover)}</b>` : '';
+  return `남은 사채 <b>${t.n}건 ${fdEok(t.balance)}</b> 가운데 12개월 안(${esc(o.h12)}까지)에 상환을 요구받을 수 있는 금액은 `
+    + (t.n12 ? `<b>${t.n12}건 ${fdEok(t.due12)}</b>${cash}. 가장 이른 날은 ${esc(t.first.date)} (${esc(t.first.name)} ${esc(t.first.what)}).` : '<b>없습니다</b>.');
+}
+function rpDetail(o) {
+  const E = rp.evs, px = o.price;
+  const rows = o.bonds.map((b) => {
+    const n = b.next;
+    return `<tr class="lsrow"><td class="l"><b>${esc(b.name)}</b><small>${b.issue ? `발행 ${esc(b.issue)}` : ''}${b.maturity ? ` · 만기 ${esc(b.maturity)}` : ''}</small></td>
+      <td class="l">${rpPill(b.tone, b.status)}${b.flags.length ? `<small>${esc(b.flags.join(' · '))}</small>` : ''}</td>
+      <td>${fdEok(b.balance)}${b.face && Math.abs(b.face - b.balance) > 1 ? `<small>발행 ${fdEok(b.face)}</small>` : ''}</td>
+      <td>${n ? `${esc(n.date)}<small>${esc(n.what)} · ${n.days}일 뒤</small>` : '-'}</td>
+      <td>${n ? `${fdEok(n.amount)}<small>${esc(rpRate(n))}</small>` : '-'}</td>
+      <td>${b.price ? `${Math.round(b.price).toLocaleString('ko-KR')}원${b.ratio != null ? `<small>주가는 그 ${Math.round(b.ratio * 100)}%</small>` : ''}` : '-'}</td>
+      <td class="l">${b.fy ? `${esc(b.fy.say)}<small>${esc(b.fy.date)} ${esc(b.fy.what)}</small>` : '-'}</td></tr>
+      <tr class="lswhyrow"><td colspan="7" class="l lswhy"><ul>${b.lines.map((x, k) => evLi(E, x, b.evs[k])).join('')}</ul></td></tr>`;
+  }).join('');
+  const rep = o.report ? `${esc(o.report.t)} · 기준일 ${esc(o.report.base)}` : '정기보고서 없음';
+  const head = `${rep}${px ? ` · 주가 ${Math.round(px.close).toLocaleString('ko-KR')}원(${esc(px.date)} 종가)` : ''} · 점검일 ${esc(o.asof)}`;
+  return `<p class="bksay">${rpSay(o)} <span class="muted">${head}</span></p>
+    ${o.signals.length ? `<b>감사에서 살펴볼 점</b><ul class="fdsig">${o.signals.map((s) => `<li>${rpPill(s.tone)} ${esc(s.text)}</li>`).join('')}</ul>` : (o.bonds.length ? '<p class="muted">따로 짚을 점을 찾지 못했습니다.</p>' : '')}
+    ${o.bonds.length ? `<div class="scroll"><table class="sctable bkser lsrows rprows"><tr><th class="l">회차</th><th class="l">상태</th><th>지금 잔액</th><th>가장 이른 상환 요구일</th><th>그때 상환금액</th>
+      <th>전환가</th><th class="l">사업연도 말(${esc(o.fy.end)}) 분류</th></tr>${rows}</table></div>` : ''}
+    ${o.sheet.lines.length ? `<details open><summary>재무상태표에서 읽은 것${o.report ? ` (${esc(o.report.base)}${o.cash ? ` · ${esc(o.cash.scope)}` : ''})` : ''}</summary>
+      <ul class="lswhy">${o.sheet.lines.map((x, k) => evLi(E, x, o.sheet.evs[k])).join('')}</ul></details>` : ''}
+    ${o.notes.length ? `<b>자료 메모</b><ul>${o.notes.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}
+    <details><summary>이 화면이 보지 못하는 것</summary><ul>${o.skipped.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></details>
+    <p class="lsrefs"><span class="muted">근거 자료</span> ${o.report ? evA(E, { t: o.report.t, rc: o.report.rc }, `${o.report.t} — 미상환 사채 발행현황 · 재무상태표`) : ''}
+      ${px ? `<a class="link" target="_blank" rel="noopener" href="${esc(px.url)}">야후 파이낸스 종가 ↗</a>` : ''}</p>
+    <p class="muted">'근거'가 붙은 줄을 누르면 원문 창이 열리고 그 숫자에 형광펜이 칠해집니다. 상환 요구일은 사채권자가 요구할 수 있는 가장 이른 날이며, 실제로 요구한다는 뜻은 아닙니다.</p>`;
+}
+function rpRender() {
+  rp.evs = [];
+  $('#rpTable').innerHTML = '<tr><th class="l">회사</th><th class="l">결과</th><th>12개월 안 상환 가능액</th><th class="l">살펴볼 점</th></tr>'
+    + rp.list.map((z, i) => {
+      if (!z.o) return `<tr><td class="l">${esc(z.name)}</td><td colspan="3" class="l muted">${esc(z.state || '기다리는 중')}</td></tr>`;
+      const o = z.o, t = o.totals, hot = o.signals.filter((s) => RP_HOT.includes(s.tone));
+      return `<tr data-i="${i}" class="bkrow"><td class="l">${z.open ? '▾' : '▸'} <b>${esc(o.corp.corp_name)}</b><small>${esc(o.corp.stock_code || '')}${o.report ? ` · ${esc(o.report.t)}` : ''}</small></td>
+        <td class="l">${rpPill(o.tone, o.status)}<small>${t.n ? `남은 사채 ${t.n}건 ${fdEok(t.balance)}` : ''}</small></td>
+        <td>${t.n12 ? `${t.n12}건 ${fdEok(t.due12)}` : '-'}<small>${t.n12 ? (t.cash ? `현금성 자산 ${fdEok(t.cash)}의 ${rpCover(t.cover)}` : '현금 확인 불가') : (t.cash ? `현금성 자산 ${fdEok(t.cash)}` : '')}</small></td>
+        <td class="l lshot fdhot">${hot.slice(0, 3).map((s) => `<span>${rpPill(s.tone)} ${esc(s.text.length > 74 ? `${s.text.slice(0, 73)}…` : s.text)}</span>`).join('')
+          + (hot.length > 3 ? `<span class="muted">외 ${hot.length - 3}가지</span>` : '') || '<span class="muted">없음</span>'}</td></tr>`
+        + (z.open ? `<tr class="bkdetail"><td colspan="4"><div class="bkdin">${rpDetail(o)}</div></td></tr>` : '');
+    }).join('');
+}
+function rpCsv() {
+  const ok = rp.list.filter((z) => z.o);
+  if (!ok.length) { toast('저장할 결과가 없습니다.', true); return; }
+  const q = (x) => `"${String(x == null ? '' : x).replace(/"/g, '""')}"`;
+  const r0 = (v) => (v == null ? '' : Math.round(v));
+  const rcs = (evs) => [...new Set(evs.filter(Boolean).map((x) => x.rc))].join(' ');
+  const lines = [['회사', '종목코드', '점검일', '구분', '이름', '상태', '지금 잔액(원)', '가장 이른 상환 요구일', '조기상환·만기', '상환율(%)', '그때 상환금액(원)',
+    '전환가(원)', '주가(원)', '사업연도 말 분류', '내용', '근거 공시 (DART 접수번호)'].map(q).join(',')];
+  ok.forEach(({ o }) => {
+    const head = [o.corp.corp_name, o.corp.stock_code, o.asof], t = o.totals, px = o.price ? o.price.close : '';
+    const row = (...xs) => lines.push([...head, ...xs].map(q).join(','));
+    row('회사 판정', `남은 사채 ${t.n}건`, o.status, r0(t.balance), t.first ? t.first.date : '', t.first ? t.first.what : '', '', r0(t.due12), '', px, o.fy.end,
+      `12개월 안(${o.h12}까지) 상환 가능액 ${t.n12}건 ${rpWon(t.due12)}, 이 가운데 상환 쪽이 유리한 회차 ${rpWon(t.hot12)} / 현금성 자산 ${t.cash == null ? '확인 불가' : `${rpWon(t.cash)} (상환 가능액은 그 ${rpCover(t.cover)})`}`,
+      o.report ? o.report.rc : '');
+    o.bonds.forEach((b) => {
+      const n = b.next || {};
+      row('회차', b.name, b.status, r0(b.balance), n.date || '', n.what || '', n.rate ? `${(n.rate * 100).toFixed(4)}${n.est ? ' (추정)' : ''}` : '', r0(n.amount),
+        b.price ? Math.round(b.price) : '', b.ratio != null ? px : '', b.fy ? `${b.fy.say} (${b.fy.date} ${b.fy.what})` : '', b.lines.join(' / '), rcs(b.evs));
+    });
+    o.sheet.lines.forEach((x, k) => row('재무상태표', o.report ? o.report.base : '', '', '', '', '', '', '', '', '', '', x, rcs([o.sheet.evs[k]])));
+    o.signals.forEach((s) => row('감사에서 살펴볼 점', '', RP_TONE[s.tone][1], '', '', '', '', '', '', '', '', s.text, ''));
+    o.notes.forEach((s) => row('자료 메모', '', '', '', '', '', '', '', '', '', '', s, ''));
+    row('근거 자료', o.report ? o.report.t : '정기보고서 없음', '', '', '', '', '', '', '', '', '',
+      `${RP_BASIS} 상환 요구일은 사채권자가 요구할 수 있는 가장 이른 날이며 실제로 요구한다는 뜻이 아닙니다.${o.price ? ` 주가: 야후 파이낸스 ${o.price.date} 종가 ${o.price.url}` : ''}`,
+      o.report ? o.report.rc : '');
+  });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = `12개월상환부담_${ok[0].o.asof}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
@@ -1724,24 +1855,26 @@ async function loadMarket() {
 function applyVolMethod() {
   const r = st.mkt;
   if (!r) return;
-  const iqr = r.vol_iqr, mad = r.vol_mad;
-  const m = volMethodOf({ iqr, mad });
-  $('#sigma').value = (m === 'iqr' ? iqr.vol : m === 'mad' ? mad.vol : r.vol).toFixed(4);
+  const iqr = r.vol_iqr, mad = r.vol_mad, q4 = r.vol_q180;
+  const m = volMethodOf({ iqr, mad, q180: q4 });
+  $('#sigma').value = (m === 'iqr' ? iqr.vol : m === 'mad' ? mad.vol : m === 'q180' ? q4.vol : r.vol).toFixed(4);
   const line = (on, txt) => `<div${on ? ' class="volon"' : ''}>${on ? '▶ ' : ''}${esc(txt)}</div>`;
   $('#marketNote').innerHTML = esc(`${r.price_date} 종가 ${fmt(r.price)}원`)
     + line(m === 'temp', `Temp S_vol: ${(r.vol * 100).toFixed(2)}% = 일 ${(r.daily_vol * 100).toFixed(2)}% × √${r.n_year} (최근 ${r.n_returns}개 일간 로그수익률)`)
     + (iqr ? line(m === 'iqr', `1년·이상치 조정: ${(iqr.vol * 100).toFixed(2)}% = 일 ${(iqr.daily * 100).toFixed(2)}% × √${iqr.annual} (1년 ${iqr.n}개 중 ${iqr.clipped}개를 ${(iqr.lo * 100).toFixed(2)}% ~ ${(iqr.hi * 100).toFixed(2)}%로 조정)`) : '')
+    + (q4 ? line(m === 'q180', `180개·4분위법: ${(q4.vol * 100).toFixed(2)}% = 일 ${(q4.daily * 100).toFixed(2)}% × √${q4.annual} (최근 ${q4.n}개 중 사분위 ${(q4.lo * 100).toFixed(2)}% ~ ${(q4.hi * 100).toFixed(2)}% 밖 ${q4.excluded}개 제외 · ${q4.source})`)
+      + (q4.note ? `<div class="warnc">${esc(q4.note)}</div>` : '') : '')
     + (mad ? line(m === 'mad', `1년 MAD: ${(mad.vol * 100).toFixed(2)}% = MAD ${(mad.mad * 100).toFixed(3)}% × ${mad.k} × √${mad.annual} (1년 ${mad.n}개 일간 로그수익률, 중앙값 ${(mad.median * 100).toFixed(3)}%)`) : '')
     + (r.price_note ? `<div class="warnc">${esc(r.price_note)}</div>` : '')
     + (r.errors.length ? `<div class="muted">참고: ${esc(r.errors.join(' / '))}</div>` : '');
   st.market.volMethod = VOL_LABEL[m];
 }
 
-const VOL_LABEL = { temp: 'Temp S_vol', iqr: '1년·이상치 조정(IQR)', mad: '1년 MAD×1.4826' };
+const VOL_LABEL = { temp: 'Temp S_vol', iqr: '1년·이상치 조정(IQR)', mad: '1년 MAD×1.4826', q180: '180개·4분위법' };
 /** 고른 변동성 방식 — 그 방식 값이 없으면(1년 수익률 부족 등) Temp S_vol */
 function volMethodOf(has) {
   const m = $('#volMethod').value;
-  return (m === 'iqr' || m === 'mad') && has[m] ? m : 'temp';
+  return (m === 'iqr' || m === 'mad' || m === 'q180') && has[m] ? m : 'temp';
 }
 const pctOr = (v) => (v ? (v * 100).toFixed(2) + '%' : '-');
 
@@ -1765,20 +1898,22 @@ async function loadPeers() {
     const r = await api(`/api/peers?codes=${encodeURIComponent(codes)}&val_date=${measureDate()}&period=${encodeURIComponent($('#period').value)}`
       + `&window=${$('#window').value || 180}&maturity=${mat}`);
     st.peers = r.rows.filter((x) => x.vol).map((x) => ({ code: x.code, name: x.name }));
-    const m = volMethodOf({ iqr: r.avg_iqr, mad: r.avg_mad });
-    const avg = { temp: r.avg, iqr: r.avg_iqr, mad: r.avg_mad }[m];
+    const m = volMethodOf({ iqr: r.avg_iqr, mad: r.avg_mad, q180: r.avg_q180 });
+    const avg = { temp: r.avg, iqr: r.avg_iqr, mad: r.avg_mad, q180: r.avg_q180 }[m];
     if (avg) {
       $('#sigma').value = avg.toFixed(4);
       st.market.source = `유사기업 ${r.n}개 평균`;
       st.market.volMethod = VOL_LABEL[m];
       $('#mktSrc').textContent = `유사기업 ${r.n}개 평균`;
     }
-    $('#peerNote').innerHTML = `<table class="res"><tr><th>유사기업</th><th>코드</th><th>Temp S_vol</th><th>1년·IQR</th><th>1년 MAD</th></tr>${r.rows.map((x) => (x.vol
-      ? `<tr><td>${esc(x.name)}</td><td>${esc(x.code)}</td><td>${(x.vol * 100).toFixed(2)}%</td><td>${pctOr(x.vol_iqr)}</td><td>${pctOr(x.vol_mad)}</td></tr>`
-      : `<tr><td>${esc(x.name)}</td><td>${esc(x.code)}</td><td colspan="3" class="warnc">${esc(x.error || '실패')}</td></tr>`)).join('')}
-      <tr class="total"><td>평균 (${r.n}개)</td><td></td><td>${pctOr(r.avg)}</td><td>${pctOr(r.avg_iqr)}</td><td>${pctOr(r.avg_mad)}</td></tr></table>`
+    $('#peerNote').innerHTML = `<table class="res"><tr><th>유사기업</th><th>코드</th><th>Temp S_vol</th><th>1년·IQR</th><th>1년 MAD</th><th>180개·4분위</th></tr>${r.rows.map((x) => (x.vol
+      ? `<tr><td>${esc(x.name)}</td><td>${esc(x.code)}</td><td>${(x.vol * 100).toFixed(2)}%</td><td>${pctOr(x.vol_iqr)}</td><td>${pctOr(x.vol_mad)}</td><td${x.q180_note ? ` title="${esc(x.q180_note)}"` : ''}>${pctOr(x.vol_q180)}${x.q180_note ? ' *' : ''}</td></tr>`
+      : `<tr><td>${esc(x.name)}</td><td>${esc(x.code)}</td><td colspan="4" class="warnc">${esc(x.error || '실패')}</td></tr>`)).join('')}
+      <tr class="total"><td>평균 (${r.n}개)</td><td></td><td>${pctOr(r.avg)}</td><td>${pctOr(r.avg_iqr)}</td><td>${pctOr(r.avg_mad)}</td><td>${pctOr(r.avg_q180)}</td></tr></table>`
+      + (r.rows.some((x) => x.q180_note) ? '<div class="warnc">* 네이버 종가를 받지 못해 기본 주가 자료로 계산한 4분위 값 — 평가사 값과 소수점이 조금 다를 수 있음</div>' : '')
       + `<div class="muted">변동성 칸에는 ${VOL_LABEL[m]} 평균을 넣었습니다 (위 '변동성 방식' 선택을 따릅니다). Temp DW proxy1~5(FA~FE)·pcode1~5(FM~FQ)로 내보냅니다.</div>`
       + `<div class="muted">주가 자료: ${esc([...new Set(r.rows.filter((x) => x.source).map((x) => x.source.replace(/\s*\(.*\)$/, '')))].join(' · ') || '-')}`
+      + (r.rows.some((x) => x.vol_q180 && !x.q180_note) ? ' (180개·4분위는 평가사와 같은 네이버 종가)' : '')
       + ' — 줄마다의 계산은 [변동성 계산 엑셀 받기]로 볼 수 있습니다.</div>';
     markStale();
   } catch (e) { $('#peerNote').innerHTML = `<span class="warnc">유사기업 변동성을 계산하지 못했습니다: ${esc(e.message)}</span>`; }

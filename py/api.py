@@ -18,6 +18,7 @@ import balance
 import funds
 import listing
 import pubrate
+import repay
 import screen
 
 try:
@@ -428,10 +429,11 @@ def peers(codes, val_date, period="1년", maturity=None, window=180):
             except Exception:
                 mk = None
         try:
-            r = market.stock(code, val_date, mk, period, maturity, window, ras=ras)
+            r = market.stock(code, val_date, mk, period, maturity, window, ras=ras, q4=True)
+            q4 = r.get("vol_q180") or {}
             rows.append({"code": code, "name": (c or {}).get("corp_name") or r.get("name") or code, "vol": r["vol"],
                          "vol_iqr": (r.get("vol_iqr") or {}).get("vol"), "vol_mad": (r.get("vol_mad") or {}).get("vol"), "n_year": r["n_year"], "price_date": r["price_date"],
-                         "source": r["source"]})
+                         "vol_q180": q4.get("vol"), "q180_note": q4.get("note"), "source": r["source"]})
         except Exception as ex:
             rows.append({"code": code, "name": (c or {}).get("corp_name") or code, "error": str(ex)})
     ok = [x for x in rows if x.get("vol")]
@@ -440,7 +442,9 @@ def peers(codes, val_date, period="1년", maturity=None, window=180):
     avg2 = sum(x["vol_iqr"] for x in ok2) / len(ok2) if ok2 else None
     ok3 = [x for x in ok if x.get("vol_mad")]
     avg3 = sum(x["vol_mad"] for x in ok3) / len(ok3) if ok3 else None
-    return {"rows": rows, "avg": avg, "avg_iqr": avg2, "avg_mad": avg3, "n": len(ok)}
+    ok4 = [x for x in ok if x.get("vol_q180")]
+    avg4 = sum(x["vol_q180"] for x in ok4) / len(ok4) if ok4 else None
+    return {"rows": rows, "avg": avg, "avg_iqr": avg2, "avg_mad": avg3, "avg_q180": avg4, "n": len(ok)}
 
 
 def vol_book(codes, val_date, period="1년", maturity=None, window=180, mkt=None, title=""):
@@ -629,7 +633,7 @@ def route(method, path, query="", body=None):
             return 200, dart.document_html(q["rcept_no"]), "text/html; charset=utf-8", None
         if path == "/api/market":
             r = market.stock(q["stock_code"], q["val_date"], q.get("market"), q.get("period") or "1년",
-                             q.get("maturity") or None, int(q.get("window", 180)), ras=ras)
+                             q.get("maturity") or None, int(q.get("window", 180)), ras=ras, q4=True)
             if q.get("corp_code"):
                 acts = dart.corporate_actions(q["corp_code"])
                 div, after = dart.price_divisor_after(acts, r["price_date"])
@@ -667,6 +671,8 @@ def route(method, path, query="", body=None):
             return 200, listing.check(q["corp_code"]), JSON, None
         if path == "/api/funds":
             return 200, funds.check(q["corp_code"]), JSON, None
+        if path == "/api/repay":
+            return 200, repay.check(q["corp_code"]), JSON, None
     if method == "POST":
         st = json.loads(body or "{}")
         if path == "/api/bookcheck":
