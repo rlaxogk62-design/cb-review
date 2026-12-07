@@ -470,12 +470,44 @@ function lsInit() {
     const tr = e.target.closest('tr[data-i]');
     if (tr && !e.target.closest('a')) { const z = ls.list[+tr.dataset.i]; z.open = !z.open; lsRender(); }
   });
+  lsRulesInit();
+}
+/* 기준표: 점검하기 전에도 요건 9가지의 기준을 바로 보여 준다 (숫자는 listing.criteria — 점검 계산과 같은 상수).
+   점검을 시작하면 결과가 바로 보이게 접고, 손으로 여닫은 뒤로는 그대로 둔다. 글자 속 [[ ]]는 굵게 */
+const lsBold = (s) => esc(s).replace(/\[\[(.+?)\]\]/g, '<b>$1</b>');
+function lsRulesDraw(o) {
+  const sig = JSON.stringify(o);
+  if (sig === ls.rulesSig) return;
+  ls.rulesSig = sig;
+  const cell = (xs, h, extra = '') => (xs.length
+    ? `<td data-h="${esc(h)}">${xs.length > 1 ? `<ul>${xs.map((x) => `<li>${lsBold(x)}</li>`).join('')}</ul>` : lsBold(xs[0])}${extra}</td>`
+    : `<td class="none" data-h="${esc(h)}">—</td>`);
+  const rows = o.rows.map((r) => `<tr><td><b>${esc(r.name)}</b><small>${esc(r.basis)}</small></td>${cell(r.watch, o.cols[0], r.next ? `<span class="nx">${esc(r.next)}</span>` : '')}${cell(r.review, o.cols[1])}${cell(r.delist, o.cols[2])}</tr>`).join('');
+  const noted = o.rows.filter((r) => r.notes.length);
+  const notes = noted.map((r) => `<li><b>${esc(r.name)}</b><ul>${r.notes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></li>`).join('');
+  const others = o.others.map((x) => `<li><b>${esc(x.name)}</b> — ${esc([x.watch && `${x.watch} → 관리종목 지정`, x.end].filter(Boolean).join(' · '))}</li>`).join('');
+  $('#lsRulesWhen').textContent = `${o.asof} 기준 · 한국거래소 표`;
+  $('#lsRulesBody').innerHTML = `<div class="scroll"><table class="lsrule"><tr class="h"><th>요건</th>${o.cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr>${rows}</table></div>
+    <p class="lsrules-say">관리종목으로 지정된 뒤에도 고쳐지지 않으면 <b>상장적격성 실질심사</b>(거래소가 회사를 심사해 폐지 여부를 정함)나 <b>형식적 상장폐지</b>(요건에 걸리면 실질심사 없이 폐지 절차로 감 · 사유에 따라 이의신청 가능)로 이어집니다.
+      한국거래소 표를 줄여 적은 것이니 정확한 문구는 <a class="link" target="_blank" rel="noopener" href="${esc(o.url)}">거래소 요건 표 (${esc(o.checked)} 확인) ↗</a>에서,
+      실제 지정 여부는 <a class="link" target="_blank" rel="noopener" href="${esc(o.status_url)}">거래소 관리종목 현황 ↗</a>에서 확인하세요.</p>
+    ${notes ? `<details><summary>요건별 예외와 참고 (적용하지 않는 회사 · 기준이 오르는 날 · 계산 방법)</summary><ul>${notes}</ul></details>` : ''}
+    <details><summary>이 화면이 계산하지 않는 요건 ${o.others.length}가지</summary><ul>${others}</ul></details>`;
+}
+function lsRulesInit() {
+  $('#lsRules > summary').addEventListener('click', () => { ls.rulesTouched = true; });
+  const pre = window.CBR_CONFIG && window.CBR_CONFIG.listingRules;       // 웹: 빌드 때 넣어 둔 표를 먼저 그린다 (파이썬 엔진을 기다리지 않게)
+  if (pre) lsRulesDraw(pre);
+  api('/api/listing/rules').then(lsRulesDraw).catch(() => {
+    if (!pre) $('#lsRulesBody').innerHTML = '<p class="lsrules-say">기준표를 불러오지 못했습니다. 화면을 새로 고쳐 주세요.</p>';
+  });
 }
 async function lsRun() {
   if (ls.running) return;
   const names = [...new Set($('#lsNames').value.split(/[,\n]/).map((s) => s.trim()).filter(Boolean))];
   if (!names.length) { toast('회사 이름을 넣어 주세요.', true); return; }
   if (names.length > 20) { toast('DART 하루 조회 한도 때문에 한 번에 20곳까지만 됩니다.', true, 6000); return; }
+  if (!ls.rulesTouched) $('#lsRules').open = false;
   ls.running = true; ls.stop = false;
   ls.list = names.map((name) => ({ name, open: names.length === 1 }));
   $('#lsStart').disabled = true; $('#lsStop').disabled = false; $('#lsResult').classList.remove('hidden');

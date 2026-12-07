@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DART 복합금융상품 리뷰 대시보드</title>
-<link rel="stylesheet" href="css/style.css?v=202612070846">
-<link rel="stylesheet" href="css/web.css?v=202612070846">
+<link rel="stylesheet" href="css/style.css?v=202612070915">
+<link rel="stylesheet" href="css/web.css?v=202612070915">
 </head>
 <body>
 <header class="top">
@@ -236,7 +236,8 @@
     <div class="eyebrow">상장 유지 점검 — 코스닥 · 감사 계획용</div>
     <h1>관리종목·퇴출 요건까지 얼마나 남았는지</h1>
     <p>회사 이름만 넣으면 됩니다. 거래소 공시와 정기보고서, 주가로 <b>관리종목 지정·상장폐지 요건 9가지</b>를 따져 지금 숫자와 기준, 남은 여유를 보여 줍니다.
-      기준 근처에 있는 회사는 숫자를 맞추려는 유인이 커지므로 부정위험·계속기업 평가의 출발점으로 쓸 수 있습니다. 행을 누르면 요건별 근거가 펼쳐집니다.</p>
+      기준 근처에 있는 회사는 숫자를 맞추려는 유인이 커지므로 부정위험·계속기업 평가의 출발점으로 쓸 수 있습니다. 행을 누르면 요건별 근거가 펼쳐집니다.
+      요건마다의 기준은 아래 표에 있습니다.</p>
   </section>
   <div class="card">
     <div class="bkform">
@@ -245,6 +246,10 @@
     <div class="scbar"><button id="lsStart" class="primary alt">점검하기</button><button id="lsStop" disabled>중지</button>
       <button id="lsCsv" class="ghost">CSV 저장 (조서 첨부용)</button><span id="lsProg" class="muted"></span></div>
   </div>
+  <details id="lsRules" class="card lsrules" open>
+    <summary><span class="kicker">기준</span><span>코스닥 상장 유지 기준 — 관리종목 지정 · 상장폐지 요건</span><span id="lsRulesWhen" class="lsrules-when"></span></summary>
+    <div id="lsRulesBody"><p class="lsrules-say">기준표를 불러오는 중…</p></div>
+  </details>
   <div id="lsResult" class="card hidden">
     <div class="scroll"><table id="lsTable" class="bktable"></table></div>
     <div class="note"><b>상태</b>: 해당 = 최근 확정 자료(사업연도 말·거래소 안내)로 요건에 해당 · 이대로면 해당 = 진행 중인 숫자가 그대로 가면 해당 · 주의 = 기준에 가까움 · 여유 = 기준과 거리가 있음.<br>
@@ -284,8 +289,8 @@
   <iframe id="evDoc" sandbox="allow-same-origin" title="근거 공시 원문"></iframe>
 </aside>
 <div id="toast" class="toast hidden"></div>
-<script src="js/config.js?v=202612070846"></script>
-<script src="js/web.js?v=202612070846"></script>
-<script src="js/app.js?v=202612070846"></script>
+<script src="js/config.js?v=202612070915"></script>
+<script src="js/web.js?v=202612070915"></script>
+<script src="js/app.js?v=202612070915"></script>
 </body>
 </html>

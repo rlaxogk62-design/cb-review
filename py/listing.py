@@ -15,7 +15,7 @@ import market
 import screen
 
 RULE_URL = "https://listing.krx.co.kr/contents/LST/04/04020500/LST04020500.jsp"
-RULE_CHECKED = "2026-12-04"
+RULE_CHECKED = "2026-12-07"
 STATUS_URL = "https://kind.krx.co.kr/investwarn/adminissue.do?method=searchAdminIssueList"
 EOK = 1e8
 REV_STEPS = [("2000-01-01", 30 * EOK), ("2027-01-01", 50 * EOK), ("2028-01-01", 75 * EOK), ("2029-01-01", 100 * EOK)]
@@ -1122,6 +1122,99 @@ def _audit_api(corp_code, year):
             seen.add(tag)
             out.append((tag, r.get("adtor"), (r.get("adt_opinion") or "").strip()))
     return out
+
+
+OTHERS = [
+    ("거래량", "분기 월평균 거래량이 유동주식 수의 1% 미만", "2분기 연속이면 상장폐지"),
+    ("지분분산", "사업연도 말 소액주주 200인 미만 또는 소액주주 지분 20% 미만", "2년 연속이면 상장폐지"),
+    ("지배구조", "사외이사·감사위원회 요건을 채우지 못함", "2년 연속이면 상장폐지"),
+    ("회생절차·파산", "회생절차 개시 신청 또는 파산 신청", "신청 기각·결정 취소·회생계획 불인가 등은 상장적격성 실질심사"),
+    ("재무관리 기준", "변경·추가 상장이 유예된 기간에 재무관리 기준 위반", ""),
+    ("그 밖의 상장폐지 사유", "", "최종 부도·은행거래정지, 해산(피흡수합병·파산선고), 정관의 주식양도 제한, 우회상장 규정 위반"),
+    ("그 밖의 실질심사 사유", "", "횡령·배임, 회계처리기준 위반, 주된 영업 정지, 폐지 요건을 피하려는 증자·분할, 결산 뒤 자구이행으로 자본잠식 해소 등"),
+]
+
+
+def _later(steps, day):
+    """day 뒤에 시행될 단계 → '2027.1월부터 50억 → 2028.1월부터 75억' (없으면 빈 글자)."""
+    return " → ".join(f"{_ym(eff)}부터 {_eok(v)}" for eff, v in steps if eff > day)
+
+
+def _rev_fy(year):
+    """12월 결산 year 사업연도의 매출 기준 — 점검 계산(row_revenue)과 같은 방법: 사업보고서 제출 기한에 시행 중인 기준."""
+    return _step(REV_STEPS, _judge_day(f"{year}-12-31"))[0]
+
+
+def _rev_by_fy(fy):
+    """fy 앞 해부터 마지막 단계까지, 사업연도별 매출 기준 → '2025까지 30억 → 2026 50억 → 2027 75억 → 2028부터 100억' (더 바뀔 것이 없으면 빈 글자)."""
+    segs = []
+    for y in range(fy - 1, fy + len(REV_STEPS) + 1):
+        if not segs or segs[-1][1] != _rev_fy(y):
+            segs.append((y, _rev_fy(y)))
+    if len(segs) < 2:
+        return ""
+    out = [f"{segs[1][0] - 1}까지 {_eok(segs[0][1])}" if segs[0][1] == REV_STEPS[0][1] else f"{segs[0][0]} {_eok(segs[0][1])}"]
+    out += [f"{y} {_eok(v)}" for y, v in segs[1:-1]] + [f"{segs[-1][0]}부터 {_eok(segs[-1][1])}"]
+    return " → ".join(out)
+
+
+def criteria(today=None):
+    """화면에 바로 보여 주는 기준표. 거래소 표(RULE_URL)의 세 칸을 줄여 적는다 —
+    watch = 관리종목 지정 · review = 상장적격성 실질심사 · delist = 형식적 상장폐지 (칸이 비면 그 단계가 없는 요건).
+    숫자는 점검 계산이 쓰는 상수에서 만든다. 시가총액은 today에 시행 중인 기준, 매출은 지금 판정을 앞둔 사업연도(12월 결산)의 기준 —
+    기준이 오르는 해에는 1분기에 전년도 매출에 바로 적용된다 (금융위 2025.1.21 '상장폐지 제도개선 방안' 7쪽).
+    next = 그 뒤에 달라지는 기준. 글자 속 [[ ]]는 화면이 굵게 쓰는 자리. 줄 순서와 key는 check()의 요건 행과 같다."""
+    today = today or dt.datetime.now(dart._KST).date().isoformat()
+    y = int(today[:4])
+    fy = y - 1 if today <= _judge_day(f"{y - 1}-12-31") else y
+    by_fy = _rev_by_fy(fy)
+    cap = _step(CAP_STEPS, today)[0]
+    cap_next = _later(CAP_STEPS, today)
+    on = today >= PRICE_FROM
+    won = f"{PRICE_MIN:,}원"
+    rows = [
+        {"key": "rev", "name": "매출액", "basis": "별도 · 지주회사는 연결",
+         "watch": [f"최근 사업연도 매출이 [[{_eok(_rev_fy(fy))} 미만]] ({fy} 사업연도 · 12월 결산)"],
+         "next": f"사업연도별: {by_fy}" if by_fy else "",
+         "review": ["지정 다음 해에도 매출 미달"], "delist": [],
+         "notes": [f"기준은 {_later(REV_STEPS, REV_STEPS[0][0])}으로 오르고, 오른 해에 판정하는 직전 사업연도 매출부터 적용됨 "
+                   "(금융위 2025.1.21 발표: 연초에 기준이 오르면 1분기에 전년도 매출에 바로 적용). 12월 결산이 아니면 결산 뒤 90일(사업보고서 제출 기한)에 시행 중인 기준으로 봄",
+                   f"최근 사업연도 일평균 시가총액이 {_eok(REV_EXEMPT_CAP)} 이상이면 적용하지 않음",
+                   "기술성장기업(우량기업부 제외)·이익미실현기업은 상장한 사업연도부터 5개 사업연도 동안 적용하지 않음"]},
+        {"key": "loss", "name": "세전 계속사업손실", "basis": "연결 · 없으면 별도",
+         "watch": [f"[[자기자본의 {LOSS_RATIO * 100:.0f}%를 넘고 {_eok(LOSS_MIN)} 이상]]인 손실이 [[최근 3년 중 2번 이상]] (최근 사업연도에도 손실)"], "next": "",
+         "review": ["지정 다음 해에도 같은 크기의 손실"], "delist": [],
+         "notes": ["법인세비용차감전계속사업손실 기준. 전환사채 등 금융부채 평가손실은 외부감사인 확인서를 내면 뺌",
+                   "기술성장기업(우량기업부 제외)은 상장한 사업연도부터 3개, 이익미실현기업은 5개 사업연도 동안 적용하지 않음"]},
+        {"key": "erosion", "name": "자본잠식률", "basis": "연결 · 비지배지분 제외",
+         "watch": ["최근 사업연도 말 자본잠식률 [[50% 이상]]"], "next": "",
+         "review": ["지정 다음 해에도 50% 이상", "반기보고서에서 자본전액잠식"], "delist": ["최근 사업연도 말 [[자본전액잠식]]"],
+         "notes": ["자본잠식률 = (자본금 − 자기자본) ÷ 자본금"]},
+        {"key": "equity", "name": "자기자본", "basis": "연결 · 비지배지분 제외",
+         "watch": [f"최근 사업연도 말 자기자본 [[{_eok(EQUITY_MIN)} 미만]]"], "next": "",
+         "review": [f"지정 다음 해에도 {_eok(EQUITY_MIN)} 미만"], "delist": [], "notes": []},
+        {"key": "audit", "name": "감사의견 · 계속기업", "basis": "연결·별도",
+         "watch": [], "next": "",
+         "review": ["계속기업 불확실성이 [[2개 사업연도 연속]] 기재", "비적정이 적정으로 바뀌어 폐지 사유가 풀린 경우"],
+         "delist": ["최근 사업연도 감사의견 [[비적정]] (부적정·의견거절·범위제한 한정)", "2년 연속이면 이의신청 없이 바로 폐지"], "notes": []},
+        {"key": "mcap", "name": "시가총액", "basis": "보통주",
+         "watch": [f"시가총액 [[{_eok(cap)} 미만]]이 [[{RUN}거래일 연속]]"], "next": f"앞으로 {cap_next}" if cap_next else "",
+         "review": [], "delist": [f"지정 뒤 {CURE_SPAN}일 안에 '{CURE_RUN}일 연속 기준 이상'을 채우지 못함"], "notes": []},
+        {"key": "price", "name": "주가 (동전주)", "basis": "종가",
+         "watch": [f"종가 [[{won} 미만]]이 [[{RUN}거래일 연속]]"], "next": "" if on else f"앞으로 {_ym(PRICE_FROM)}부터 시행",
+         "review": [], "delist": [f"지정 뒤 {CURE_SPAN}일 안에 '{CURE_RUN}일 연속 {won} 이상'을 채우지 못함"],
+         "notes": [f"지정 뒤 {CURE_SPAN}일 안에 주식병합·감자를 마쳐 요건을 채웠더라도, 지정 전 1년 안에 병합·감자가 있었거나 합친 비율이 10:1을 넘으면 상장폐지"]},
+        {"key": "penalty", "name": "불성실공시 벌점", "basis": "최근 1년",
+         "watch": [], "next": "",
+         "review": [f"최근 1년 누계 벌점 [[{PENALTY_MAX}점 이상]]", "중대하고 고의적인 공시 위반"], "delist": [], "notes": []},
+        {"key": "filing", "name": "정기보고서 제출", "basis": "분기·반기·사업보고서",
+         "watch": ["법정 기한 안에 내지 않음"], "next": "",
+         "review": [], "delist": ["[[2년 동안 3번 이상]] 미제출", "사업보고서를 기한 뒤 10일 안에도 미제출", "미제출로 지정된 상태에서 또 미제출"],
+         "notes": ["법정 기한: 사업보고서는 결산 뒤 90일, 분기·반기보고서는 45일"]},
+    ]
+    return {"asof": today, "url": RULE_URL, "checked": RULE_CHECKED, "status_url": STATUS_URL,
+            "cols": ["관리종목 지정", "상장적격성 실질심사", "형식적 상장폐지"], "rows": rows,
+            "others": [{"name": n, "watch": w, "end": e} for n, w, e in OTHERS]}
 
 
 def _check(corp_code, today):

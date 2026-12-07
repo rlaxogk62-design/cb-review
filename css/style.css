@@ -205,6 +205,36 @@ table.lsrows td.lswhy { padding: 0 6px 10px; } table.lsrows td.lswhy ul { margin
 table.lsrows .link, .lsrefs .link, table.lsev .link { margin-left: 0; margin-right: 10px; white-space: normal; }
 .bkdetail table.lsev { max-width: 980px; font-family: var(--sans); } table.lsev td { text-align: left; white-space: nowrap; } table.lsev td:last-child { white-space: normal; width: 100%; }
 .lsrefs { margin: 12px 0 0; } .bkdetail summary { cursor: pointer; font-weight: 600; color: var(--ink); }
+/* 상장 유지 기준표 — 점검하기 전에도 보이는 요건 정리. 표가 좁아지면(휴대폰, 원문 창이 열린 때) 요건마다 세로로 쌓는다 */
+details.lsrules { container-type: inline-size; word-break: keep-all; overflow-wrap: break-word; }
+details.lsrules > summary { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; cursor: pointer; list-style: none; color: var(--ink); font-weight: 700; }
+details.lsrules > summary::-webkit-details-marker { display: none; }
+details.lsrules > summary::before { content: "▸"; color: var(--accent); width: 10px; }
+details.lsrules[open] > summary::before { content: "▾"; }
+details.lsrules[open] > summary { margin-bottom: 10px; }
+.lsrules-when { font: 400 12px var(--sans); color: var(--text); }
+.lsrules-say { margin: 10px 0 6px; font-size: 12.5px; line-height: 1.6; color: var(--text); max-width: 980px; } .lsrules-say .link { margin-left: 0; }
+#lsRulesBody details { margin-top: 6px; } #lsRulesBody details summary { cursor: pointer; font-weight: 600; font-size: 13px; color: var(--ink); }
+#lsRulesBody details ul { margin: 6px 0 2px; padding-left: 20px; font-size: 12.5px; line-height: 1.6; max-width: 980px; } #lsRulesBody details ul ul { margin: 0 0 4px; }
+table.lsrule { width: 100%; min-width: 520px; border-collapse: collapse; font: 13px var(--sans); color: var(--text); }
+table.lsrule th { background: var(--surface-2); color: var(--ink); font: 600 12px var(--sans); padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line-2); white-space: nowrap; }
+table.lsrule td { padding: 8px 10px; vertical-align: top; line-height: 1.5; border-top: 1px solid var(--line); }
+table.lsrule tr.h + tr td { border-top: 0; }
+table.lsrule td:first-child { white-space: nowrap; } table.lsrule td:first-child b { color: var(--ink); }
+table.lsrule td small { display: block; font-size: 11.5px; }
+table.lsrule td[data-h] b { color: var(--ink); background: var(--warn-bg); border-radius: 4px; padding: 0 3px; }
+table.lsrule ul { margin: 0; padding-left: 16px; }
+table.lsrule .nx { display: block; margin-top: 3px; font-size: 12px; }
+@container (max-width: 640px) {
+  table.lsrule { min-width: 0; }
+  table.lsrule tr.h, table.lsrule td.none { display: none; }
+  table.lsrule, table.lsrule tbody, table.lsrule tr, table.lsrule td { display: block; }
+  table.lsrule tr { border-top: 1px solid var(--line); padding: 9px 0 7px; }
+  table.lsrule tr.h + tr { border-top: 0; }
+  table.lsrule td { border-top: 0; padding: 2px 0; }
+  table.lsrule td:first-child { white-space: normal; font-size: 14px; } table.lsrule td:first-child small { display: inline; margin-left: 8px; }
+  table.lsrule td[data-h]::before { content: attr(data-h); display: inline-block; margin-right: 8px; font: 700 11px var(--sans); color: var(--ink); background: var(--surface-2); border-radius: 5px; padding: 1px 6px; }
+}
 /* 자금 흐름 추적 */
 #fdTable > tbody > tr.bkrow > td:nth-child(3) { min-width: 110px; white-space: nowrap; }
 .fdhot > span { display: block; margin: 0 0 5px; font-size: 12.5px; line-height: 1.5; } .fdhot .bkpill { margin-right: 4px; }
