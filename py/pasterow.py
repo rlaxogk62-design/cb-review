@@ -3,6 +3,7 @@
 Temp_v530 DW 시트의 한 행(A~FZ)을 붙여 넣으면 그 값만으로 평가하고, Temp Input 시트의 리뷰 표 두 가지를
 같은 칸 수식으로 만든다.
   ① Put·전환권 따로 (Input!N49:X62)   ② Put+전환권 합침 (Input!N89:U97)
+  ①에서 리뷰 보고서에 쓰지 않는 칸(전환onCall·Put간1·회제이적용)과 줄(할인코드·기타코드·전체-주부채)은 넣지 않는다.
 엑셀로 받으면 리뷰 보고서 양식(제목 띠 → 회차 묶음 → 평가기준일별 표를 나란히)으로 나오고, 건마다 이항격자 계산 과정 엑셀도 받을 수 있다.
 
 - DART·사내 서버·시세를 부르지 않는다. 주가·변동성·신용등급·Rf·Rd는 모두 붙여 넣은 행에 들어 있다.
@@ -500,15 +501,13 @@ def _lines(per, x):
         co["전체가치"] = sum(co[k] or 0.0 for k in ("일반사채", "Put", "전환권"))
     has_co = any(v is not None for v in co.values())
     co["Put+전환권"] = (co["Put"] or 0.0) + (co["전환권"] or 0.0) if (co["Put"] is not None or co["전환권"] is not None) else None
-    co["전체-주부채"] = (co["전체가치"] or 0.0) - (co["일반사채"] or 0.0) if has_co else None
     per = dict(per)
     per["Put+전환권"] = per["Put"] + per["전환권"]
-    per["전체-주부채"] = per["전체가치"] - per["일반사채"]
     cls = {
         "전체가치": ("", "자산"), "일반사채": ("상각부채", ""), "Put": ("FV부채", ""),
         "전환권": ("자본가능" if x["eq"] else "FV부채", ""),
         "Call": ("별도FV자산", "별도부채") if x["third"] else ("FV부채", ""),
-        "Put+전환권": ("FV부채", ""), "전체-주부채": ("", ""),
+        "Put+전환권": ("FV부채", ""),
     }
     out = {}
     for k, u in per.items():
@@ -531,10 +530,9 @@ def tables(d):
         return [[k, "h"], [v["unit"], "n"], [v["fv"], "mil"], [v["co"], "mil"], [v["diff"], "mil"], [v["ratio"], "p1"],
                 [v["issuer"], "t"], [v["investor"], "t"]]
 
-    labels = ["평가일", "잔여발행총액", "신용등급", "연Step", "Refix효과", "주가", "변동성(연)", "현조정행사가격", "전환onCall", "Put간1", "회제이적용"]
+    labels = ["평가일", "잔여발행총액", "신용등급", "연Step", "Refix효과", "주가", "변동성(연)", "현조정행사가격"]
     values = [[c["val_date"], "d"], [c["total"], "milw"], [c["grade"], "t"], [c["steps"], "n"], [c["refix"], "t"], [c["S"], "n"],
-              [c["sigma"], "p2"], [c["conv_price"], "n"], [c["cv_on_call"], "t"], [c["put1"], "t"], [c["hoeje"], "t"]]
-    gap = L["전체-주부채"]
+              [c["sigma"], "p2"], [c["conv_price"], "n"]]
     split = [
         [[f"[{d['company']}]", "t"]],
         [[d["name"], "t"]],
@@ -543,15 +541,12 @@ def tables(d):
         [],
         head,
         row("전체가치"), row("일반사채"), row("Put"), row("전환권"), row("Call"),
-        [["", ""], ["할인코드", "h"], [c["ver"], "n"]],
-        [["", ""], ["기타코드", "h"], [c["code"], "t"]] + [[x, "h"] for x in ("연Step", "Refix효과", "전환onCall", "Put간1", "회제이적용", "Call 미차감")],
-        [["전체-주부채", "h"], [gap["unit"], "n"], [gap["fv"], "mil"], [gap["co"], "mil"], [gap["diff"], "mil"], [gap["ratio"], "p1"]],
     ]
     merged = [
         [[d["name"], "t2"], ["발행일", "h"], [c["issue_date"], "d"], ["만기일", "h"], [c["maturity"], "d"],
          ["평가사", "h"], [d["appraiser"], "t"]],
-        [[x, "h"] for x in labels[:8]],
-        values[:8],
+        [[x, "h"] for x in labels],
+        values,
         [],
         head,
         row("전체가치"), row("일반사채"), row("Put+전환권"), row("Call"),
