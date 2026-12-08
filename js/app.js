@@ -284,21 +284,24 @@ async function doBook() {
 /* ------------------------------------------------------------ 탭 */
 function showTab(name) {
   document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
-  document.querySelector('main:not(#screenTab):not(#bookTab):not(#listTab):not(#fundTab):not(#repayTab)').classList.toggle('hidden', name !== 'review');
+  const bar = $('#tabs'), on = bar.querySelector('.tab.on');             // 창이 좁아 탭 줄이 넘치면 고른 탭이 보이게 줄 안에서만 옆으로 민다 (넘치지 않으면 그대로)
+  if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft += on.getBoundingClientRect().left - bar.getBoundingClientRect().left - (bar.clientWidth - on.offsetWidth) / 2;
+  document.querySelector('main:not(#screenTab):not(#bookTab):not(#listTab):not(#fundTab):not(#repayTab):not(#onboardTab)').classList.toggle('hidden', name !== 'review');
   $('#screenTab').classList.toggle('hidden', name !== 'screen');
   $('#bookTab').classList.toggle('hidden', name !== 'book');
   $('#listTab').classList.toggle('hidden', name !== 'listing');
   $('#fundTab').classList.toggle('hidden', name !== 'funds');
   $('#repayTab').classList.toggle('hidden', name !== 'repay');
+  $('#onboardTab').classList.toggle('hidden', name !== 'onboard');
   evClose();
   if (name !== 'review') {
     if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
-    ({ screen: scInit, book: bkInit, listing: lsInit, funds: fdInit, repay: rpInit })[name]();
+    ({ screen: scInit, book: bkInit, listing: lsInit, funds: fdInit, repay: rpInit, onboard: obInit })[name]();
   } else if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   window.scrollTo(0, 0);
 }
 
-/* ------------------------------------------------------------ 근거 원문 창 (상장 유지 점검·자금 흐름 추적 공용)
+/* ------------------------------------------------------------ 근거 원문 창 (상장 유지 점검·자금 흐름 추적·12개월 상환 부담·처음 맡는 회사 요약 공용)
    근거 = { rc: 접수번호, t: 공시 제목, marks: [{ label, texts, sec }] } — 원문을 띄우고 marks 자리마다 형광펜을 칠한다.
    label = 항목 이름(여럿이면 어느 것이든), texts = 값 글자 후보(앞에서부터), sec = 이 제목 뒤에서만 찾는다 (배열이면 차례로 지나간 뒤). */
 const evp = { rc: null, seq: 0, on: null };
@@ -831,6 +834,183 @@ function rpCsv() {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
   a.download = `12개월상환부담_${ok[0].o.asof}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* ------------------------------------------------------------ 처음 맡는 회사 요약: 계획 단계에서 먼저 알아야 할 것 여덟 묶음 */
+const ob = { list: [], evs: [], running: false, stop: false, ready: false };
+const OB_TONE = { bad: ['bad', '확인 필요'], warn: ['warn', '눈여겨볼 것'], info: ['', '참고'], good: ['good', '알림 없음'], na: ['', '자료 없음'] };
+const OB_HOT = ['bad', 'warn'];
+const OB_JUMP = {                     // 묶음 8의 버튼 — 누를 때만 그 탭의 점검을 돌려 결론 한 줄을 가져온다 (요약할 때 같이 돌리지 않는다)
+  listing: { no: '④', name: '상장 유지 점검', path: '/api/listing', input: '#lsNames', run: () => lsRun(), busy: () => ls.running },
+  funds: { no: '⑤', name: '자금 흐름 추적', path: '/api/funds', input: '#fdNames', run: () => fdRun(), busy: () => fd.running },
+  repay: { no: '⑥', name: '12개월 상환 부담', path: '/api/repay', input: '#rpNames', run: () => rpRun(), busy: () => rp.running },
+};
+const obPill = (tone, text) => `<span class="bkpill ${OB_TONE[tone][0]}">${esc(text || OB_TONE[tone][1])}</span>`;
+const obCount = (o) => ['bad', 'warn', 'info'].filter((t) => o.count[t]).map((t) => `${OB_TONE[t][1]} ${o.count[t]}`).join(' · ');
+const obRep = (o) => (o.report ? `${o.report.t}${o.report.read ? '' : ' (원문을 받지 못함)'}` : '사업보고서 없음');
+function obInit() {
+  if (ob.ready) return;
+  ob.ready = true;
+  $('#obStart').onclick = obRun;
+  $('#obStop').onclick = () => { ob.stop = true; $('#obProg').textContent += ' — 중지하는 중…'; };
+  $('#obCsv').onclick = obCsv;
+  $('#obNames').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); obRun(); } });
+  $('#obTable').addEventListener('click', (e) => {
+    if (evClick(ob.evs, e)) return;
+    const jump = e.target.closest('[data-jump]'), go = e.target.closest('[data-go]'), where = e.target.closest('[data-card]');
+    if (jump) { obJump(ob.list[+jump.dataset.i], jump.dataset.jump); return; }
+    if (go) { e.preventDefault(); obGo(ob.list[+go.dataset.i], go.dataset.go); return; }
+    if (where) { const el = document.getElementById(where.dataset.card); if (el) el.scrollIntoView({ block: 'start' }); return; }
+    const tr = e.target.closest('tr[data-i]');
+    if (tr && !e.target.closest('a')) { const z = ob.list[+tr.dataset.i]; z.open = !z.open; obRender(); }
+  });
+}
+async function obRun() {
+  if (ob.running) return;
+  const names = [...new Set($('#obNames').value.split(/[,\n]/).map((s) => s.trim()).filter(Boolean))];
+  if (!names.length) { toast('회사 이름을 넣어 주세요.', true); return; }
+  if (names.length > 10) { toast('사업보고서 원문을 읽기 때문에 한 번에 10곳까지만 됩니다 (DART 하루 조회 한도).', true, 6000); return; }
+  ob.running = true; ob.stop = false;
+  ob.list = names.map((name) => ({ name, open: names.length === 1, jump: {} }));
+  $('#obStart').disabled = true; $('#obStop').disabled = false; $('#obResult').classList.remove('hidden');
+  const t0 = Date.now();
+  let done = 0;
+  const prog = () => { $('#obProg').textContent = `${done}/${names.length}곳 · ${Math.round((Date.now() - t0) / 1000)}초`; };
+  obRender(); prog();
+  for (const z of ob.list) {
+    if (ob.stop) break;
+    z.state = '공시 목록과 사업보고서를 읽는 중… (회사마다 5~40초)'; obRender();
+    try {
+      const c = await bkFind(z.name);
+      if (!c) throw new Error('회사를 찾지 못했습니다.');
+      z.o = await api('/api/onboard?corp_code=' + c.corp_code);
+      z.state = '';
+    } catch (e) { z.state = '못함: ' + e.message; }
+    done += 1; prog(); obRender();
+  }
+  $('#obProg').textContent += ob.stop ? ' — 중지됨' : ' — 완료';
+  ob.running = false;
+  $('#obStart').disabled = false; $('#obStop').disabled = true;
+}
+function obJumpSay(key, o) {          // ④·⑤·⑥ 탭의 결과 → 결론 한 줄 (그 탭이 쓰는 말과 색 그대로)
+  if (key === 'listing') {
+    if (!o.supported) return `<span class="muted">${esc(o.why)}</span>`;
+    const hot = o.rows.filter((r) => LS_HOT.includes(r.status)).slice(0, 3).map((r) => `${esc(r.name)} <b>${esc(r.value)}</b>`).join(' · ');
+    return `${lsPill(lsWorst(o))} 요건 ${o.rows.length}가지 가운데 ${lsCount(o) || '모두 여유'}${hot ? ` — ${hot}` : ''}`;
+  }
+  if (key === 'funds') {
+    const t = o.totals;
+    if (!t.n) return '<span class="bkpill">조달 없음</span> 최근 3년 동안 전환사채·신주인수권부사채·교환사채·유상증자로 조달한 것을 찾지 못했습니다.';
+    return `${fdPill(o.tone)} 최근 3년 조달 <b>${t.n}건 ${fdEok(t.amount)}</b>${t.left ? ` · 회사가 밝힌 남은 돈 <b>${fdEok(t.left)}</b>` : ''} — ${fdCount(o) || '짚을 점 없음'}`;
+  }
+  return `${rpPill(o.tone, o.status)} ${rpSay(o)}`;
+}
+async function obJump(z, key) {       // 묶음 8의 버튼: 그 탭의 점검을 이 회사 하나에 돌리고 결론 한 줄만 가져온다
+  if (!z || !z.o || (z.jump[key] && z.jump[key].state === 'run')) return;
+  z.jump[key] = { state: 'run' };
+  obRender();
+  try {
+    z.jump[key] = { state: 'ok', html: obJumpSay(key, await api(`${OB_JUMP[key].path}?corp_code=${z.o.corp.corp_code}`)) };
+  } catch (e) { z.jump[key] = { state: 'err', html: `<span class="warnc">가져오지 못했습니다: ${esc(e.message)}</span>` }; }
+  obRender();
+}
+function obGo(z, key) {               // 그 탭으로 건너가 이 회사를 넣고 점검을 돌린다
+  if (!z || !z.o) return;
+  const j = OB_JUMP[key];
+  if (j.busy()) { toast(`${j.no} ${j.name} 탭이 다른 점검을 하는 중입니다. 끝난 뒤에 다시 눌러 주세요.`, true, 5000); return; }
+  showTab(key);
+  $(j.input).value = z.name;                             // 넣었던 이름 그대로 — 그 탭도 같은 검색으로 같은 회사를 찾는다
+  j.run();
+}
+function obLi(E, text, ev, tone) {    // evLi와 같은 줄 — 맨 앞 점에 알림 색을 입힌다 (빨강 = 확인 필요, 노랑 = 눈여겨볼 것)
+  return evLi(E, text, ev).replace('>', `><span class="obdot${OB_HOT.includes(tone) ? ` ${tone}` : ''}"></span>`);
+}
+function obTable(E, c) {              // 묶음 안의 표 — 줄마다 맨 끝에 [근거]. 숫자만 든 칸은 오른쪽으로 붙이고, 글이 긴 칸은 넓게 잡는다
+  const t = c.table;
+  const col = (j) => t.rows.map((r) => String(r[j] == null ? '' : r[j]));
+  const num = t.head.map((_, j) => j > 0 && col(j).some((v) => /\d/.test(v)) && col(j).every((v) => /^[-−–△▲()\d.,\s%억조만천백원시간]*$/.test(v)));
+  const wide = t.head.map((_, j) => !num[j] && col(j).some((v) => v.length > 16));
+  const cls = (j) => (num[j] ? 'n' : `l${wide[j] ? ' wide' : ''}`);
+  const twin = (k) => t.rows.filter((r) => r[0] === t.rows[k][0]).length > 1;      // 첫 칸이 같은 줄이 또 있으면 둘째 칸까지 붙여 구분한다
+  return `<div class="scroll"><table class="sctable bkser lsrows obrows"><tr>${t.head.map((h, j) => `<th class="${num[j] ? 'n' : 'l'}">${esc(h)}</th>`).join('')}<th></th></tr>`
+    + t.rows.map((r, k) => {
+      const ev = t.evs[k], say = `${c.name} · ${r[0]}${twin(k) && r[1] && r[1] !== '-' ? ` ${r[1]}` : ''}`;
+      return `<tr>${r.map((v, j) => `<td class="${cls(j)}">${esc(v)}</td>`).join('')}<td class="ev">${ev ? evA(E, { t: '근거', rc: ev.rc, marks: ev.marks, say }, ev.t) : ''}</td></tr>`;
+    }).join('') + '</table></div>';
+}
+function obJumpBox(c, z, i) {         // 묶음 8: ④·⑤·⑥ 탭의 결론 — 버튼을 누르기 전에는 그 탭의 점검을 돌리지 않는다
+  const rows = Object.keys(OB_JUMP).filter((key) => document.querySelector(`#tabs .tab[data-tab="${key}"]`)).map((key) => {
+    const j = OB_JUMP[key], r = z.jump[key], tab = `<a class="link" href="#${key}" data-go="${key}" data-i="${i}">${j.no} 탭에서 자세히 보기</a>`;
+    if (!c.jump[key]) return `<div><b>${j.no} ${j.name}</b> <span class="muted">지금은 코스닥 회사만 점검합니다.</span></div>`;
+    if (r && r.state === 'ok') return `<div><b>${j.no} ${j.name}</b> ${r.html} ${tab}</div>`;
+    return `<div><button class="mini" data-jump="${key}" data-i="${i}"${r && r.state === 'run' ? ' disabled' : ''}>${j.no} ${j.name} 결론 가져오기</button>`
+      + `${!r ? '' : r.state === 'run' ? '<span class="muted">점검하는 중… (5~40초)</span>' : r.html} ${tab}</div>`;
+  }).join('');
+  return rows ? `<div class="objump"><span class="muted">버튼을 누를 때만 그 탭의 점검을 이 회사에 돌려 결론 한 줄을 가져옵니다 (공시 원문을 더 읽습니다).</span>${rows}</div>` : '';
+}
+function obDetail(o, z, i) {
+  const E = ob.evs, id = (no) => `obc-${i}-${no}`;
+  const lines = (xs, evs, tones) => (xs.length ? `<ul class="lswhy oblines">${xs.map((x, k) => obLi(E, x, evs[k], (tones || [])[k])).join('')}</ul>` : '');
+  const sig = o.signals.map((s) => `<li>${obPill(s.tone)}<span class="obwhere" data-card="${id(s.card)}" title="누르면 이 묶음으로 내려갑니다">${s.card ? `묶음 ${s.card} · ` : ''}${esc(s.name)}</span>${esc(s.text)}</li>`).join('');
+  const cards = o.cards.map((c) => `<div class="obcard" id="${id(c.no)}">
+    <div class="obhead"><b>${c.no}. ${esc(c.name)}</b>${obPill(c.tone)}<span class="obsay">${esc(c.say)}</span></div>
+    ${c.table ? obTable(E, c) : ''}${lines(c.lines, c.evs, c.tones)}${c.jump ? obJumpBox(c, z, i) : ''}
+    ${c.refs.length ? `<p class="lsrefs"><span class="muted">근거 자료</span> ${c.refs.map((x) => evA(E, { t: x.t, rc: x.rc, say: `${c.name} — ${x.t}` })).join(' ')}</p>` : ''}
+    ${c.basis ? `<p class="muted obbasis">읽은 곳: ${esc(c.basis)}</p>` : ''}</div>`).join('');
+  const say = o.signals.length ? `먼저 볼 것 <b>${obCount(o)}</b>` : (o.tone === 'na' ? '공시 자료를 받지 못해 요약하지 못했습니다.' : '여덟 묶음에서 알림을 찾지 못했습니다.');
+  return `<p class="bksay">${say} <span class="muted">${esc(o.corp.market || '')} · ${esc(obRep(o))} · 공시 제목은 최근 ${o.years}년 · 점검일 ${esc(o.asof)}</span></p>
+    <div class="obcard" id="${id(0)}"><div class="obhead"><b>회사 기본</b></div>${lines(o.basics.lines, o.basics.evs)}</div>
+    ${sig ? `<b>먼저 볼 것</b> <span class="muted">무거운 것부터 · 묶음 이름을 누르면 그 묶음으로 내려갑니다 · '법' = 외부감사법 제11조 ① 6호·11호에 견준 알림, '어림' = 이 화면이 정한 기준</span><ul class="fdsig">${sig}</ul>` : ''}
+    ${o.notes.length ? `<b>자료 메모</b><ul>${o.notes.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}
+    ${cards}
+    <details><summary>이 화면이 보지 않는 것</summary><ul>${o.skipped.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></details>
+    <details><summary>알림 기준 — '법'과 '어림'</summary><p class="lsrules-say">${esc(o.law.say)}</p></details>
+    <p class="lsrefs"><span class="muted">기준이 된 법규 (${esc(o.law.checked)} 원문 확인)</span> ${o.law.refs.map((x) => evA(E, x)).join(' ')}</p>
+    <p class="muted">'근거'가 붙은 줄, 표의 '근거', 공시 이름을 누르면 원문 창이 열리고 그 자리에 형광펜이 칠해집니다. ↗ 표시는 바깥 사이트로 나갑니다. 공시에 적힌 것을 모은 화면이며 감사절차를 대신하지 않습니다.</p>`;
+}
+function obRender() {
+  ob.evs = [];
+  $('#obTable').innerHTML = '<tr><th class="l">회사</th><th class="l">결과</th><th class="l">먼저 볼 것</th></tr>'
+    + ob.list.map((z, i) => {
+      if (!z.o) return `<tr><td class="l">${esc(z.name)}</td><td colspan="2" class="l muted">${esc(z.state || '기다리는 중')}</td></tr>`;
+      const o = z.o, hot = o.signals.filter((s) => OB_HOT.includes(s.tone));
+      return `<tr data-i="${i}" class="bkrow"><td class="l">${z.open ? '▾' : '▸'} <b>${esc(o.corp.corp_name)}</b><small>${esc([o.corp.stock_code, o.corp.market, obRep(o)].filter(Boolean).join(' · '))}</small></td>
+        <td class="l">${obPill(o.tone, o.status)}<small>${obCount(o)}</small></td>
+        <td class="l lshot fdhot">${hot.slice(0, 3).map((s) => `<span>${obPill(s.tone)} ${esc(s.text.length > 74 ? `${s.text.slice(0, 73)}…` : s.text)}</span>`).join('')
+          + (hot.length > 3 ? `<span class="muted">외 ${hot.length - 3}가지</span>` : '') || '<span class="muted">없음</span>'}</td></tr>`
+        + (z.open ? `<tr class="bkdetail"><td colspan="3"><div class="bkdin">${obDetail(o, z, i)}</div></td></tr>` : '');
+    }).join('');
+}
+function obCsv() {
+  const ok = ob.list.filter((z) => z.o);
+  if (!ok.length) { toast('저장할 결과가 없습니다.', true); return; }
+  const q = (x) => `"${String(x == null ? '' : x).replace(/"/g, '""')}"`;
+  const rcs = (evs) => [...new Set(evs.filter(Boolean).map((x) => x.rc).filter(Boolean))].join(' ');
+  const plain = (html) => { const d = document.createElement('div'); d.innerHTML = html; return d.textContent.replace(/\s+/g, ' ').trim(); };
+  const tone = (t) => (OB_TONE[t] ? OB_TONE[t][1] : '');
+  const lines = [['회사', '종목코드', '시장', '점검일', '묶음', '구분', '알림', '내용', '근거 공시 (DART 접수번호)'].map(q).join(',')];
+  ok.forEach(({ o, jump }) => {
+    const row = (...xs) => lines.push([o.corp.corp_name, o.corp.stock_code, o.corp.market, o.asof, ...xs].map(q).join(','));
+    row('전체', '회사 판정', o.status, `${obCount(o) || '알림 없음'} / ${obRep(o)} / 공시 제목은 최근 ${o.years}년`, o.report ? o.report.rc : '');
+    o.basics.lines.forEach((x, k) => row('회사 기본', '내용', '', x, rcs([o.basics.evs[k]])));
+    o.signals.forEach((s) => row(s.card ? `${s.card}. ${s.name}` : s.name, '먼저 볼 것', tone(s.tone), s.text, ''));
+    o.cards.forEach((c) => {
+      const name = `${c.no}. ${c.name}`;
+      row(name, '묶음 결론', tone(c.tone), c.say, rcs(c.refs));
+      if (c.table) c.table.rows.forEach((r, k) => row(name, '표', '', r.map((v, j) => (j ? `${c.table.head[j]}: ${v}` : v)).join(' / '), rcs([c.table.evs[k]])));
+      c.lines.forEach((x, k) => row(name, '내용', tone((c.tones || [])[k]), x, rcs([c.evs[k]])));
+      if (c.jump) Object.keys(OB_JUMP).forEach((key) => { if (jump[key] && jump[key].state === 'ok') row(name, `${OB_JUMP[key].no} ${OB_JUMP[key].name} 결론`, '', plain(jump[key].html), ''); });
+      if (c.basis) row(name, '읽은 곳', '', c.basis, '');
+    });
+    o.notes.forEach((s) => row('자료 메모', '', '', s, ''));
+    o.skipped.forEach((s) => row('이 화면이 보지 않는 것', '', '', s, ''));
+    row('알림 기준', `법규 ${o.law.checked} 원문 확인`, '', `${o.law.say} / ${o.law.refs.map((x) => `${x.t} ${x.url}`).join(' / ')} / 공시에 적힌 것을 모은 것이며 감사절차를 대신하지 않습니다.`, '');
+  });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));      // 맨 앞 글자는 엑셀이 한글을 알아보게 하는 표시(BOM)
+  a.download = `처음맡는회사요약_${ok[0].o.asof}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }

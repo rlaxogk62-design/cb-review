@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DART 복합금융상품 리뷰 대시보드</title>
-<link rel="stylesheet" href="css/style.css?v=202612071516">
-<link rel="stylesheet" href="css/web.css?v=202612071516">
+<link rel="stylesheet" href="css/style.css?v=202612080901">
+<link rel="stylesheet" href="css/web.css?v=202612080901">
 </head>
 <body>
 <header class="top">
@@ -19,6 +19,7 @@
   <button class="tab" data-tab="listing">④ 상장 유지 점검</button>
   <button class="tab" data-tab="funds">⑤ 자금 흐름 추적</button>
   <button class="tab" data-tab="repay">⑥ 12개월 상환 부담</button>
+  <button class="tab" data-tab="onboard">⑦ 처음 맡는 회사 요약</button>
 </nav>
 
 <main>
@@ -313,6 +314,33 @@
       사채 인수계약의 기한이익상실 조항, 정정 공시 없이 바뀐 조건, 은행 차입금의 만기 일정은 보지 못합니다. 투자 판단 자료가 아닙니다.</div>
   </div>
 </main>
+<main id="onboardTab" class="hidden">
+  <section class="hero">
+    <div class="eyebrow">처음 맡는 회사 요약 — 공시로 보는 첫 화면 · 감사 계획용</div>
+    <h1>처음 맡는 회사에서 계획 단계에 먼저 알아야 할 것</h1>
+    <p>회사 이름만 넣으면 됩니다. 가장 최근 사업보고서와 최근 3년 공시에서 <b>감사인·감사의견, 내부회계관리제도, 감사보수·감사시간, 다시 낸 보고서, 지배구조 변동, 사건·제재,
+      3개 사업연도 숫자, 메자닌·자금·상장 유지</b> 여덟 묶음을 모아 한 화면에 놓고, 먼저 볼 자리를 빨강·노랑으로 짚어 줍니다.
+      지정감사처럼 전기 조서 없이 시작하는 회사에서 계획 단계의 출발점으로 쓰는 화면입니다. 행을 누르면 묶음별 내용과 근거가 펼쳐집니다.</p>
+  </section>
+  <div class="card">
+    <div class="bkform">
+      <label class="grow">회사 이름 또는 종목코드 (여러 곳은 쉼표로)<input id="obNames" placeholder="예: 회사A, 회사B" autocomplete="off"></label>
+    </div>
+    <div class="scbar"><button id="obStart" class="primary alt">요약하기</button><button id="obStop" disabled>중지</button>
+      <button id="obCsv" class="ghost">CSV 저장 (조서 첨부용)</button><span id="obProg" class="muted"></span></div>
+  </div>
+  <div id="obResult" class="card hidden">
+    <div class="scroll"><table id="obTable" class="bktable"></table></div>
+    <div class="note"><b>상태</b>: 확인 필요 = 적정이 아닌 감사의견, 계속기업 불확실성, 내부회계 비적정, 감사인 지정 사유에 닿는 숫자·횟수, 횡령·배임·거래정지 같은 사건, 하루에 여러 보고기간을 고친 정정 ·
+      눈여겨볼 것 = 감사인 이름이 달라짐, 정기보고서 기재정정, 제출기한 연장, 감사시간이 크게 다름, 소송·지정예고 · 참고 = 알아 두면 좋은 사실(특례상장, 연결 범위 변동, 비감사용역, 사업목적 변경, 미상환 사채).<br>
+      <b>기준</b>: '법'이라고 적은 알림은 외부감사법 제11조 ① 6호(3개 사업연도 연속 영업이익 또는 영업현금흐름이 0보다 작은 주권상장법인)와 11호(과거 3년간 최대주주 변경 2회 이상 또는 대표이사 교체 3회 이상인 주권상장법인)에
+      견준 것입니다. 6호의 숫자는 별도재무제표로, 직전 사업연도를 포함한 3개 사업연도를 봅니다 (외부감사규정 제12조 ②·③ · 2026-12-07 법령 원문 확인). 감사시간의 20%·30%는 이 화면이 정한 어림 기준이며 법규의 문턱이 아닙니다.
+      해당한다고 실제로 지정되는 것은 아니고, <b>감사인 지정 여부와 지정 사유는 공시되지 않습니다</b> — 회사가 사업보고서에 적은 글만 그대로 옮깁니다.<br>
+      <b>자료</b>: 가장 최근 사업보고서의 표(감사의견, 감사용역·비감사용역, 내부회계관리제도, 최대주주 변동, 사업목적 변경, 연결·별도 재무제표 본문), 최근 3년 공시 제목, 거래소 '감사보고서 제출' 공시(코스닥 회사),
+      정기보고서 정정 원문의 '정정사항' 표(가장 최근 4건), 가장 최근 정기보고서의 미상환 사채 표. 공시에 적힌 것을 모은 것이라 회사가 적지 않았거나 잘못 적은 것은 보이지 않습니다.
+      계획 단계에서 살펴볼 자리를 찾는 화면이며 감사절차를 대신하지 않습니다. 투자 판단 자료가 아닙니다.</div>
+  </div>
+</main>
 <aside id="evPane" class="evpane hidden" aria-label="근거 원문">
   <div class="cardhead"><span class="kicker">원문</span><span id="evTitle"></span>
     <a id="evLink" target="_blank" rel="noopener" class="link">DART에서 열기 ↗</a><button id="evClose" class="mini" title="원문 창 닫기 (Esc)">닫기</button></div>
@@ -320,8 +348,8 @@
   <iframe id="evDoc" sandbox="allow-same-origin" title="근거 공시 원문"></iframe>
 </aside>
 <div id="toast" class="toast hidden"></div>
-<script src="js/config.js?v=202612071516"></script>
-<script src="js/web.js?v=202612071516"></script>
-<script src="js/app.js?v=202612071516"></script>
+<script src="js/config.js?v=202612080901"></script>
+<script src="js/web.js?v=202612080901"></script>
+<script src="js/app.js?v=202612080901"></script>
 </body>
 </html>

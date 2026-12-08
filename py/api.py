@@ -17,6 +17,7 @@ import notes
 import balance
 import funds
 import listing
+import onboard
 import pubrate
 import repay
 import screen
@@ -673,6 +674,8 @@ def route(method, path, query="", body=None):
             return 200, funds.check(q["corp_code"]), JSON, None
         if path == "/api/repay":
             return 200, repay.check(q["corp_code"]), JSON, None
+        if path == "/api/onboard":
+            return 200, onboard.check(q["corp_code"]), JSON, None
     if method == "POST":
         st = json.loads(body or "{}")
         if path == "/api/bookcheck":
