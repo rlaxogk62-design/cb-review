@@ -18,6 +18,7 @@ import balance
 import funds
 import listing
 import onboard
+import pasterow
 import pubrate
 import repay
 import screen
@@ -686,6 +687,11 @@ def route(method, path, query="", body=None):
             return 200, book_corp(st), JSON, None
         if path == "/api/screen/corp":
             return 200, screen_corp(st), JSON, None
+        if path == "/api/paste":
+            return 200, pasterow.run(st), JSON, None
+        if path in ("/api/paste/xlsx", "/api/paste/calc"):
+            data, name = (pasterow.calc if path.endswith("calc") else pasterow.xlsx)(st)
+            return 200, data, XLSX, {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"}
         if path == "/api/value":
             if st["meta"].get("kind") == "SO":
                 return 200, value_so(st), JSON, None

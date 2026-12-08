@@ -286,17 +286,18 @@ function showTab(name) {
   document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   const bar = $('#tabs'), on = bar.querySelector('.tab.on');             // 창이 좁아 탭 줄이 넘치면 고른 탭이 보이게 줄 안에서만 옆으로 민다 (넘치지 않으면 그대로)
   if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft += on.getBoundingClientRect().left - bar.getBoundingClientRect().left - (bar.clientWidth - on.offsetWidth) / 2;
-  document.querySelector('main:not(#screenTab):not(#bookTab):not(#listTab):not(#fundTab):not(#repayTab):not(#onboardTab)').classList.toggle('hidden', name !== 'review');
+  document.querySelector('main:not(#screenTab):not(#bookTab):not(#listTab):not(#fundTab):not(#repayTab):not(#onboardTab):not(#pasteTab)').classList.toggle('hidden', name !== 'review');
   $('#screenTab').classList.toggle('hidden', name !== 'screen');
   $('#bookTab').classList.toggle('hidden', name !== 'book');
   $('#listTab').classList.toggle('hidden', name !== 'listing');
   $('#fundTab').classList.toggle('hidden', name !== 'funds');
   $('#repayTab').classList.toggle('hidden', name !== 'repay');
   $('#onboardTab').classList.toggle('hidden', name !== 'onboard');
+  $('#pasteTab').classList.toggle('hidden', name !== 'paste');
   evClose();
   if (name !== 'review') {
     if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
-    ({ screen: scInit, book: bkInit, listing: lsInit, funds: fdInit, repay: rpInit, onboard: obInit })[name]();
+    ({ screen: scInit, book: bkInit, listing: lsInit, funds: fdInit, repay: rpInit, onboard: obInit, paste: ptInit })[name]();
   } else if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   window.scrollTo(0, 0);
 }
@@ -2234,6 +2235,241 @@ async function exportVol() {
     await saveFile(r, '변동성계산.xlsx');
   } catch (e) { toast(e.message, true, 8000); }
   btn.disabled = false;
+}
+
+/* ------------------------------------------------------------ ⑧ Temp 행 붙여넣기 → 리뷰 표
+   붙여 넣은 행과 결과는 아래 pt 변수에만 둔다 — localStorage에 쓰지 않고, 등급·곡선·시세·DART 조회를 부르지 않는다 (POST /api/paste 한 곳만 부른다). */
+const pt = { grid: null, rows: null, out: null, fmt: 'split', ready: false, seq: 0, took: 0, exact: false };
+const PT_NUM = { mil: 1, milw: 1, n: 1, p1: 1, p2: 1 };
+const PT_SPAN = { t2: 2 };                                                  // 칸 종류 → 차지하는 칸 수
+const ptMil = (v) => Math.sign(v) * Math.round(Math.abs(v) / 1e6);          // 백만 단위 반올림 (엑셀 ROUND)
+const ptSigned = (x, d) => { if (Math.abs(x) < 0.5 / 10 ** d) x = 0; return (x > 0 ? '+' : '') + x.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); };
+
+/** 엑셀이 클립보드에 같이 싣는 표(text/html) → 칸 격자. 칸 = 보이는 글자, 칸의 실제 값이 따로 있으면 [글자, 실제 값] */
+function ptHtmlGrid(html) {
+  if (!html || !/<t[dh][\s>]/i.test(html)) return null;
+  const tbl = new DOMParser().parseFromString(html, 'text/html').querySelector('table');
+  if (!tbl) return null;
+  const grid = [...tbl.rows].map((tr) => {
+    const row = [];
+    [...tr.cells].forEach((td) => {
+      const t = (td.textContent || '').replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
+      const raw = td.getAttribute('x:num');
+      const n = raw != null && raw.trim() !== '' && !isNaN(Number(raw)) ? Number(raw) : null;
+      row.push(n == null ? t : [t, n]);
+      for (let k = 1; k < Math.min(td.colSpan || 1, 400); k++) row.push('');
+    });
+    return row.slice(0, 400);
+  });
+  return grid.length ? grid : null;
+}
+function ptTextGrid(text) {
+  return (text || '').replace(/\r/g, '').split('\n').filter((l) => l.trim() !== '').map((l) => l.split('\t').slice(0, 400));
+}
+
+function ptInit() {
+  if (pt.ready) return;
+  pt.ready = true;
+  const box = $('#ptBox');
+  box.addEventListener('paste', (e) => {
+    const cd = e.clipboardData;
+    if (!cd) return;
+    e.preventDefault();
+    box.value = (cd.getData('text/plain') || '').replace(/\r/g, '');
+    pt.grid = ptHtmlGrid(cd.getData('text/html'));       // 엑셀 칸의 실제 값은 이 변수에만 둔다
+    ptRun();
+  });
+  box.addEventListener('input', () => { pt.grid = null; });   // 손으로 고치면 상자에 보이는 글자로 계산한다
+  $('#ptRun').onclick = ptRun;
+  $('#ptClear').onclick = ptClear;
+  document.querySelectorAll('#ptFmt button').forEach((b) => { b.onclick = () => { pt.fmt = b.dataset.fmt; ptRender(); }; });
+  $('#ptCopyAll').onclick = () => ptCopy(null);
+  $('#ptXlsx').onclick = ptXlsx;
+  $('#ptDeals').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-copy]'), c = e.target.closest('button[data-calc]');
+    if (b) ptCopy(Number(b.dataset.copy));
+    if (c) ptCalc(Number(c.dataset.calc), c);
+  });
+}
+
+function ptClear() {
+  pt.seq++;
+  pt.grid = pt.rows = pt.out = null;
+  $('#ptBox').value = ''; $('#ptDeals').innerHTML = ''; $('#ptProg').textContent = '';
+  $('#ptResult').classList.add('hidden');
+  $('#ptRun').disabled = false;
+  $('#ptBox').focus();
+}
+
+async function ptRun() {
+  const rows = pt.grid || ptTextGrid($('#ptBox').value);
+  if (!rows.length) return toast('먼저 Temp DW 행을 붙여 넣어 주세요.', true);
+  const my = ++pt.seq, t0 = performance.now(), exact = !!pt.grid;
+  $('#ptProg').textContent = '계산 중…';
+  $('#ptRun').disabled = true;
+  try {
+    const out = await api('/api/paste', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows }) });
+    if (my !== pt.seq) return;
+    Object.assign(pt, { out, rows, exact, took: performance.now() - t0 });
+    ptRender();
+  } catch (e) {
+    if (my === pt.seq) { $('#ptProg').textContent = ''; toast(e.message, true, 8000); }
+  } finally { if (my === pt.seq) $('#ptRun').disabled = false; }
+}
+
+/** 칸 값 → 화면·복사에 쓰는 글자 (리뷰 보고서 양식: 음수는 괄호, 0은 '-').
+    mil = 원 값을 백만 단위로, milw = 같은 값에 '백만'을 붙여, n = 정수, p1·p2 = % */
+function ptCell(v, k) {
+  if (v === null || v === undefined || v === '') return '';
+  if (k === 'mil' || k === 'milw' || k === 'n') {
+    const m = k === 'n' ? Math.sign(v) * Math.round(Math.abs(v)) : ptMil(v);
+    if (k === 'milw') return m.toLocaleString('en-US') + '백만';
+    return m === 0 ? '-' : m < 0 ? `(${Math.abs(m).toLocaleString('en-US')})` : m.toLocaleString('en-US');
+  }
+  if (k === 'p1' || k === 'p2') {
+    const d = k === 'p1' ? 1 : 2, x = Number((v * 100).toFixed(d));
+    if (x === 0) return k === 'p1' ? '-' : (0).toFixed(d) + '%';
+    return x < 0 ? `(${Math.abs(x).toFixed(d)}%)` : x.toFixed(d) + '%';
+  }
+  return String(v);
+}
+
+function ptTable(grid) {
+  const len = (r) => r.reduce((n, [, k]) => n + (PT_SPAN[k] || 1), 0);
+  const w = Math.max(...grid.map(len));
+  return '<table class="ptrev">' + grid.map((r) => {
+    if (!r.length) return `<tr class="gap"><td colspan="${w}"></td></tr>`;
+    if (r.length <= 2) return `<tr><td class="name" colspan="${w}">${r.map(([v]) => esc(v)).join(' ')}</td></tr>`;
+    const cells = r.map(([v, k]) => {
+      const s = esc(ptCell(v, k));
+      if (k === 'h') return `<th>${s}</th>`;
+      if (k === '') return '<td class="none"></td>';
+      if (PT_SPAN[k]) return `<td class="t name2" colspan="${PT_SPAN[k]}">${s}</td>`;
+      return `<td class="${PT_NUM[k] ? (s.startsWith('(') ? 'neg' : '') : 't'}">${s}</td>`;
+    }).join('');
+    return `<tr>${cells}${'<td class="none"></td>'.repeat(w - len(r))}</tr>`;
+  }).join('') + '</table>';
+}
+
+function ptDealHtml(d, i) {
+  const notes = (d.errors || []).map((e) => `<li class="err">${esc(e.text)}</li>`)
+    .concat((d.notices || []).slice().sort((a, b) => (a.level === 'warn' ? 0 : 1) - (b.level === 'warn' ? 0 : 1))
+      .map((n) => `<li class="${n.level === 'warn' ? 'warn' : ''}">${esc(n.text)}</li>`));
+  const title = esc(d.name || `${i + 1}번째 줄`);
+  if (!d.ok) {
+    return `<div class="card ptdeal"><div class="cardhead">${title} <span class="tag bad">계산하지 못함</span></div><ul class="ptnotes">${notes.join('')}</ul>
+      <div class="note">위에 적힌 칸을 Temp DW 시트에서 확인한 뒤 다시 붙여 넣어 주세요. 칸 이름은 DW 시트의 열 글자입니다.</div></div>`;
+  }
+  const T = d.temp || {};
+  let cmp = '<div class="note">이 행에는 Temp가 저장해 둔 결과(U~Y열)가 없어 Temp 값과 견주지 못했습니다.</div>';
+  if (T.has) {
+    const gap = (c) => (T.exact ? c.diff / 1e6 : ptMil(c.ours) - ptMil(c.temp));
+    const gapText = (c) => ptSigned(gap(c), T.exact ? 1 : 0);
+    const pct = (c) => (T.exact ? c.pct : (ptMil(c.temp) ? (ptMil(c.ours) - ptMil(c.temp)) / ptMil(c.temp) : null));
+    const rows = T.rows.map((c) => `<tr><td>${esc(c.name)}</td><td>${ptCell(c.ours, 'mil')}</td><td>${ptCell(c.temp, 'mil')}</td>
+      <td class="${c.same ? '' : 'big'}">${gapText(c)}</td><td>${pct(c) == null ? '' : ptSigned(pct(c) * 100, 2) + '%'}</td>
+      <td class="look">${c.same ? '' : esc(c.look)}</td></tr>`).join('');
+    const verdict = T.same
+      ? `<span class="tag good">Temp 저장값과 같음</span> <span class="muted">${T.rows.length}칸 모두 백만 원 단위까지 같습니다.</span>`
+      : `<span class="tag warn">Temp 저장값과 다름</span> <span class="muted">${T.rows.filter((c) => !c.same).map((c) => `${esc(c.name)} ${gapText(c)}백만`).join(' · ')}</span>`;
+    cmp = `<div class="ptcmp"><div>Temp 저장값(U~Y열)과 비교 ${verdict}</div><div class="scroll"><table class="res">
+      <tr><th>구분</th><th>이 화면(백만)</th><th>Temp 저장값(백만)</th><th>차이(백만)</th><th>차이율</th><th style="text-align:left">차이가 나면 먼저 볼 칸</th></tr>${rows}</table></div>`
+      + (T.exact ? '' : '<div class="note">붙여 넣은 값이 백만 단위로 반올림돼 있어 그보다 작은 차이는 볼 수 없습니다. 엑셀에서 바로 복사해 붙이면 원 단위까지 견줍니다.</div>') + '</div>';
+  }
+  return `<div class="card ptdeal"><div class="cardhead">${title}<span class="muted">계산 ${(d.ms / 1000).toFixed(2)}초 · 격자 ${d.steps}단계</span></div>
+    ${notes.length ? `<ul class="ptnotes">${notes.join('')}</ul>` : ''}
+    <div class="scroll">${ptTable(d.tables[pt.fmt])}</div>
+    <div class="scbar"><button data-copy="${i}">표 복사</button><button data-calc="${i}">계산 과정 엑셀 받기</button>
+      <span class="muted">계산 과정 엑셀 = 이항격자를 엑셀 수식으로 다시 푼 파일(탭 ①과 같은 것) · 격자 ${d.steps}단계${d.steps > 300 ? ' — 만드는 데 수십 초, 파일이 큽니다' : ''}</span></div>
+    ${cmp}
+    <details><summary>이 행에서 읽은 값 ${d.inputs.length}칸 (DW 열 글자 · 머리글 · 값)</summary>
+      <div class="ptins">${d.inputs.map((x) => `<span><b>${esc(x.cell)}</b>${esc(x.head)}<i>${esc(x.value)}</i></span>`).join('')}</div></details></div>`;
+}
+
+function ptRender() {
+  const out = pt.out;
+  if (!out) return;
+  document.querySelectorAll('#ptFmt button').forEach((b) => b.classList.toggle('on', b.dataset.fmt === pt.fmt));
+  const deals = out.deals || [], okN = deals.filter((d) => d.ok).length;
+  $('#ptProg').textContent = out.error ? '' : `${deals.length}건 가운데 ${okN}건 계산 · ${(pt.took / 1000).toFixed(1)}초`
+    + (pt.exact ? ' · 엑셀 칸의 실제 값으로 계산' : ' · 상자에 보이는 글자로 계산') + (out.header ? ' · 머리글 이름으로 칸을 맞춤' : '')
+    + (out.skipped ? ` · ${out.skipped}줄은 넘겼습니다 (한 번에 20건)` : '');
+  $('#ptResult').classList.remove('hidden');
+  $('#ptBar').classList.toggle('hidden', !okN);
+  $('#ptCopyAll').classList.toggle('hidden', okN < 2);
+  $('#ptDeals').innerHTML = out.error
+    ? `<div class="card ptdeal"><div class="cardhead">읽지 못했습니다 <span class="tag bad">계산하지 못함</span></div><ul class="ptnotes"><li class="err">${esc(out.error)}</li></ul></div>`
+    : deals.map(ptDealHtml).join('');
+}
+
+/** 표 복사 — 표 모양(text/html)과 탭으로 나눈 글자(text/plain)를 함께 담는다. 엑셀·한글·워드에 붙이면 칸이 나뉜다 */
+function ptCopyParts(deals) {
+  const box = 'border:1px solid #999;padding:3px 8px;';
+  const lines = [];
+  let html = '<table style="border-collapse:collapse;font-size:10pt">';
+  deals.forEach((d, i) => {
+    if (i) { html += '<tr><td></td></tr><tr><td></td></tr>'; lines.push('', ''); }
+    d.tables[pt.fmt].forEach((r) => {
+      const texts = r.map(([v, k]) => ptCell(v, k));
+      lines.push(r.map(([, k], ci) => texts[ci] + '\t'.repeat((PT_SPAN[k] || 1) - 1)).join('\t'));   // 두 칸짜리는 빈 칸을 하나 더
+      const top = r.length && r[0][0] === '구분', end = r.length && r[0][0] === 'Call';                // 리뷰 보고서처럼 표 위·아래는 굵은 줄
+      html += '<tr>' + (r.length ? r.map(([v, k], ci) => {
+        const boxed = r.length > 2 && k !== '';
+        const st = (boxed ? box + (top ? 'border-top:2px solid #000;' : '') + (end ? 'border-bottom:2px solid #000;' : '') : '')
+          + (k === 'h' ? 'text-align:center;' + (v === '전체가치' ? 'font-weight:bold;background:#D9D9D9;' : '')
+            : PT_NUM[k] ? 'text-align:right;' + (texts[ci].startsWith('(') ? 'color:#FF0000;' : '') : boxed ? 'text-align:center;' : '')
+          + (!boxed || PT_SPAN[k] ? 'font-weight:bold;' : '');
+        return `<td style="${st}"${PT_SPAN[k] ? ` colspan="${PT_SPAN[k]}"` : ''}>${esc(texts[ci])}</td>`;
+      }).join('') : '<td></td>') + '</tr>';
+    });
+  });
+  return { html: html + '</table>', text: lines.join('\n') };
+}
+
+async function ptCopy(i) {
+  const all = ((pt.out || {}).deals || []);
+  const deals = (i == null ? all : [all[i]]).filter((d) => d && d.ok);
+  if (!deals.length) return toast('복사할 표가 없습니다.', true);
+  const { html, text } = ptCopyParts(deals);
+  let done = false;
+  try {
+    if (navigator.clipboard && window.ClipboardItem) {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]);
+      done = true;
+    }
+  } catch (e) { /* 아래 방법으로 다시 */ }
+  if (!done) {
+    const put = (e) => { e.clipboardData.setData('text/html', html); e.clipboardData.setData('text/plain', text); e.preventDefault(); };
+    document.addEventListener('copy', put, { once: true });
+    done = document.execCommand('copy');
+    document.removeEventListener('copy', put);
+  }
+  toast(done ? `표 ${deals.length}개를 복사했습니다 — 엑셀·한글·워드에 붙여 넣으세요.` : '표를 복사하지 못했습니다. 브라우저가 복사를 막았습니다.', !done, 4000);
+}
+
+async function ptXlsx() {
+  if (!pt.rows || !((pt.out || {}).deals || []).some((d) => d.ok)) return toast('엑셀로 받을 표가 없습니다.', true);
+  const btn = $('#ptXlsx');
+  btn.disabled = true;
+  try {
+    const r = await api('/api/paste/xlsx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: pt.rows, fmt: pt.fmt }) });
+    await saveFile(r, '리뷰표.xlsx');
+  } catch (e) { toast(e.message, true, 8000); }
+  btn.disabled = false;
+}
+
+/** 계산 과정 엑셀 — 그 건의 이항격자를 엑셀 수식으로 (탭 ①의 [계산 과정 엑셀 받기]와 같은 파일). 붙여 넣은 행만 보낸다 */
+async function ptCalc(i, btn) {
+  const d = ((pt.out || {}).deals || [])[i];
+  if (!pt.rows || !d || !d.ok) return toast('계산 과정 엑셀을 만들 건이 없습니다.', true);
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = '만드는 중…';
+  if (d.steps > 300) toast(`격자가 ${d.steps}단계라 만드는 데 수십 초 걸립니다. 받은 파일은 엑셀이 여는 데도 시간이 걸립니다.`, false, 6000);
+  try {
+    const r = await api('/api/paste/calc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: pt.rows, index: i }) });
+    await saveFile(r, '계산과정.xlsx');
+  } catch (e) { toast(e.message, true, 8000); }
+  btn.disabled = false; btn.textContent = label;
 }
 
 /* ------------------------------------------------------------ 시작 */

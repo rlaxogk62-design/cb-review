@@ -715,7 +715,7 @@ def calc_xlsx(st, params, out):
                 book.add(g[nm + "_N"])
 
     ws.set(1, 1, "계산 과정 엑셀 — Temp와 같은 이항격자를 엑셀 수식으로 다시 계산", S_TITLE)
-    ws.set(2, 1, f"{m.get('company') or ''} {kind} {m.get('bd_tm') or ''}회 · 평가기준일 {p['val_date']} · 격자 {N}단계 · "
+    ws.set(2, 1, f"{m.get('company') or ''} {kind} {str(m.get('bd_tm') or '').removesuffix('회차').removesuffix('회')}회 · 평가기준일 {p['val_date']} · 격자 {N}단계 · "
                  f"1{unit} = {U:,.0f}원 (Input C4) × {units:,.2f}{unit} · 만든 날 {dt.date.today().isoformat()}", S_NOTE)
     for c, t in ((2, "구분"), (3, f"엑셀 계산 ({unit}당)"), (4, "엑셀 계산 (전체)"), (5, "대시보드 값"), (6, "차이")):
         ws.set(4, c, t, S_HEAD)

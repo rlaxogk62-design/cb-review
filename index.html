@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DART 복합금융상품 리뷰 대시보드</title>
-<link rel="stylesheet" href="css/style.css?v=202612080901">
-<link rel="stylesheet" href="css/web.css?v=202612080901">
+<link rel="stylesheet" href="css/style.css?v=202612081107">
+<link rel="stylesheet" href="css/web.css?v=202612081107">
 </head>
 <body>
 <header class="top">
@@ -20,6 +20,7 @@
   <button class="tab" data-tab="funds">⑤ 자금 흐름 추적</button>
   <button class="tab" data-tab="repay">⑥ 12개월 상환 부담</button>
   <button class="tab" data-tab="onboard">⑦ 처음 맡는 회사 요약</button>
+  <button class="tab" data-tab="paste">⑧ Temp 행 붙여넣기 → 리뷰 표</button>
 </nav>
 
 <main>
@@ -341,6 +342,39 @@
       계획 단계에서 살펴볼 자리를 찾는 화면이며 감사절차를 대신하지 않습니다. 투자 판단 자료가 아닙니다.</div>
   </div>
 </main>
+<main id="pasteTab" class="hidden">
+  <section class="hero">
+    <div class="eyebrow">Temp 행 붙여넣기 — 빠른 평가 · 리뷰 표</div>
+    <h1>Temp DW 행을 붙여 넣으면 리뷰 표가 바로 나옵니다</h1>
+    <p>Temp 엑셀 <b>DW 시트의 한 행</b>을 복사해 아래 상자에 붙여 넣으세요. 그 행에 든 값만으로 전체가치·일반사채·Put·전환권·Call을 계산하고,
+      리뷰보고서에 넣는 표 두 가지(<b>① Put·전환권 따로</b>, <b>② Put+전환권 합침</b>)를 Temp Input 시트와 같은 칸 수식으로 만듭니다.
+      행에 Temp가 저장해 둔 결과(U~Y열)가 있으면 나란히 놓고 차이를 보여 줍니다. 결과는 참고 추정치이며 확정은 Temp에서 합니다.</p>
+  </section>
+  <div class="card">
+    <div class="cardhead"><span class="kicker">1</span> Temp DW 행 붙여넣기</div>
+    <textarea id="ptBox" rows="4" wrap="off" spellcheck="false" autocomplete="off"
+      placeholder="Temp DW 시트에서 행을 복사해(행 번호를 눌러 행 전체를 고르면 됩니다) 여기에 붙여 넣으세요. 붙여 넣으면 바로 계산합니다."></textarea>
+    <div class="scbar"><button id="ptRun" class="primary alt">계산</button><button id="ptClear" class="ghost">지우기</button><span id="ptProg" class="muted"></span></div>
+    <div class="note">여러 행을 한꺼번에 붙이면 한 줄을 한 건으로 계산합니다(한 번에 20건까지). <b>6행(머리글 줄)을 같이 복사</b>하면 머리글 이름으로 칸을 맞추므로 선택이 A열에서 시작하지 않아도 됩니다.
+      엑셀에서 바로 복사해 붙이면 화면에 보이는 반올림 값이 아니라 <b>칸의 실제 값</b>으로 계산합니다.<br>
+      붙여 넣은 값과 결과는 이 화면에만 있습니다 — 저장하지 않고, DART·사내 서버를 부르지 않으며, 새로 고치면 사라집니다.</div>
+  </div>
+  <div id="ptResult" class="hidden">
+    <div class="card" id="ptBar">
+      <div class="cardhead"><span class="kicker">2</span> 리뷰 표 <span class="tag warn">참고 추정치 · 확정은 Temp</span></div>
+      <div class="scbar">
+        <span class="ptseg" id="ptFmt"><button data-fmt="split" class="on">① Put·전환권 따로</button><button data-fmt="merged">② Put+전환권 합침</button></span>
+        <button id="ptCopyAll">표 모두 복사</button><button id="ptXlsx">엑셀로 받기</button>
+      </div>
+      <div class="note"><b>표 복사</b>는 표 모양과 탭으로 나눈 글자를 함께 담아, 엑셀·한글·워드에 붙이면 칸이 나뉩니다(금액은 화면처럼 백만 단위, 음수는 괄호).
+        <b>엑셀로 받기</b>는 리뷰 보고서 양식의 새 파일입니다 — 회사 제목 아래 회차별로 묶고, 같은 회차의 평가기준일이 여럿이면 표를 옆으로 나란히 놓습니다(시트 두 장 ①·②, 금액 칸에는 원 단위 값).
+        건마다 있는 <b>계산 과정 엑셀 받기</b>는 그 건의 이항격자를 엑셀 수식으로 다시 푼 파일입니다(탭 ①에서 받는 것과 같은 파일).<br>
+        칸 수식은 Temp와 같습니다: FV(백만) = 권당·주당 값 × 발행권수(발행총액 ÷ 발행액) · 차이 = FV − 회사 · 발행가대비 = 차이 ÷ 발행총액.
+        'Temp 저장값과 같음'은 백만 원 단위로 반올림한 값이 같다는 뜻입니다(이 화면이 정한 기준).</div>
+    </div>
+    <div id="ptDeals"></div>
+  </div>
+</main>
 <aside id="evPane" class="evpane hidden" aria-label="근거 원문">
   <div class="cardhead"><span class="kicker">원문</span><span id="evTitle"></span>
     <a id="evLink" target="_blank" rel="noopener" class="link">DART에서 열기 ↗</a><button id="evClose" class="mini" title="원문 창 닫기 (Esc)">닫기</button></div>
@@ -348,8 +382,8 @@
   <iframe id="evDoc" sandbox="allow-same-origin" title="근거 공시 원문"></iframe>
 </aside>
 <div id="toast" class="toast hidden"></div>
-<script src="js/config.js?v=202612080901"></script>
-<script src="js/web.js?v=202612080901"></script>
-<script src="js/app.js?v=202612080901"></script>
+<script src="js/config.js?v=202612081107"></script>
+<script src="js/web.js?v=202612081107"></script>
+<script src="js/app.js?v=202612081107"></script>
 </body>
 </html>

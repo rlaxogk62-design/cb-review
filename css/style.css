@@ -279,3 +279,31 @@ a.evdoc { cursor: pointer; } a.evdoc.on { background: #FFF8D6; box-shadow: 0 0 0
   body.evopen #listTab, body.evopen #fundTab, body.evopen #repayTab, body.evopen #onboardTab { margin-right: auto; padding-bottom: 64vh; }
   .evpane .evbox { max-height: 15vh; }
 }
+
+/* ⑧ Temp 행 붙여넣기 → 리뷰 표 */
+#ptBox { width: 100%; min-height: 84px; white-space: pre; overflow: auto; }
+.ptseg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; }
+.ptseg button { border: 0; border-radius: 0; background: var(--surface); padding: 7px 14px; font-weight: 600; color: var(--text); }
+.ptseg button + button { border-left: 1px solid var(--line-2); }
+.ptseg button.on { background: var(--navy); color: var(--on-navy); }
+.ptdeal .cardhead .muted { margin-left: auto; }
+.tag.good { background: var(--good-bg); color: var(--good); } .tag.bad { background: var(--bad-bg); color: var(--bad); }
+table.ptrev { border-collapse: collapse; font: 13px var(--mono); margin: 6px 0 2px; }
+table.ptrev td, table.ptrev th { border: 1px solid var(--line-2); padding: 5px 10px; text-align: right; white-space: nowrap; }
+table.ptrev th { background: var(--surface-2); color: var(--ink); font: 600 12px var(--sans); text-align: center; }
+table.ptrev td.t { text-align: center; font-family: var(--sans); }
+table.ptrev td.name { text-align: left; font: 700 13px var(--sans); color: var(--ink); border: 0; padding: 2px 0; white-space: normal; }
+table.ptrev tr.gap td { border: 0; height: 10px; padding: 0; }
+table.ptrev td.none { border: 0; }
+table.ptrev td.neg { color: var(--bad); }
+table.ptrev td.name2 { font: 700 13px var(--sans); color: var(--ink); }
+.ptnotes { margin: 8px 0; padding: 0; list-style: none; font-size: 13px; line-height: 1.6; }
+.ptnotes li { padding: 3px 0 3px 10px; border-left: 3px solid var(--line-2); margin: 5px 0; }
+.ptnotes li.warn { border-color: var(--warn); } .ptnotes li.err { border-color: var(--bad); color: var(--bad); }
+.ptnotes li b { font-family: var(--mono); margin-right: 6px; color: var(--ink); }
+.ptcmp { margin: 12px 0 4px; } .ptcmp > div:first-child { font-weight: 700; color: var(--ink); margin-bottom: 4px; }
+.ptcmp table.res { max-width: 860px; } .ptcmp table.res td.look { text-align: left; font: 12px var(--sans); color: var(--muted); white-space: normal; }
+.ptdeal details { margin-top: 10px; } .ptdeal summary { cursor: pointer; font-weight: 600; color: var(--ink); font-size: 13px; }
+.ptins { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 8px; font-size: 12px; }
+.ptins span { background: var(--surface-2); border-radius: 6px; padding: 2px 7px; }
+.ptins b { font-family: var(--mono); color: var(--accent); margin-right: 4px; } .ptins i { font-style: normal; font-family: var(--mono); color: var(--ink); margin-left: 4px; }
