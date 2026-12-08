@@ -165,6 +165,8 @@ git commit -m "업데이트"
 git push
 ```
 
+머리 패널 사진(`css/bg/`)은 Unsplash 무료 사진입니다 (상업 이용 가능, 출처 표시 의무 없음 — 원본 주소는 `css/bg/CREDITS.txt`).
+
 ## 계산 규칙 요약
 
 - Temp_v530 시트 수식과 같은 TF 이항모형: Δt = 1/52, 노드 = MIN(Call, MAX(전환가치, Put+쿠폰, 보유가치)), 선순위 Call은 Call 말일까지 전환 불가,

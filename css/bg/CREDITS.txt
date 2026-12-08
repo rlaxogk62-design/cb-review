@@ -1,0 +1,18 @@
+배경 사진 출처: Unsplash (https://unsplash.com/license — 무료, 상업적 이용 가능, 출처 표시 의무 없음). 받은 날 2026-12-08.
+파일 = Unsplash 이미지 주소
+review-main.jpg = https://images.unsplash.com/photo-1635604912939-b8215528a788
+review-inset.jpg = https://images.unsplash.com/photo-1772588627342-5ec373e236d8
+book-main.jpg = https://images.unsplash.com/photo-1510507024924-fc3847d49ae2
+book-inset.jpg = https://images.unsplash.com/photo-1554224155-6726b3ff858f
+screen-main.jpg = https://images.unsplash.com/photo-1649003515353-c58a239cf662
+screen-inset.jpg = https://images.unsplash.com/photo-1520019358211-56c9539ac6f5
+listing-main.jpg = https://images.unsplash.com/photo-1635751753205-e443f0bc4b02
+listing-inset.jpg = https://images.unsplash.com/photo-1648275913341-7973ae7bc9b3
+funds-main.jpg = https://images.unsplash.com/photo-1727816067209-12e058885be8
+funds-inset.jpg = https://images.unsplash.com/photo-1731895930066-8f4f833f0be1
+repay-main.jpg = https://images.unsplash.com/photo-1516182715020-07f5d1eeba54
+repay-inset.jpg = https://images.unsplash.com/photo-1506784365847-bbad939e9335
+onboard-main.jpg = https://images.unsplash.com/photo-1772178138144-62e59799cc54
+onboard-inset.jpg = https://images.unsplash.com/photo-1557265556-dcab110f0b09
+paste-main.jpg = https://images.unsplash.com/photo-1758520145147-c30bc656f314
+paste-inset.jpg = https://images.unsplash.com/photo-1784334312040-5b3d4cf78b88

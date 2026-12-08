@@ -1,6 +1,6 @@
 /* 외부 사이트에만 있는 부분: 엔진 상태 · 중계 서버 설정 */
 .topr { display: flex; gap: 8px; align-items: center; }
-.badge.busy { color: #FFD9B8; border-color: var(--accent); }
+.badge.busy { color: var(--warn); border-color: var(--warn); }
 .badge.err { color: #fff; background: var(--bad); border-color: var(--bad); }
 button.badge { background: transparent; cursor: pointer; font: 12px var(--mono); color: var(--on-navy-muted); }
 button.badge:hover { color: var(--on-navy); border-color: var(--on-navy-muted); }

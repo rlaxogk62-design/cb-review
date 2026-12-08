@@ -3,9 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="DART 공시로 메자닌 평가 리뷰와 감사 계획 점검을 돕는 대시보드">
 <title>DART 복합금융상품 리뷰 대시보드</title>
-<link rel="stylesheet" href="css/style.css?v=202612081107">
-<link rel="stylesheet" href="css/web.css?v=202612081107">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="css/style.css?v=202612081406">
+<link rel="stylesheet" href="css/web.css?v=202612081406">
 </head>
 <body>
 <header class="top">
@@ -14,13 +16,13 @@
 </header>
 <nav class="tabs" id="tabs">
   <button class="tab on" data-tab="review">① 회차 리뷰</button>
-  <button class="tab" data-tab="book">② 장부 점검 — 재무상태표 vs 자동계산</button>
+  <button class="tab" data-tab="book">② 장부 점검</button>
   <button class="tab" data-tab="screen">③ 발행 조건 순위</button>
   <button class="tab" data-tab="listing">④ 상장 유지 점검</button>
   <button class="tab" data-tab="funds">⑤ 자금 흐름 추적</button>
   <button class="tab" data-tab="repay">⑥ 12개월 상환 부담</button>
   <button class="tab" data-tab="onboard">⑦ 처음 맡는 회사 요약</button>
-  <button class="tab" data-tab="paste">⑧ Temp 행 붙여넣기 → 리뷰 표</button>
+  <button class="tab" data-tab="paste">⑧ Temp 행 붙여넣기</button>
 </nav>
 
 <main>
@@ -35,9 +37,9 @@
     <div id="proxyMsg" class="note"></div>
   </div>
   <section class="hero">
-    <div class="eyebrow">CB · BW · EB · RCPS · SO — 비상장 포함</div>
-    <h1>공시를 불러오면 입력·평가·리뷰 엑셀까지</h1>
-    <p>회사를 검색하고 회차를 고르면 DART 공시(발행결정·정기보고서 주석)에서 발행조건·조정 이력·잔액을 채웁니다. 비상장사도 사업·분기·감사보고서가 있으면 RCPS·주식선택권 조건을 읽습니다. 입력칸을 누르면 오른쪽 원문에서 근거 문구에 형광펜이 칠해집니다.</p>
+    <div class="eyebrow">평가 리뷰 · CB·BW·EB·RCPS·SO</div>
+    <h1>발행조건 입력부터 리뷰 엑셀까지</h1>
+    <p>회사와 회차를 고르면 DART 공시에서 발행조건, 조정 이력, 잔액을 채우고 근거 문구를 원문에 표시합니다. 비상장사는 사업·분기·감사보고서에서 RCPS와 주식선택권 조건을 읽습니다.</p>
     <p class="privacy">계산과 엑셀 만들기는 모두 이 브라우저 안에서 합니다. 입력값·평가 결과는 어디에도 저장·전송되지 않고, DART 공시와 주가 조회만 중계 서버를 거칩니다.</p>
     <div class="searchrow">
       <input id="q" placeholder="회사명 또는 종목코드 6자리" autocomplete="off">
@@ -46,6 +48,7 @@
     </div>
     <div id="corpList" class="chips"></div>
     <div id="issueList" class="issues"></div>
+    <div class="heroart" aria-hidden="true"><i class="main"></i><i class="inset"></i></div>
   </section>
 
   <div id="newBanner" class="banner hidden"></div>
@@ -169,10 +172,10 @@
 
 <main id="bookTab" class="hidden">
   <section class="hero">
-    <div class="eyebrow">장부 점검</div>
-    <h1>재무상태표의 파생상품 금액 vs 공시로 자동계산한 값</h1>
-    <p>회사 이름만 넣으면 됩니다. 발행·조정 공시와 정기보고서, 주가로 CB·BW·EB 파생상품의 공정가치를 계산해 <b>재무상태표에 적힌 금액과 나란히</b> 보여 줍니다.
-      행을 누르면 회차별 계산과, 차이가 나는 이유를 볼 수 있습니다.</p>
+    <div class="eyebrow">평가 리뷰</div>
+    <h1>장부의 파생상품 금액과 계산값 비교</h1>
+    <p>회사 이름을 넣으면 CB·BW·EB 파생상품의 공정가치를 공시와 주가로 계산해 <b>재무상태표 금액 옆에</b> 놓습니다. 행을 누르면 회차별 계산과 차이 이유가 나옵니다.</p>
+    <div class="heroart" aria-hidden="true"><i class="main"></i><i class="inset"></i></div>
   </section>
   <div class="card">
     <div class="bkform">
@@ -193,10 +196,10 @@
 
 <main id="screenTab" class="hidden">
   <section class="hero">
-    <div class="eyebrow">발행 조건 순위 — CB · BW · EB · RCPS</div>
-    <h1>최근 발행된 회차의 이론가치를 계산해 순위로</h1>
-    <p>정한 기간에 발행을 공시한 상장사의 회차를 모두 계산합니다. <b>발행시점 이론가치</b>가 100보다 크면, 투자자가 100원을 내고 100원보다 비싼 것을 받았다는 뜻입니다.
-      <b>내재 스프레드</b>는 발행가와 이론가치를 같게 만드는 신용 금리(Rd − Rf)입니다. 행을 누르면 회차 리뷰에서 그 회차를 엽니다.</p>
+    <div class="eyebrow">시장 비교 · CB·BW·EB·RCPS</div>
+    <h1>최근 발행 회차의 이론가치 순위</h1>
+    <p>정한 기간에 발행을 공시한 상장사 회차를 모두 계산합니다. <b>발행시점 이론가치</b>가 100보다 크면 투자자가 낸 돈보다 가치 있는 증권을 받았다는 뜻이고, <b>내재 스프레드</b>는 발행가와 이론가치를 같게 만드는 신용 금리(Rd − Rf)입니다. 행을 누르면 회차 리뷰에서 그 회차를 엽니다.</p>
+    <div class="heroart" aria-hidden="true"><i class="main"></i><i class="inset"></i></div>
   </section>
   <div class="card">
     <div class="cardhead"><span class="kicker">조건</span>스크리닝 조건</div>
@@ -238,11 +241,10 @@
 
 <main id="listTab" class="hidden">
   <section class="hero">
-    <div class="eyebrow">상장 유지 점검 — 코스닥 · 감사 계획용</div>
-    <h1>관리종목·퇴출 요건까지 얼마나 남았는지</h1>
-    <p>회사 이름만 넣으면 됩니다. 거래소 공시와 정기보고서, 주가로 <b>관리종목 지정·상장폐지 요건 9가지</b>를 따져 지금 숫자와 기준, 남은 여유를 보여 줍니다.
-      기준 근처에 있는 회사는 숫자를 맞추려는 유인이 커지므로 부정위험·계속기업 평가의 출발점으로 쓸 수 있습니다. 행을 누르면 요건별 근거가 펼쳐집니다.
-      요건마다의 기준은 아래 표에 있습니다.</p>
+    <div class="eyebrow">감사 계획 · 코스닥</div>
+    <h1>관리종목·상장폐지 요건까지 남은 여유</h1>
+    <p>회사 이름을 넣으면 거래소 공시, 정기보고서, 주가로 <b>관리종목 지정·상장폐지 요건 9가지</b>를 따져 지금 숫자와 기준을 나란히 보여 줍니다. 기준에 가까운 회사는 부정위험과 계속기업 검토에서 먼저 볼 곳입니다. 요건별 기준은 아래 표에 있습니다.</p>
+    <div class="heroart" aria-hidden="true"><i class="main"></i><i class="inset"></i></div>
   </section>
   <div class="card">
     <div class="bkform">
@@ -265,11 +267,10 @@
 
 <main id="fundTab" class="hidden">
   <section class="hero">
-    <div class="eyebrow">자금 흐름 추적 — 조달한 돈의 행방 · 감사 계획용</div>
-    <h1>조달한 돈을 어디에 쓴다고 했고, 그 뒤 어디로 나갔는지</h1>
-    <p>회사 이름만 넣으면 됩니다. 최근 3년의 <b>전환사채·신주인수권부사채·교환사채·유상증자</b>를 찾아, 공시 때 밝힌 목적 → 회사가 정기보고서에 적은 실제 사용
-      → 그 뒤에 나온 출자·대여·자산 취득 공시를 시간 순서로 나란히 놓습니다. 계획과 다른 사용, 목적에 없던 출자, 최대주주 쪽으로 간 대여처럼
-      감사에서 확인할 자리를 짚어 줍니다. 행을 누르면 조달마다의 흐름이 펼쳐집니다.</p>
+    <div class="eyebrow">감사 계획</div>
+    <h1>조달한 자금의 사용처 추적</h1>
+    <p>회사 이름을 넣으면 최근 3년의 <b>CB·BW·EB와 유상증자</b>마다 공시한 목적, 정기보고서에 적은 실제 사용, 그 뒤의 출자·대여·자산 취득 공시를 시간 순서로 놓습니다. 계획과 다른 사용이나 최대주주 쪽 대여처럼 확인할 곳을 표시합니다.</p>
+    <div class="heroart" aria-hidden="true"><i class="main"></i><i class="inset"></i></div>
   </section>
   <div class="card">
     <div class="bkform">
@@ -290,11 +291,10 @@
 
 <main id="repayTab" class="hidden">
   <section class="hero">
-    <div class="eyebrow">12개월 상환 부담 — 조기상환·만기와 현금 · 감사 계획용</div>
-    <h1>12개월 안에 갚으라는 요구를 얼마나 받을 수 있고, 현금으로 감당되는지</h1>
-    <p>회사 이름만 넣으면 됩니다. 남아 있는 <b>전환사채·신주인수권부사채·교환사채</b>마다 사채권자가 상환을 요구할 수 있는 가장 이른 날(조기상환일·만기)과 상환금액을 찾아
-      12개월 안에 몰린 금액을 더하고, 가장 최근 재무상태표의 현금성 자산과 견줍니다. 주가가 전환가보다 낮아 상환을 요구하는 쪽이 유리한 회차는 따로 셉니다.
-      재무상태표의 유동·비유동 분류가 발행조건과 맞는지도 같이 봅니다. 계속기업 평가와 유동성 분류 검토의 출발점으로 쓰는 화면입니다. 행을 누르면 회차별 근거가 펼쳐집니다.</p>
+    <div class="eyebrow">감사 계획</div>
+    <h1>12개월 안 사채 상환 요구액과 현금</h1>
+    <p>회사 이름을 넣으면 남은 <b>CB·BW·EB</b>마다 상환을 요구받을 수 있는 가장 이른 날과 금액을 찾아, 12개월 안에 몰린 금액을 현금성 자산과 비교합니다. 주가가 전환가보다 낮은 회차는 따로 세고, 재무상태표의 유동·비유동 분류가 발행조건과 맞는지도 봅니다.</p>
+    <div class="heroart" aria-hidden="true"><i class="main"></i><i class="inset"></i></div>
   </section>
   <div class="card">
     <div class="bkform">
@@ -317,11 +317,10 @@
 </main>
 <main id="onboardTab" class="hidden">
   <section class="hero">
-    <div class="eyebrow">처음 맡는 회사 요약 — 공시로 보는 첫 화면 · 감사 계획용</div>
-    <h1>처음 맡는 회사에서 계획 단계에 먼저 알아야 할 것</h1>
-    <p>회사 이름만 넣으면 됩니다. 가장 최근 사업보고서와 최근 3년 공시에서 <b>감사인·감사의견, 내부회계관리제도, 감사보수·감사시간, 다시 낸 보고서, 지배구조 변동, 사건·제재,
-      3개 사업연도 숫자, 메자닌·자금·상장 유지</b> 여덟 묶음을 모아 한 화면에 놓고, 먼저 볼 자리를 빨강·노랑으로 짚어 줍니다.
-      지정감사처럼 전기 조서 없이 시작하는 회사에서 계획 단계의 출발점으로 쓰는 화면입니다. 행을 누르면 묶음별 내용과 근거가 펼쳐집니다.</p>
+    <div class="eyebrow">감사 계획 · 첫해 감사</div>
+    <h1>처음 맡는 회사 요약</h1>
+    <p>회사 이름을 넣으면 최근 사업보고서와 3년 공시에서 <b>감사의견, 내부회계, 감사보수·시간, 다시 낸 보고서, 지배구조 변동, 사건·제재, 3개년 숫자, 메자닌·자금·상장 유지</b>를 모아 보여 줍니다. 먼저 볼 항목은 빨강과 노랑으로 표시합니다.</p>
+    <div class="heroart" aria-hidden="true"><i class="main"></i><i class="inset"></i></div>
   </section>
   <div class="card">
     <div class="bkform">
@@ -344,11 +343,10 @@
 </main>
 <main id="pasteTab" class="hidden">
   <section class="hero">
-    <div class="eyebrow">Temp 행 붙여넣기 — 빠른 평가 · 리뷰 표</div>
-    <h1>Temp DW 행을 붙여 넣으면 리뷰 표가 바로 나옵니다</h1>
-    <p>Temp 엑셀 <b>DW 시트의 한 행</b>을 복사해 아래 상자에 붙여 넣으세요. 그 행에 든 값만으로 전체가치·일반사채·Put·전환권·Call을 계산하고,
-      리뷰보고서에 넣는 표 두 가지(<b>① Put·전환권 따로</b>, <b>② Put+전환권 합침</b>)를 Temp Input 시트와 같은 칸 수식으로 만듭니다.
-      행에 Temp가 저장해 둔 결과(U~Y열)가 있으면 나란히 놓고 차이를 보여 줍니다. 결과는 참고 추정치이며 확정은 Temp에서 합니다.</p>
+    <div class="eyebrow">평가 리뷰 · Temp</div>
+    <h1>Temp 행으로 리뷰 표 만들기</h1>
+    <p>Temp 엑셀 <b>DW 시트의 한 행</b>을 붙여 넣으면 전체가치, 일반사채, Put, 전환권, Call을 계산해 리뷰보고서용 표 두 가지를 Temp Input 시트와 같은 수식으로 만듭니다. Temp에 저장된 결과(U~Y열)가 있으면 차이를 함께 보여 주며, 확정 값은 Temp에서 냅니다.</p>
+    <div class="heroart" aria-hidden="true"><i class="main"></i><i class="inset"></i></div>
   </section>
   <div class="card">
     <div class="cardhead"><span class="kicker">1</span> Temp DW 행 붙여넣기</div>
@@ -375,6 +373,13 @@
     <div id="ptDeals"></div>
   </div>
 </main>
+<footer class="foot">
+  <div class="in">
+    <div><b>복합금융상품 리뷰</b><p>DART 공시로 평가 리뷰와 감사 계획을 돕는 화면</p></div>
+    <div><p>공개 자료로 계산한 점검용 추정치이며, 평가 의견이나 투자 판단 자료가 아닙니다.</p>
+      <p>자료 출처는 탭마다 결과 아래 설명에 적었습니다 · 머리 사진 Unsplash</p></div>
+  </div>
+</footer>
 <aside id="evPane" class="evpane hidden" aria-label="근거 원문">
   <div class="cardhead"><span class="kicker">원문</span><span id="evTitle"></span>
     <a id="evLink" target="_blank" rel="noopener" class="link">DART에서 열기 ↗</a><button id="evClose" class="mini" title="원문 창 닫기 (Esc)">닫기</button></div>
@@ -382,8 +387,8 @@
   <iframe id="evDoc" sandbox="allow-same-origin" title="근거 공시 원문"></iframe>
 </aside>
 <div id="toast" class="toast hidden"></div>
-<script src="js/config.js?v=202612081107"></script>
-<script src="js/web.js?v=202612081107"></script>
-<script src="js/app.js?v=202612081107"></script>
+<script src="js/config.js?v=202612081406"></script>
+<script src="js/web.js?v=202612081406"></script>
+<script src="js/app.js?v=202612081406"></script>
 </body>
 </html>

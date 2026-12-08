@@ -393,7 +393,8 @@ function evWrap(doc, ix, a, b, cls) {  // a~b를 <mark>로 감싼다 (여러 칸
 async function evOpen(ev, say, key) {
   const pane = $('#evPane'), note = $('#evNote'), my = ++evp.seq;
   evp.on = key || null;
-  pane.style.top = Math.round($('#tabs').getBoundingClientRect().bottom) + 'px';
+  const tb = $('#tabs').getBoundingClientRect();                       // 왼쪽 세로 메뉴일 때는 창 맨 위부터
+  pane.style.top = (tb.height > tb.width ? 0 : Math.round(tb.bottom)) + 'px';
   pane.classList.remove('hidden'); document.body.classList.add('evopen');
   $('#evTitle').textContent = ev.t || ev.rc; $('#evTitle').title = ev.t || '';
   $('#evLink').href = DART_VIEW + ev.rc;
