@@ -188,7 +188,7 @@ table.bktable td.good { color: var(--good); } table.bktable td.warn { color: var
 .bkpill.good { background: var(--good-bg); color: var(--good); } .bkpill.warn { background: var(--warn-bg); color: var(--warn); } .bkpill.bad { background: var(--bad-bg); color: var(--bad); }
 table.bktable > tbody > tr.bkdetail > td { text-align: left; white-space: normal; font-family: var(--sans); background: var(--bg); padding: 14px 18px; }
 /* 표가 옆으로 넘치는 좁은 화면에서도 펼친 상세는 보이는 너비 안에서 줄을 바꾼다 (표를 옆으로 밀어도 제자리) */
-#bkResult > .scroll, #lsResult > .scroll, #fdResult > .scroll, #rpResult > .scroll, #obResult > .scroll { container-type: inline-size; }
+#bkResult > .scroll, #lsResult > .scroll, #fdResult > .scroll, #rpResult > .scroll, #obResult > .scroll, #ssResult > .scroll { container-type: inline-size; }
 tr.bkdetail > td > .bkdin { position: sticky; left: 18px; max-width: calc(100cqw - 36px); }
 .bksay { font-size: 15px; color: var(--ink); margin: 0 0 10px; }
 table.bkser td { white-space: nowrap; cursor: default; } table.bkser td.l { white-space: normal; min-width: 120px; } table.bkser tr.off td { color: var(--muted); }
@@ -198,9 +198,9 @@ button.mini { padding: 1px 8px; font-size: 11px; border-radius: 6px; }
 /* 상장 유지 점검 */
 .bkpill.line { background: transparent; box-shadow: inset 0 0 0 1.5px var(--bad); }
 table.bktable td.lshot { white-space: normal; min-width: 200px; } .lshot > span { display: inline-block; margin: 0 14px 5px 0; font-family: var(--sans); }
-#lsTable > tbody > tr > td, #fdTable > tbody > tr > td, #rpTable > tbody > tr > td, #obTable > tbody > tr > td { white-space: normal; }
-#lsTable > tbody > tr.bkrow > td:first-child, #fdTable > tbody > tr.bkrow > td:first-child, #rpTable > tbody > tr.bkrow > td:first-child, #obTable > tbody > tr.bkrow > td:first-child { min-width: 150px; }
-#lsTable > tbody > tr.bkrow > td:nth-child(2), #fdTable > tbody > tr.bkrow > td:nth-child(2), #rpTable > tbody > tr.bkrow > td:nth-child(2), #obTable > tbody > tr.bkrow > td:nth-child(2) { min-width: 120px; }
+#lsTable > tbody > tr > td, #fdTable > tbody > tr > td, #rpTable > tbody > tr > td, #obTable > tbody > tr > td, #ssTable > tbody > tr > td { white-space: normal; }
+#lsTable > tbody > tr.bkrow > td:first-child, #fdTable > tbody > tr.bkrow > td:first-child, #rpTable > tbody > tr.bkrow > td:first-child, #obTable > tbody > tr.bkrow > td:first-child, #ssTable > tbody > tr.bkrow > td:first-child { min-width: 150px; }
+#lsTable > tbody > tr.bkrow > td:nth-child(2), #fdTable > tbody > tr.bkrow > td:nth-child(2), #rpTable > tbody > tr.bkrow > td:nth-child(2), #obTable > tbody > tr.bkrow > td:nth-child(2), #ssTable > tbody > tr.bkrow > td:nth-child(2) { min-width: 120px; }
 table.lsrows th { position: static; } table.lsrows td { vertical-align: top; font: 13px var(--sans); white-space: normal; } table.lsrows tr:hover td { background: transparent; cursor: default; }
 table.lsrows tr.lsrow td { border-bottom: 0; padding-top: 10px; } table.lsrows tr.lsrow td:first-child { min-width: 96px; } table.lsrows tr.lsrow td:nth-child(2) { white-space: nowrap; }
 .bkdetail table.lsrows { max-width: 980px; } @media (min-width: 1000px) { #lsTable > tbody > tr.bkrow > td:first-child { min-width: 300px; } }
@@ -262,6 +262,23 @@ ul.fdsig .obwhere { color: var(--muted); font-size: 12px; margin-right: 6px; whi
 .objump > div { margin: 7px 0; font-size: 13px; line-height: 1.7; } .objump button.mini { margin-right: 8px; padding: 3px 10px; font-size: 12px; } .objump .link { margin-left: 6px; white-space: nowrap; }
 .objumpin { margin: 6px 0 10px; padding-left: 10px; border-left: 2px solid var(--line, #ddd); } .objump ul.fdsig { margin: 4px 0; }
 .obbasis { font-size: 11.5px; margin: 6px 0 0; }
+/* 후속사건 점검 — 날짜순 표 한 줄에 한 공시. 감사보고서 제출 공시일에 선. 볼 곳(기준서 문단)은 작은 글로 줄을 바꾼다 */
+table.ssrows tr.lsrow td { border-bottom: 1px solid var(--line); padding-bottom: 9px; }
+table.ssrows tr.lsrow td:first-child { min-width: 84px; white-space: nowrap; }
+table.ssrows td.l small { max-width: 420px; }
+table.ssrows tr.lsrow td:nth-child(4) { white-space: nowrap; text-align: right; min-width: 96px; } table.ssrows th:nth-child(4) { text-align: right; }
+table.ssrows td.see { font-size: 12px; line-height: 1.5; color: var(--text); min-width: 150px; max-width: 300px; }
+table.ssrows small.ssnote { color: var(--warn); }
+table.ssrows tr.ssline td { border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink); background: var(--surface-2); color: var(--ink); font-weight: 600; padding: 7px 6px; }
+.ssnew { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--ink); border-radius: 99px; font: 700 10.5px var(--sans); color: var(--ink); vertical-align: 1px; }
+/* 좁은 칸(700px 안팎 창 · 근거 창을 연 때): 날짜·종류·금액 밑줄이 줄을 바꿔 상세 표가 옆으로 넘치지 않게 */
+@container (max-width: 720px) {
+  table.ssrows tr.lsrow td:nth-child(2), table.ssrows tr.lsrow td:nth-child(4) { white-space: normal; }
+  table.ssrows .ssnew { display: table; margin: 3px 0 0; }           /* 날짜는 한 줄 그대로, '새로'만 아래로 */
+  table.ssrows td.l { min-width: 96px; }
+  table.ssrows tr.lsrow td:nth-child(4) { min-width: 88px; }
+  table.ssrows td.see { min-width: 110px; }
+}
 .scroll { overflow-x: auto; }
 /* 근거 원문 창 — 상장 유지 점검·자금 흐름 추적이 같이 쓴다. 넓은 화면은 오른쪽에, 좁은 화면은 아래에 붙는다 */
 .evpane { position: fixed; top: 107px; right: 0; bottom: 0; width: min(46vw, 760px); z-index: 8; display: flex; flex-direction: column;
@@ -272,14 +289,14 @@ ul.fdsig .obwhere { color: var(--muted); font-size: 12px; margin-right: 6px; whi
 .evpane .evbox { max-height: 24vh; overflow: auto; }
 .evpane .evbox .q { display: inline-block; margin: 2px 6px 0 0; font-family: var(--sans); }
 #evDoc { flex: 1; min-height: 0; width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-body.evopen #listTab, body.evopen #fundTab, body.evopen #repayTab, body.evopen #onboardTab { margin-right: min(46vw, 760px); }
+body.evopen #listTab, body.evopen #fundTab, body.evopen #repayTab, body.evopen #onboardTab, body.evopen #subseqTab { margin-right: min(46vw, 760px); }
 li.evline { cursor: pointer; border-radius: 6px; } li.evline:hover { background: var(--surface-2); } li.evline.on { background: #FFF8D6; box-shadow: 0 0 0 1px #F5D76E; }
 li.evline .evbtn { margin-left: 6px; vertical-align: 1px; }
 li.evline, a.evdoc { scroll-margin: 124px 0 24px; }
 a.evdoc { cursor: pointer; } a.evdoc.on { background: #FFF8D6; box-shadow: 0 0 0 1px #F5D76E; border-radius: 4px; }
 @media (max-width: 1000px) {
   .evpane { top: auto !important; left: 0; width: auto; height: 62vh; border-left: 0; border-top: 1px solid var(--line-2); box-shadow: 0 -10px 26px rgba(21, 35, 59, .14); }
-  body.evopen #listTab, body.evopen #fundTab, body.evopen #repayTab, body.evopen #onboardTab { margin-right: auto; padding-bottom: 64vh; }
+  body.evopen #listTab, body.evopen #fundTab, body.evopen #repayTab, body.evopen #onboardTab, body.evopen #subseqTab { margin-right: auto; padding-bottom: 64vh; }
   .evpane .evbox { max-height: 15vh; }
 }
 
@@ -392,6 +409,8 @@ main:not([id]) .heroart .inset { background-image: url("bg/review-inset.jpg"); }
 #onboardTab .heroart .inset { background-image: url("bg/onboard-inset.jpg"); }
 #pasteTab .heroart .main { background-image: url("bg/paste-main.jpg"); }
 #pasteTab .heroart .inset { background-image: url("bg/paste-inset.jpg"); }
+#subseqTab .heroart .main { background-image: url("bg/listing-main.jpg"); }      /* 새로 받지 않고 있는 사진을 새로 짝지음 */
+#subseqTab .heroart .inset { background-image: url("bg/repay-inset.jpg"); }
 /* ① 회차 리뷰에서 회차 목록이 뜨면 사진은 비켜 주고 목록이 넓게 쓴다 */
 .hero:has(> .issues:not(:empty)) { min-height: 0; }
 .hero:has(> .issues:not(:empty)) > .heroart { display: none; }

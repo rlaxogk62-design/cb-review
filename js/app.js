@@ -287,7 +287,7 @@ function showTab(name) {
   document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   const bar = $('#tabs'), on = bar.querySelector('.tab.on');             // 창이 좁아 탭 줄이 넘치면 고른 탭이 보이게 줄 안에서만 옆으로 민다 (넘치지 않으면 그대로)
   if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft += on.getBoundingClientRect().left - bar.getBoundingClientRect().left - (bar.clientWidth - on.offsetWidth) / 2;
-  document.querySelector('main:not(#screenTab):not(#bookTab):not(#listTab):not(#fundTab):not(#repayTab):not(#onboardTab):not(#pasteTab)').classList.toggle('hidden', name !== 'review');
+  document.querySelector('main:not(#screenTab):not(#bookTab):not(#listTab):not(#fundTab):not(#repayTab):not(#onboardTab):not(#pasteTab):not(#subseqTab)').classList.toggle('hidden', name !== 'review');
   $('#screenTab').classList.toggle('hidden', name !== 'screen');
   $('#bookTab').classList.toggle('hidden', name !== 'book');
   $('#listTab').classList.toggle('hidden', name !== 'listing');
@@ -295,15 +295,16 @@ function showTab(name) {
   $('#repayTab').classList.toggle('hidden', name !== 'repay');
   $('#onboardTab').classList.toggle('hidden', name !== 'onboard');
   $('#pasteTab').classList.toggle('hidden', name !== 'paste');
+  $('#subseqTab').classList.toggle('hidden', name !== 'subseq');
   evClose();
   if (name !== 'review') {
     if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
-    ({ screen: scInit, book: bkInit, listing: lsInit, funds: fdInit, repay: rpInit, onboard: obInit, paste: ptInit })[name]();
+    ({ screen: scInit, book: bkInit, listing: lsInit, funds: fdInit, repay: rpInit, onboard: obInit, paste: ptInit, subseq: ssInit })[name]();
   } else if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   window.scrollTo(0, 0);
 }
 
-/* ------------------------------------------------------------ 근거 원문 창 (상장 유지 점검·자금 흐름 추적·12개월 상환 부담·처음 맡는 회사 요약 공용)
+/* ------------------------------------------------------------ 근거 원문 창 (상장 유지 점검·자금 흐름 추적·12개월 상환 부담·처음 맡는 회사 요약·후속사건 점검 공용)
    근거 = { rc: 접수번호, t: 공시 제목, marks: [{ label, texts, sec }] } — 원문을 띄우고 marks 자리마다 형광펜을 칠한다.
    label = 항목 이름(여럿이면 어느 것이든), texts = 값 글자 후보(앞에서부터), sec = 이 제목 뒤에서만 찾는다 (배열이면 차례로 지나간 뒤). */
 const evp = { rc: null, seq: 0, on: null };
@@ -2491,6 +2492,145 @@ async function ptCalc(i, btn) {
     await saveFile(r, '계산과정.xlsx');
   } catch (e) { toast(e.message, true, 8000); }
   btn.disabled = false; btn.textContent = label;
+}
+
+/* ------------------------------------------------------------ ⑨ 후속사건 점검: 보고기간말 뒤 공시 → 묶음·주요 금액·K-IFRS 제1010호 문단 */
+const ss = { list: [], evs: [], running: false, stop: false, ready: false };
+const SS_PILL = { bad: 'bad', warn: 'warn' };          // 색은 묶음만 뜻한다 (그 밖은 회색)
+const ssPill = (tone, text) => `<span class="bkpill ${SS_PILL[tone] || ''}">${esc(text)}</span>`;
+const ssEmpty = (r) => (r.blank ? `${r.blank} 칸이 '-'` : r.missing ? '금액을 읽지 못함' : r.no_field ? '청구금액 칸 없음' : r.skipped ? '원문을 읽지 않음 (한도)' : r.failed ? '원문을 받지 못함' : '');
+function ssInit() {
+  if (ss.ready) return;
+  ss.ready = true;
+  $('#ssStart').onclick = ssRun;
+  $('#ssStop').onclick = () => { ss.stop = true; $('#ssProg').textContent += ' — 중지하는 중…'; };
+  $('#ssCsv').onclick = ssCsv;
+  $('#ssNames').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ssRun(); } });
+  $('#ssTable').addEventListener('click', (e) => {
+    if (evClick(ss.evs, e)) return;
+    const tr = e.target.closest('tr[data-i]');
+    if (tr && !e.target.closest('a')) { const z = ss.list[+tr.dataset.i]; z.open = !z.open; ssRender(); }
+  });
+}
+async function ssRun() {
+  if (ss.running) return;
+  const names = [...new Set($('#ssNames').value.split(/[,\n]/).map((s) => s.trim()).filter(Boolean))];
+  if (!names.length) { toast('회사 이름을 넣어 주세요.', true); return; }
+  if (names.length > 10) { toast('공시 원문을 여러 건 읽기 때문에 한 번에 10곳까지만 됩니다 (DART 하루 조회 한도).', true, 6000); return; }
+  const end = $('#ssEnd').value, until = $('#ssUntil').value;
+  if (end && until && until <= end) { toast('끝 날은 보고기간말보다 뒤여야 합니다.', true); return; }
+  ss.running = true; ss.stop = false;
+  ss.list = names.map((name) => ({ name, open: names.length === 1 }));
+  $('#ssStart').disabled = true; $('#ssStop').disabled = false; $('#ssResult').classList.remove('hidden');
+  const t0 = Date.now();
+  let done = 0;
+  const prog = () => { $('#ssProg').textContent = `${done}/${names.length}곳 · ${Math.round((Date.now() - t0) / 1000)}초`; };
+  ssRender(); prog();
+  for (const z of ss.list) {
+    if (ss.stop) break;
+    z.state = '공시 목록과 원문을 읽는 중… (회사마다 5~40초)'; ssRender();
+    try {
+      const c = await bkFind(z.name);
+      if (!c) throw new Error('회사를 찾지 못했습니다.');
+      const qs = new URLSearchParams({ corp_code: c.corp_code });
+      if (end) qs.set('end', end);
+      if (until) qs.set('until', until);
+      z.o = await api('/api/subseq?' + qs);
+      ssSeen(z);
+      z.state = '';
+    } catch (e) { z.state = '못함: ' + e.message; }
+    done += 1; prog(); ssRender();
+  }
+  $('#ssProg').textContent += ss.stop ? ' — 중지됨' : ' — 완료';
+  ss.running = false;
+  $('#ssStart').disabled = false; $('#ssStop').disabled = true;
+}
+function ssSeen(z) {                  // 지난번 점검 때의 공시(접수번호)와 견줘 '새로'를 단다 — 이 PC 브라우저에만 남는다
+  const o = z.o, key = `subseq.seen.${o.corp.corp_code}.${o.end}`;
+  let before = null;
+  try { before = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { before = null; }
+  const seen = new Set((before && before.rcs) || []);
+  o.rows.forEach((r) => { r.isNew = !!before && !seen.has(r.rc); });
+  z.newN = o.rows.filter((r) => r.isNew).length;
+  z.last = before ? before.at : null;
+  const now = new Date(), p2 = (n) => String(n).padStart(2, '0');
+  const at = `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())} ${p2(now.getHours())}:${p2(now.getMinutes())}`;
+  try { localStorage.setItem(key, JSON.stringify({ at, rcs: o.rows.map((r) => r.rc) })); } catch (e) { /* 기억하지 못해도 결과는 보인다 */ }
+}
+function ssRow(r, E) {
+  const tags = [r.sub ? '종속회사' : '', r.fixes ? `정정 ${r.fixes}번 반영` : (r.fixed ? '정정 공시' : ''), r.withdrawn ? '철회' : ''].filter(Boolean);
+  const say = r.amt_raw ? `${r.kind} ${r.amt_label} ${r.amt_raw}원` : r.kind;
+  const title = r.ev ? evA(E, { t: r.title, rc: r.ev.rc, marks: r.ev.marks, say }, r.ev.t) : esc(r.title);
+  const amt = r.amount != null
+    ? `${fdEok(r.amount)} ${evA(E, { t: '근거', rc: r.ev.rc, marks: r.ev.marks, say }, r.ev.t)}<small>${esc(r.amt_label || '')} ${esc(r.amt_raw || '')}원</small>`
+      + (r.ratio != null ? `<small>${esc(r.ratio_label)} ${esc(r.ratio_raw)}%</small>` : '')
+    : `<span class="muted">${esc(ssEmpty(r) || '-')}</span>`;
+  return `<tr class="lsrow"><td class="l">${esc(r.date)}${r.isNew ? '<span class="ssnew">새로</span>' : ''}</td>
+    <td class="l">${ssPill(r.tone, r.gname)}<small>${esc(r.kind)}</small></td>
+    <td class="l">${title}${tags.length ? `<small>${esc(tags.join(' · '))}</small>` : ''}${r.detail.map(([k, v]) => `<small>${esc(k)}: ${esc(v)}</small>`).join('')}${r.note ? `<small class="ssnote">${esc(r.note)}</small>` : ''}</td>
+    <td>${amt}</td>
+    <td class="l see">${esc(r.see)}</td></tr>`;
+}
+function ssDetail(z) {
+  const o = z.o, E = ss.evs, all = o.rows.length + o.other.length + (o.audit ? 1 : 0);
+  const say = `${esc(o.how)} ${esc(o.end)}의 다음 날부터 ${esc(o.until)}까지 공시 <b>${all}건</b> 가운데 <b>${o.rows.length}건</b>을 묶음으로 나눴습니다.`
+    + (o.audit ? ` 감사보고서 제출 공시는 <b>${esc(o.audit.date)}</b>입니다.` : ' 기간 안에 이 회사의 감사보고서 제출 공시는 없습니다.');
+  const line = o.audit ? `<tr class="ssline"><td colspan="5" class="l">${esc(o.audit.date)} ${evA(E, { t: '감사보고서 제출', rc: o.audit.rc }, o.audit.t)}
+    — 이 선 아래는 그 해 감사의 후속사건 기간이 끝난 뒤입니다 (선은 공시일이라 감사보고서일·재무제표 발행승인일과 며칠 다를 수 있음)</td></tr>` : '';
+  let drawn = !line;
+  const rows = o.rows.map((r) => {
+    const pre = !drawn && r.after ? line : '';
+    if (pre) drawn = true;
+    return pre + ssRow(r, E);
+  }).join('') + (drawn ? '' : line);
+  return `<p class="bksay">${say}</p>
+    ${o.notes.length ? `<ul class="lswhy">${o.notes.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}
+    ${o.rows.length ? `<div class="scroll"><table class="sctable bkser lsrows ssrows"><tr><th class="l">공시일</th><th class="l">묶음</th><th class="l">공시 제목</th><th>주요 금액</th>
+      <th class="l">볼 곳 (K-IFRS 제1010호)</th></tr>${rows}</table></div>` : '<p class="muted">묶음에 드는 공시를 찾지 못했습니다.</p>'}
+    ${o.other.length ? `<details><summary>그 밖의 공시 ${o.other.length}건 (정기보고서·주총·지분 보고 등)</summary>
+      <ul class="lswhy">${o.other.map((x) => `<li>${esc(x.date)} ${evA(E, { t: x.title, rc: x.rc })}</li>`).join('')}</ul></details>` : ''}
+    <p class="muted">공시 제목이나 '근거'를 누르면 원문 창이 열리고 읽은 금액에 형광펜이 칠해집니다. 수정할 사건인지 공시할 사건인지는 정하지 않습니다. ${esc(o.basis)}</p>`;
+}
+function ssRender() {
+  ss.evs = [];
+  $('#ssTable').innerHTML = '<tr><th class="l">회사</th><th class="l">기간</th><th class="l">묶음별 건수</th><th>새로</th></tr>'
+    + ss.list.map((z, i) => {
+      if (!z.o) return `<tr><td class="l">${esc(z.name)}</td><td colspan="3" class="l muted">${esc(z.state || '기다리는 중')}</td></tr>`;
+      const o = z.o;
+      const chips = o.groups.filter((g) => o.counts[g.g]).map((g) => `<span>${ssPill(g.tone, `${g.name} ${o.counts[g.g]}`)}</span>`).join('');
+      return `<tr data-i="${i}" class="bkrow"><td class="l">${z.open ? '▾' : '▸'} <b>${esc(o.corp.corp_name)}</b><small>${esc(o.corp.stock_code || '')}</small></td>
+        <td class="l">${esc(o.start)} ~ ${esc(o.until)}<small>보고기간말 ${esc(o.end)}${o.audit ? ` · 감사보고서 제출 ${esc(o.audit.date)}` : ''}</small></td>
+        <td class="l lshot">${chips || '<span class="muted">묶음에 드는 공시 없음</span>'}</td>
+        <td>${z.last ? `${z.newN}건` : '-'}<small>${z.last ? `지난 점검(${esc(z.last)}) 뒤` : '처음 점검'}</small></td></tr>`
+        + (z.open ? `<tr class="bkdetail"><td colspan="4"><div class="bkdin">${ssDetail(z)}</div></td></tr>` : '');
+    }).join('');
+}
+function ssCsv() {
+  const ok = ss.list.filter((z) => z.o);
+  if (!ok.length) { toast('저장할 결과가 없습니다.', true); return; }
+  const q = (x) => `"${String(x == null ? '' : x).replace(/"/g, '""')}"`;
+  const H = ['회사', '종목코드', '점검일', '보고기간말', '기간 시작', '기간 끝', '감사보고서 제출 공시일', '구분', '공시일', '묶음', '종류', '공시 제목', '종속회사',
+    '정정 반영(번)', '철회', '감사보고서 제출 뒤', '새로', '금액(원)', '금액 칸', '비율(%)', '비율 칸', '설명', '볼 곳 (K-IFRS 제1010호)', '메모', '근거 공시 (DART 접수번호)'];
+  const lines = [H.map(q).join(',')];
+  ok.forEach((z) => {
+    const o = z.o;
+    const head = { 회사: o.corp.corp_name, 종목코드: o.corp.stock_code, 점검일: o.asof, 보고기간말: o.end, '기간 시작': o.start, '기간 끝': o.until,
+      '감사보고서 제출 공시일': o.audit ? o.audit.date : '' };
+    const put = (x) => lines.push(H.map((h) => q({ ...head, ...x }[h])).join(','));
+    o.rows.forEach((r) => put({ 구분: '묶음', 공시일: r.date, 묶음: r.gname, 종류: r.kind, '공시 제목': r.title, 종속회사: r.sub ? '예' : '', '정정 반영(번)': r.fixes || '',
+      철회: r.withdrawn ? '예' : '', '감사보고서 제출 뒤': r.after ? '예' : '', 새로: r.isNew ? '예' : '', '금액(원)': r.amount != null ? Math.round(r.amount) : ssEmpty(r),
+      '금액 칸': r.amt_label, '비율(%)': r.ratio_raw, '비율 칸': r.ratio_label, 설명: r.detail.map(([k, v]) => `${k}: ${v}`).join(' / '), '볼 곳 (K-IFRS 제1010호)': r.see,
+      메모: r.note, '근거 공시 (DART 접수번호)': r.rc }));
+    if (o.audit) put({ 구분: '감사보고서 제출', 공시일: o.audit.date, '공시 제목': o.audit.t, '근거 공시 (DART 접수번호)': o.audit.rc });
+    o.other.forEach((x) => put({ 구분: '그 밖의 공시', 공시일: x.date, '공시 제목': x.title, '근거 공시 (DART 접수번호)': x.rc }));
+    o.notes.forEach((s) => put({ 구분: '자료 메모', 메모: s }));
+    put({ 구분: '근거 자료', '공시 제목': 'DART 공시 목록과 원문', 메모: `${o.basis} 수정할 사건인지 공시할 사건인지는 정하지 않았습니다.` });
+  });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = `후속사건점검_${ok[0].o.asof}.csv`;               // 맨 앞 ﻿는 엑셀이 한글을 알아보게 하는 표시(BOM)
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
 /* ------------------------------------------------------------ 계약서 대조 (이 PC에서만 — 웹 사이트에서는 카드를 떼어 낸다)

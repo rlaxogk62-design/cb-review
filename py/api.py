@@ -23,6 +23,7 @@ import pasterow
 import pubrate
 import repay
 import screen
+import subseq
 
 try:
     import ras
@@ -708,6 +709,8 @@ def route(method, path, query="", body=None):
             return 200, repay.check(q["corp_code"]), JSON, None
         if path == "/api/onboard":
             return 200, onboard.check(q["corp_code"]), JSON, None
+        if path == "/api/subseq":
+            return 200, subseq.check(q["corp_code"], q.get("end"), q.get("until")), JSON, None
     if method == "POST":
         st = json.loads(body or "{}")
         if path == "/api/bookcheck":
