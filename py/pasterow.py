@@ -218,6 +218,26 @@ class Row:
     def date(self, col):
         return self._read(col, date, "d")
 
+    def freq(self, col):
+        """연 횟수 칸 — 주기는 정수 개월이다. 보이는 글자만 받았으면(1.7) 반올림해 그 글자가 되는 정수 개월을 찾아 12/개월로 읽는다.
+        (칸 실제 값은 12/7인데 화면에는 1.7로 보인다 — 1.7을 그대로 쓰면 주기가 7.06개월이 된다.) 맞는 개월이 하나가 아니면 그대로 둔다."""
+        v = self.num(col)
+        if not v or v <= 0 or self.exact(col):
+            return v
+        m0 = 12.0 / v
+        if abs(m0 - round(m0)) < 1e-3:
+            return v
+        s = re.sub(r"[,\s]", "", self.raw(col)[0])
+        d = len(s.split(".")[1]) if "." in s else 0
+        fit = [m for m in range(1, 121) if abs(12.0 / m - v) <= 0.5 * 10 ** -d + 1e-12]
+        if len(fit) == 1:
+            self.note("info", col, f"{col}열 '{HEAD_OF[col]}' 값 {s}은 화면에 보이는 글자로 들어와 {fit[0]}개월 주기(12/{fit[0]})로 읽었습니다.")
+            v = 12.0 / fit[0]
+            self.used[col] = ("n", v)
+        else:
+            self.note("warn", col, f"{col}열 '{HEAD_OF[col]}' 값 {s}은 반올림된 글자로 보이는데 몇 개월 주기인지 하나로 정할 수 없어 {s} 그대로 계산했습니다.")
+        return v
+
     def rate(self, col, cap=1.0):
         """비율(%) 칸. 8%·0.08은 0.08. % 표시 없이 cap보다 큰 숫자(예: 8)는 8%로 읽고 알린다."""
         v = self.num(col, "p")
@@ -455,17 +475,17 @@ def build(R):
 
     p = dict(
         val_date=val, issue_date=issue, maturity=mat, face=unit,
-        coupon=R.rate("AH", 1.0) or 0, coupon_freq=R.num("AK") or 1,
+        coupon=R.rate("AH", 1.0) or 0, coupon_freq=R.freq("AK") or 1,
         ytm=R.rate("AJ", 1.0) or 0, ytm_comp=R.text("AL") or "연복리", redem_ratio=R.num("AM", "r"),
         conv_price=conv_price, conv_start=R.date("AQ") or issue, conv_end=conv_end,
-        put_start=av, put_end=put_end, put_freq=R.num("BB") or 12, put_table=tbl if any(tbl) else None,
+        put_start=av, put_end=put_end, put_freq=R.freq("BB") or 12, put_table=tbl if any(tbl) else None,
         ytp=R.rate("AZ", 1.0) or 0, ytp_comp=R.text("BA") or "연복리",
-        call_start=cst, call_end=cend, call_freq=R.num("BG") or 12,
+        call_start=cst, call_end=cend, call_freq=R.freq("BG") or 12,
         ytc=R.rate("BE", 1.0) or 0, ytc_comp=R.text("BF") or "연복리", call_rank=R.text("BI") or "선순위",
         call_ratio=(h if h is not None else 1.0) if cst else 0.0, cv_on_call=cv_on_call,
         first_conv_price=R.num("AO") or conv_price,
         refix_type=(at or "하") if refix == "Y" else "일반", refix_floor=floor if refix == "Y" else None,
-        refix_freq=R.num("AS") or 12, refix_start=R.date("AP"),
+        refix_freq=R.freq("AS") or 12, refix_start=R.date("AP"),
         S=S, sigma=sigma, steps_per_year=code["steps"], put_every_step=code["put1"] == "Y",
         rf_curve=rf, rd_curve=rd,
     )
