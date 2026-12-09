@@ -437,6 +437,29 @@ details.lsrules > summary::before { color: var(--accent); }
 #evDoc, #doc { border-radius: 4px; }
 .right .sticky, .right .doccard { top: 124px; }
 
+/* ① 계약서 대조 (PC 전용 카드) — 파일 고르기는 숯빛 알약, 표는 줄을 누르면 오른쪽에 조항이 뜬다 */
+.ctbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ctpick { display: inline-flex; cursor: pointer; }
+.ctpick input { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+.ctpick span { background: var(--char); border: 1px solid var(--char); color: #fff; font-weight: 600; border-radius: 99px; padding: 8px 18px; transition: background-color .15s; }
+.ctpick:hover span { background: #000; }
+.ctpick input:focus-visible + span { box-shadow: 0 0 0 3px rgba(85, 112, 15, .35); }
+.ctbar > button { border-radius: 99px; padding: 8px 18px; background: transparent; }
+.ctbar > button:hover { border-color: var(--ink); }
+#ctCard.drag { outline: 2px dashed var(--accent); outline-offset: -8px; }
+#ctWarn > div { color: var(--warn); font-size: 12px; margin-top: 8px; }
+table.ct { margin-top: 12px; }
+table.ct td { white-space: nowrap; }
+table.ct td:nth-child(4) { white-space: normal; }
+table.ct tr.row { cursor: pointer; }
+table.ct tr.row:hover td { background: #F6F8EC; }
+table.ct tr.row.on td { background: #EFF5D6; box-shadow: inset 0 1px 0 var(--accent), inset 0 -1px 0 var(--accent); }   /* 고른 줄: 조금 진한 바탕 + 위아래 가는 선 (옆 막대는 쓰지 않는다) */
+table.ct tr.row td.big { background: var(--warn-bg); color: var(--warn); }
+table.ct td.ok { color: var(--good); }
+table.ct td .muted { font-family: var(--sans); }
+table.ct sup { font: 500 10px var(--sans); color: var(--warn); margin-left: 2px; }
+.evbox a { color: var(--accent); white-space: nowrap; }
+
 /* 바닥글 */
 .foot { background: var(--char); color: #9C9B93; font-size: 12px; line-height: 1.8; }
 .foot .in { max-width: 1500px; margin: 0 auto; padding: 36px 40px 40px; display: flex; flex-wrap: wrap; gap: 20px 48px; justify-content: space-between; }

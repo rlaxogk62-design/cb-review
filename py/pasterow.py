@@ -142,7 +142,7 @@ def num(c):
 
 
 def date(c):
-    """날짜 — 26/3/31 · 2026-03-31 · 2026.3.31 · 20260331 · 엑셀 일련번호. 빈칸은 None."""
+    """날짜 — 26/3/31 · 2026-03-31 · 2026.3.31 · 20260331 · 10-27-2024(월-일-연도) · 엑셀 일련번호. 빈칸은 None."""
     t, n = c
     if n is not None:
         if n == 0:
@@ -163,7 +163,7 @@ def date(c):
     elif re.match(r"^\d{5}$", s):
         return _EPOCH + dt.timedelta(days=int(s))
     else:
-        m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})$", s)
+        m = re.match(r"^(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{4})$", s)
         if not m:
             raise Bad("날짜로 읽지 못했습니다 (예: 26/3/31, 2026-03-31)")
         mo, d, y = (int(x) for x in m.groups())

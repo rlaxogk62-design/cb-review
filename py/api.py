@@ -3,6 +3,7 @@
 사내 서버(server.py)와 외부 사이트(브라우저 안 Pyodide)가 같은 route()를 쓴다.
 ras(법인 서버 모듈)는 사내 버전에만 있다 — 없으면 주가는 야후, 나이스 등급·금리 곡선은 직접 입력.
 """
+import base64
 import datetime as dt
 import json
 import re
@@ -27,6 +28,10 @@ try:
     import ras
 except ImportError:
     ras = None
+try:
+    import contract
+except ImportError:
+    contract = None
 
 NO_RAS = "나이스 등급·금리 곡선 자동 조회는 사내 버전에서만 됩니다. 곡선 등급코드를 고르고 Rf·Rd 곡선을 붙여넣어 주세요."
 
@@ -612,9 +617,35 @@ def book_corp(body):
                         short=lambda o: any("수집 중" in (r.get("grade_src") or "") for r in o["rows"]))
 
 
+def contract_route(method, path, q, body):
+    """계약서 대조 — 이 PC에서만. 계약서는 메모리에만 두고, 주소(기록에 남는다)에는 작업 번호·쪽·항목 이름만 싣는다."""
+    if contract is None:
+        raise RuntimeError("계약서 대조는 PC에서 돌리는 대시보드에서만 됩니다.")
+    if method == "GET":
+        if path == "/api/contract/status":
+            return 200, contract.status(q.get("id", "")), JSON, None
+        if path == "/api/contract/img":
+            return 200, contract.image(q.get("id", ""), q.get("n")), "image/jpeg", None
+        if path == "/api/contract/view":
+            return 200, contract.view(q.get("id", ""), q.get("key"), q.get("n"), q.get("t")), "text/html; charset=utf-8", None
+    if method == "POST":
+        st = json.loads(body or "{}")
+        if path == "/api/contract/read":
+            try:
+                data = base64.b64decode(st.get("data_b64") or "", validate=True)
+            except ValueError:
+                raise ValueError("PDF 파일을 받지 못했습니다 — 다시 넣어 주세요.") from None
+            return 200, {"id": contract.start(st.get("name"), data, st.get("kind"))}, JSON, None
+        if path == "/api/contract/close":
+            return 200, contract.close(st.get("id")), JSON, None
+    return 404, {"error": "not found"}, JSON, None
+
+
 def route(method, path, query="", body=None):
     """API 한 건 처리 → (상태코드, 내용, 콘텐츠타입, 추가헤더)."""
     q = {k: v[0] for k, v in parse_qs(query or "").items()}
+    if path.startswith("/api/contract/"):
+        return contract_route(method, path, q, body)
     if method == "GET":
         if path == "/api/search":
             return 200, dart.search(q.get("q")), JSON, None

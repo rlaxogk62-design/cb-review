@@ -485,8 +485,9 @@ def parse_rate(t):
     return y, comp, months, note
 
 
-def parse_cb(raw, kind="CB"):
-    """발행결정 API 값 + 원문 파싱 → Temp DW 입력 필드 {키: {value, evidence, note, conf}}"""
+def parse_cb(raw, kind="CB", text=None):
+    """발행결정 API 값 + 원문 파싱 → Temp DW 입력 필드 {키: {value, evidence, note, conf}}
+    text를 주면 공시 원문을 받아 오지 않고 그 글을 원문으로 읽는다 (같은 규칙으로 다른 문서를 읽을 때)."""
     rc = raw["rcept_no"]
     f = {}
     lab_price, lab_period = LABEL[kind]
@@ -516,7 +517,7 @@ def parse_cb(raw, kind="CB"):
     put("연간이자지급횟수", 1, None, note="표면이자가 없거나 지급 주기 표시가 없으면 1 (Temp 기준)", conf="mid")
 
     try:
-        p = plain(rc)
+        p = plain(rc) if text is None else text
     except Exception as ex:
         f["_doc_error"] = {"value": str(ex)}
         return f

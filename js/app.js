@@ -234,6 +234,7 @@ async function loadIssue(it, keepManual = false) {
     if (!keepManual) $('#placement').value = (st.fields['사모여부'] || {}).value === '공모' ? '0' : '1';
     checkRates();
     applyKindLayout(it, prevKind);
+    ctLayout(it);
     await showDoc(it.rcept_no);
     $('#docTitle').textContent = it.note
       ? `${st.corp.corp_name} ${it.kind} ${tmLabel(it)} — ${it.src || '정기보고서 주석'}`
@@ -1662,6 +1663,7 @@ function renderFields() {
 function markStale() {
   if (st.result) { $('#resTable').classList.add('stale'); $('#resInfo').textContent = '입력이 바뀌었습니다. [평가 계산]을 다시 누르세요.'; }
   renderAssume();
+  ctRender();
 }
 
 /* ------------------------------------------------------------ 4. 원문과 형광펜 */
@@ -1765,6 +1767,7 @@ function highlight(label, text) {
 
 async function showEvidence(key) {
   document.querySelectorAll('.frow.active').forEach((r) => r.classList.remove('active'));
+  if (ct.on) { ct.on = null; document.querySelectorAll('#ctTable tr.on').forEach((r) => r.classList.remove('on')); }   // 계약서 표에서 고른 줄 표시는 푼다
   const row = document.querySelector(`.frow[data-key="${CSS.escape(key)}"]`);
   if (row) row.classList.add('active');
   const f = st.fields[key] || {};
@@ -2473,6 +2476,216 @@ async function ptCalc(i, btn) {
   btn.disabled = false; btn.textContent = label;
 }
 
+/* ------------------------------------------------------------ 계약서 대조 (이 PC에서만 — 웹 사이트에서는 카드를 떼어 낸다)
+ * 계약서 PDF를 이 PC의 서버로 넘기면 윈도우 글자 인식으로 읽어 항목마다 { 값, 근거 문구, 쪽, 상자 }를 돌려준다.
+ * 화면은 그 값을 지금 입력값과 나란히 놓고, 줄을 누르면 오른쪽 원문 창에 계약서 그 쪽의 그림과 형광펜을 띄운다.
+ * 계약서는 서버 메모리에만 있다 — 닫기·다른 회차 고르기·화면 닫기 때 지운다. 주소에는 작업 번호·쪽·항목 이름만 싣는다. */
+const CT_KINDS = ['CB', 'BW', 'EB', 'RCPS', 'CPS'];
+const CT_MAX = 60 * 1024 * 1024;       // 이보다 큰 파일은 받지 않는다 (스캔 계약서는 보통 수 MB ~ 20MB)
+const CT_EPS = 5e-7;                   // 이율·횟수는 이 안이면 같은 값 (소수 표현 오차만 흡수 — 금액은 1원 미만)
+const CT_HELP = '파일을 이 카드에 끌어다 놓아도 됩니다.';
+const DOC_HINT = '입력칸을 누르면 근거가 여기 표시됩니다';
+const ct = { id: null, res: null, name: '', seq: 0, of: null, on: null };
+const ctKey = (it) => (it ? [it.rcept_no, it.kind, it.bd_tm, it.key || ''].join('|') : '');
+const ctNone = (v) => v == null || v === '' || (Array.isArray(v) && !v.length);
+const ctPost = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+function ctMeta() {                    // 항목 → [화면 이름, 형식] (입력칸과 같은 이름·형식)
+  const m = {}, word = KIND_WORD[st.issue.kind] || '전환';
+  groupsFor(st.issue.kind).forEach((g) => g.rows.forEach(([k, label, type]) => { m[k] = [label.replace('전환', word), type]; }));
+  return m;
+}
+function ctText(type, v) {
+  if (ctNone(v)) return '';
+  if (type === 'sched') return `${v.length}회 일정`;
+  if (type === 'pct' || type === 'money') return assumeShow(type, v);
+  if (type === 'ratio' || type === 'num') return String(+Number(v).toFixed(6));
+  return String(v);
+}
+function ctSame(type, a, b) {
+  if (type === 'sched') return a.length === b.length && a.every(([d, r], i) => d === b[i][0] && Math.abs(r - b[i][1]) <= CT_EPS);
+  if (type === 'money') return Math.abs(Number(a) - Number(b)) < 0.5;
+  if (type === 'pct' || type === 'ratio' || type === 'num') return Math.abs(Number(a) - Number(b)) <= CT_EPS;
+  return String(a).trim() === String(b).trim();
+}
+function ctGap(type, theirs, ours) {   // 차이 = 계약서 − 입력값
+  const sign = (d) => (d > 0 ? '+' : '');
+  if (type === 'sched') {
+    if (theirs.length !== ours.length) return `횟수 다름 (계약서 ${theirs.length}회 · 입력 ${ours.length}회)`;
+    const i = theirs.findIndex(([d, r], j) => d !== ours[j][0] || Math.abs(r - ours[j][1]) > CT_EPS);
+    return `${i + 1}번째 다름`;
+  }
+  if (type === 'money') { const d = Number(theirs) - Number(ours); return `${sign(d)}${fmt(d, Number.isInteger(d) ? 0 : 2)}`; }
+  if (type === 'pct') { const d = (Number(theirs) - Number(ours)) * 100; return `${sign(d)}${+d.toFixed(4)}%p`; }
+  if (type === 'ratio' || type === 'num') { const d = Number(theirs) - Number(ours); return `${sign(d)}${+d.toFixed(6)}`; }
+  return '다름';
+}
+
+function ctInit() {
+  const card = $('#ctCard');
+  if (!card) return;
+  if (window.CBR_WEB) { card.remove(); return; }                  // 웹에는 윈도우 글자 인식이 없다
+  $('#ctFile').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) ctOpen(f); });
+  $('#ctClose').onclick = () => ctReset();
+  card.addEventListener('dragover', (e) => { e.preventDefault(); card.classList.add('drag'); });
+  card.addEventListener('dragleave', (e) => { if (!card.contains(e.relatedTarget)) card.classList.remove('drag'); });
+  card.addEventListener('drop', (e) => { e.preventDefault(); card.classList.remove('drag'); const f = e.dataTransfer.files[0]; if (f) ctOpen(f); });
+  // 화면을 닫거나 새로 고치면 서버가 들고 있던 계약서도 지운다
+  window.addEventListener('pagehide', () => { if (ct.id) navigator.sendBeacon('/api/contract/close', JSON.stringify({ id: ct.id })); });
+}
+
+function ctLayout(it) {                // 회차를 불러온 뒤: 종류에 맞춰 카드를 보이고, 다른 회차로 바뀌었으면 앞 계약서를 지운다
+  const card = $('#ctCard');
+  if (!card) return;
+  card.classList.toggle('hidden', !CT_KINDS.includes(it.kind));
+  if (ct.of && ct.of !== ctKey(it)) ctReset(false);
+  else ctRender();
+}
+
+function ctSay(text, warn = false) {
+  const m = $('#ctMsg');
+  m.textContent = text; m.className = 'muted' + (warn ? ' warnc' : '');
+}
+
+function ctReset(back = true) {
+  const had = ct.id;
+  Object.assign(ct, { id: null, res: null, name: '', seq: ct.seq + 1, of: null, on: null });
+  if (had) ctPost('/api/contract/close', { id: had }).catch(() => { /* 서버가 꺼졌으면 이미 지워졌다 */ });
+  if (!$('#ctCard')) return;
+  $('#ctTable').classList.add('hidden'); $('#ctTable').innerHTML = '';
+  $('#ctWarn').innerHTML = ''; $('#ctCount').textContent = '';
+  $('#ctClose').classList.add('hidden');
+  ctSay(CT_HELP);
+  if (st.currentDoc === 'contract') {                              // 오른쪽 창에 떠 있던 계약서 그림도 지운다
+    const fr = $('#doc');
+    fr.onload = null; st.currentDoc = null; fr.src = 'about:blank';
+    $('#evBox').classList.add('hidden');
+    $('#docTitle').textContent = DOC_HINT;
+    if (back && st.issue) showDoc(st.issue.rcept_no);
+  }
+}
+
+async function ctOpen(file) {
+  if (!$('#ctCard') || !st.issue || !CT_KINDS.includes(st.issue.kind)) return;
+  if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') { ctSay('PDF 파일만 읽을 수 있습니다 — 한글·워드 파일은 PDF로 저장해서 넣어 주세요.', true); return; }
+  if (file.size > CT_MAX) { ctSay(`파일이 너무 큽니다 (${Math.round(file.size / 1048576)}MB) — ${CT_MAX / 1048576}MB까지 읽습니다.`, true); return; }
+  ctReset();
+  const my = ct.seq, of = ctKey(st.issue), kind = st.issue.kind, t0 = Date.now();
+  $('#ctClose').classList.remove('hidden');                       // 읽는 중에도 멈출 수 있게
+  ctSay('파일을 여는 중…');
+  try {
+    const b64 = await new Promise((resolve, reject) => {
+      const rd = new FileReader();
+      rd.onload = () => resolve(String(rd.result).split(',')[1] || '');
+      rd.onerror = () => reject(new Error('파일을 열지 못했습니다.'));
+      rd.readAsDataURL(file);
+    });
+    if (my !== ct.seq) return;
+    const r = await ctPost('/api/contract/read', { kind, data_b64: b64 });     // 파일 이름은 보내지 않는다
+    if (my !== ct.seq) { ctPost('/api/contract/close', { id: r.id }).catch(() => {}); return; }
+    Object.assign(ct, { id: r.id, of, name: file.name });
+    for (;;) {
+      await new Promise((ok) => setTimeout(ok, 700));
+      if (my !== ct.seq) return;
+      const s = await api('/api/contract/status?id=' + ct.id);
+      if (my !== ct.seq) return;
+      if (s.state === 'error') throw new Error(s.error || '계약서를 읽지 못했습니다.');
+      if (s.state === 'done') { ct.res = s.result; break; }
+      ctSay(s.total ? `글자를 읽는 중… ${s.done} / ${s.total}쪽` : '글자 인식을 준비하는 중…');
+    }
+    ctSay(`${file.name} · ${ct.res.pages}쪽 · ${Math.round((Date.now() - t0) / 1000)}초`);
+    ctRender();
+    toast(`계약서에서 ${ct.res.found}개 항목의 조항을 찾았습니다. 줄을 누르면 그 조항을 보여 줍니다.`, false, 5000);
+  } catch (e) {
+    if (my !== ct.seq) return;
+    ctReset(false);
+    ctSay(e.message, true);
+  }
+}
+
+function ctRender() {
+  const t = $('#ctTable');
+  if (!t || !ct.res || !st.issue) return;
+  const meta = ctMeta(), keys = ct.res.order.filter((k) => meta[k]);
+  let found = 0, same = 0, diff = 0, empty = 0, skip = 0;
+  const body = keys.map((k) => {
+    const f = ct.res.fields[k] || {}, [label, type] = meta[k];
+    const theirs = f.value, ours = fv(k), has = !ctNone(theirs), na = !has && f.na;   // na: 못 읽은 것이 아니라 그 조항이 없는 항목 ('리픽싱 없음' 등)
+    let mark = '', cls = '';
+    if (has) {
+      found += 1;
+      if (ctNone(ours)) { mark = '? 입력값 없음'; cls = 'big'; empty += 1; }
+      else if (ctSame(type, theirs, ours)) { mark = '✓'; cls = 'ok'; same += 1; }
+      else { mark = '✗ ' + ctGap(type, theirs, ours); cls = 'big'; diff += 1; }
+    } else if (na) skip += 1;
+    const spots = (f.spots || []).length ? f.spots : null, near = !spots && (f.near || []).length ? f.near : null;
+    const where = spots ? `${spots[0].page}쪽` : near ? `근처 ${near[0].page}쪽` : '';
+    const tip = has && type === 'sched' ? theirs.map(([d, r]) => `${d}  ${(r * 100).toFixed(4)}%`).join('\n') : (f.note || '');
+    const val = has
+      ? esc(ctText(type, theirs)) + (f.conf === 'mid' ? ' <sup>계산</sup>' : '') + (f.note && f.conf !== 'mid' ? ' <sup>참고</sup>' : '')
+      : `<span class="muted">${na ? esc(f.na) : '찾지 못함'}</span>`;
+    return `<tr class="row${ct.on === k ? ' on' : ''}" data-ct="${esc(k)}"><td>${esc(label)}</td><td title="${esc(tip)}">${val}</td>
+      <td>${esc(ctText(type, ours))}</td><td class="${cls}">${esc(mark)}</td><td>${where ? `<button class="mini">${esc(where)}</button>` : ''}</td></tr>`;
+  }).join('');
+  t.innerHTML = '<tr><th>항목</th><th>계약서</th><th>지금 입력값</th><th title="차이 = 계약서 − 입력값">판정</th><th>조항</th></tr>' + body;
+  t.classList.remove('hidden');
+  t.querySelectorAll('tr.row').forEach((tr) => tr.addEventListener('click', () => ctShow(tr.dataset.ct)));
+  const tmOf = (x) => (String(x ?? '').match(/\d+/) || [''])[0];
+  const warn = [...(ct.res.warnings || [])];
+  const tmC = tmOf((ct.res.fields['회차'] || {}).value), tmS = tmOf(st.issue.bd_tm);
+  if (tmC && tmS && tmC !== tmS) warn.unshift(`계약서는 제${tmC}회, 지금 화면은 제${tmS}회입니다 — 다른 회차의 계약서일 수 있습니다.`);
+  // 입력값에는 Call이 있는데 이 문서에는 매도청구권이라는 말이 없다 → 그 값의 출처가 다른 문서라는 뜻이므로 알린다
+  if ((ct.res.fields['Call초일'] || {}).na === '조항 없음' && meta['Call초일'] && !ctNone(fv('Call초일'))) {
+    warn.push('지금 입력값에는 Call 조건이 있는데 이 계약서에는 매도청구권 조항이 없습니다 — 별도 약정서나 공시에서 온 값인지 확인하세요.');
+  }
+  $('#ctWarn').innerHTML = warn.map((w) => `<div>${esc(w)}</div>`).join('');
+  $('#ctCount').textContent = `조항 찾음 ${found}/${keys.length - skip} · 일치 ${same} · 불일치 ${diff}${empty ? ` · 입력값 없음 ${empty}` : ''}${skip ? ` · 해당 없음 ${skip}` : ''}`;
+  $('#ctCount').className = 'muted' + (diff || empty ? ' warnc' : '');
+  $('#ctClose').classList.remove('hidden');
+}
+
+function ctFrame(url) {                // 원문 창에 계약서 화면을 띄운다
+  const fr = $('#doc'), prev = fr.onload;
+  fr.onload = () => { st.currentDoc = 'contract'; };              // 계약서 안에서 쪽을 넘겨도 '계약서를 보는 중'으로 남는다
+  if (prev && st.currentDoc !== 'contract') { try { prev(); } catch (e) { /* 무시 */ } }   // 공시 원문이 뜨기를 기다리던 쪽이 멈추지 않게 풀어 준다
+  st.currentDoc = 'contract';
+  fr.src = url;
+}
+
+async function ctShow(key) {
+  const f = ct.res && ct.res.fields[key];
+  if (!f || !ct.id) return;
+  const my = ct.seq, [label, type] = ctMeta()[key] || [key, 'text'];
+  ct.on = key;
+  document.querySelectorAll('#ctTable tr.row').forEach((r) => r.classList.toggle('on', r.dataset.ct === key));
+  document.querySelectorAll('.frow.active').forEach((r) => r.classList.remove('active'));
+  const spots = (f.spots || []).length ? f.spots : null, near = !spots && (f.near || []).length ? f.near : null;
+  const box = $('#evBox'), head = `<b>${esc(label)}</b>`;
+  box.classList.remove('hidden');
+  if (!spots && !near) {
+    box.innerHTML = `${head} · ${esc(f.note || (ctNone(f.value) ? '계약서에서 찾지 못했습니다 — 조항을 직접 확인하세요.' : '조항의 자리를 찾지 못했습니다 — 계약서에서 직접 확인하세요.'))}`;
+    return;
+  }
+  const url = `/api/contract/view?id=${ct.id}&key=${encodeURIComponent(key)}&t=${encodeURIComponent(label)}`;
+  try { await api(url); } catch (e) {                               // 서버가 계약서를 더 들고 있지 않으면 (다시 켰거나 다른 창에서 새로 열었을 때)
+    if (my === ct.seq) { ctReset(false); ctSay(e.message, true); box.innerHTML = `${head} · ${esc(e.message)}`; }
+    return;
+  }
+  if (my !== ct.seq) return;
+  ctFrame(url + '#hl');
+  $('#docTitle').textContent = `계약서 — ${ct.name}`;
+  $('#docLink').classList.add('hidden');
+  const open = `<a href="${esc(url)}#hl" target="_blank" rel="noopener">새 창에서 크게 보기 ↗</a>`;
+  box.innerHTML = spots
+    ? `${head} = ${esc(ctText(type, f.value))} · 계약서 ${spots[0].page}쪽 · 문구 <span class="q">${esc(f.quote || '')}</span> · ${open}
+       ${f.note ? `<div class="muted">${esc(f.note)}</div>` : ''}
+       <div class="muted">글자 인식으로 읽은 값입니다 — 그림의 글자와 같은지 확인하세요.</div>`
+    : f.na
+      ? `${head} · ${esc(f.note || f.na)} 관련 조항 근처(${near[0].page}쪽)를 띄웠습니다 · ${open}`
+      : `${head} · 값은 읽지 못했습니다. 관련 조항 근처(${near[0].page}쪽)를 띄웠습니다 · ${open}
+       ${f.note ? `<div class="muted">${esc(f.note)}</div>` : ''}`;
+}
+
 /* ------------------------------------------------------------ 시작 */
 function defaultValDate() {
   const t = new Date();
@@ -2523,6 +2736,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   };
   $('#btnBook').onclick = doBook;
+  ctInit();
   $('#evClose').onclick = evClose;
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#evPane').classList.contains('hidden')) evClose(); });
   document.querySelectorAll('#tabs .tab').forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
