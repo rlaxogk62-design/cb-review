@@ -37,7 +37,7 @@ TONE = {"good": 0, "na": 1, "info": 2, "warn": 3, "bad": 4}
 STATE = {"diff": ("bad", "계획과 다르게 사용"), "stale": ("warn", "1년 넘게 미사용"), "unused": ("info", "미사용"), "part": ("info", "일부 미사용"),
          "ok": ("good", "계획대로 사용"), "future": ("info", "납입 전"), "nopay": ("info", "납입일 미정"), "cancel": ("na", "철회"),
          "after": ("info", "보고서 기준일 뒤 납입"), "missing": ("warn", "사용내역 표에 없음"), "old": ("na", "표에 없음 (오래된 조달)"),
-         "notable": ("na", "사용내역 표 없음")}
+         "notable": ("na", "사용내역 표 없음"), "unread": ("na", "표를 읽지 못함")}
 _CAT = (("ocsa", r"타\s*법인|증권\s*취득|지분\s*(?:취득|인수|투자)|출자|(?<!자기)(?<!자기\s)주식\s*(?:취득|인수)|인수\s*자금|M\s*&\s*A"),
         ("bsninh", r"영업\s*양수"),
         ("dtrp", r"채무|상환|차입금|대출금"),
@@ -280,9 +280,10 @@ def _won(raw, unit):
 
 
 def parse_uses(x):
-    """정기보고서 원문 XML → {'found', 'base', 'rows': [사용내역 행], 'idle': [미사용자금 운용 행], 'idle_sum', 'foot'}.
+    """정기보고서 원문 XML → {'found', 'base', 'rows': [사용내역 행], 'idle': [미사용자금 운용 행], 'idle_sum', 'foot', 'unread'(있을 때)}.
     표준 양식이라 칸마다 꼬리표가 있다: FUND(공모)·FUND_SA(사모) — PO_TYPE 구분 · MO_SEQ 회차 · PYM_DT 납입일 · PLA_USE/PLA_AMT 계획 ·
-    BRK_CON/BRK_AMT 실제 사용 · PS_MNY_PL 금액 차이 사유 · PS_USE_PL 용도 차이 사유. UNS_HIY(미사용자금) — UNS_KND 종류 · UNS_NAM 상품 · UNS_MNY 원금."""
+    BRK_CON/BRK_AMT 실제 사용 · PS_MNY_PL 금액 차이 사유 · PS_USE_PL 용도 차이 사유. UNS_HIY(미사용자금) — UNS_KND 종류 · UNS_NAM 상품 · UNS_MNY 원금.
+    꼬리표 없이 회사가 칸을 직접 그린 표는 `_free_uses`가 머리글로 읽는다."""
     out = {"found": False, "base": None, "rows": [], "idle": [], "idle_sum": None, "foot": []}
     for g in _GROUP.finditer(x):
         kind, unit, prev = g.group(1), 1.0, None
@@ -323,7 +324,185 @@ def parse_uses(x):
                 break
             if s and _text(s, 200) not in out["foot"]:
                 out["foot"].append(_text(s, 200))
+    _free_uses(x, out)
     return out
+
+
+_USE_TITLE = re.compile(r"<TITLE\b[^>]*>[^<]*자금의\s*사용\s*실적[^<]*</TITLE>", re.I)
+_TBL = re.compile(r"<TABLE(?=[\s>]).*?</TABLE>", re.S | re.I)
+_STD = re.compile(r"<TABLE-GROUP\b.*?</TABLE-GROUP>", re.S | re.I)
+_DATEISH = re.compile(r"\d{4}\s*[.\-/년]\s*\d{1,2}")
+_MONEYISH = re.compile(r"\d{1,3}(?:,\d{3})+")
+_PLAN_HEAD = re.compile(r"계획|주요사항보고서|증권신고서")
+_NOTE = re.compile(r"\(?\s*주\s*[\d*)]|※|\*")
+
+
+def _span(attrs, name):
+    m = re.search(name + r'\s*=\s*"?(\d+)', attrs, re.I)
+    return max(int(m.group(1)), 1) if m else 1
+
+
+def _grid(tx):
+    """표 XML → 줄마다 [(칸 글, 그 칸이 시작된 자리인가)]. ROWSPAN·COLSPAN을 펴서 같은 칸 번호에 같은 칸이 오게 한다."""
+    rows, carry = [], {}
+    for i, tr in enumerate(_TR.findall(tx)):
+        row = []
+        for _, attrs, inner in _TC.findall(tr) + [(None, None, None)]:
+            while (i, len(row)) in carry:
+                row.append((carry.pop((i, len(row))), False))
+            if attrs is None:
+                break
+            text, rs, cs = notes._cell(inner), _span(attrs, "ROWSPAN"), _span(attrs, "COLSPAN")
+            for k in range(cs):
+                for d in range(1, rs):
+                    carry[(i + d, len(row))] = text
+                row.append((text, k == 0))
+        rows.append(row)
+    return rows
+
+
+def _head_role(lab):
+    """머리글 글자(빈칸 뺀 것, 위아래 머리글을 이은 것) → 칸의 뜻."""
+    if "미사용" in lab:
+        return None
+    if re.search(r"납입기?일", lab):
+        return "pay"
+    if "회차" in lab:
+        return "seq"
+    if "차이" in lab and "사유" in lab:
+        return "why_use" if "용도" in lab and "금액" not in lab else "why_amt"
+    plan, real = _PLAN_HEAD.search(lab), "실제" in lab
+    if real and "금액" in lab:
+        return "used"
+    if real and re.search(r"내용|용도", lab):
+        return "use"
+    if "조달금액" in lab or (plan and "금액" in lab):
+        return "plan"
+    if "사용용도" in lab or (plan and re.search(r"용도|내용|목적", lab)):
+        return "plan_use"
+    if "사용금액" in lab:
+        return "used"
+    if "사용내용" in lab:
+        return "use"
+    if "구분" in lab or "종류" in lab:
+        return "type"
+    return None
+
+
+def _unit_only(tx):
+    t = notes._cell(tx)
+    return "단위" in t and "납입" not in t and len(_TR.findall(tx)) <= 2
+
+
+def _free_uses(x, out):
+    """'자금의 사용실적' 절에서 표준 묶음(FUND·FUND_SA·UNS_HIY) 밖의 표 → out['rows']에 더한다.
+    머리글에 납입일과 금액이 있는 표를 사용내역 표로 보고, 칸은 머리글 글자로 찾는다 (구분 · 회차 · 납입일 · 계획의 용도·조달금액 ·
+    실제 사용의 내용·금액 · 차이 사유). 금액 단위·기준일·공모/사모는 바로 앞 표가 끝난 뒤의 글(단위만 적은 작은 표 포함)과 머리글에서만 읽고,
+    표 바로 아래의 주석(글이든 주석만 적은 작은 표든)은 out['foot']에 더한다.
+    읽지 않은 사용내역 표는 out['unread']에 까닭을 적는다 — 그 표에 있을 조달을 '표에 없음'으로 단정하지 않으려고.
+    읽지 않는 표: 구분·납입일·실제 사용금액 칸이나 금액 단위를 알아보지 못한 표, 표준 양식 표에 이미 줄이 있는데 더 있는 표 (같은 조달을 두 번 셀 수 있어서)."""
+    heads = list(_USE_TITLE.finditer(x))
+    if not heads:
+        return
+    a = heads[-1].end()
+    b = x.find("<TITLE", a)
+    sec = x[a:b if b > 0 else len(x)]
+    std = [(m.start(), m.end()) for m in _STD.finditer(sec)]
+    tables = [(m.start(), m.end(), m.group(0)) for m in _TBL.finditer(sec)]
+    had, seen, why = bool(out["rows"]), set(), []
+    for i, (s, e, tx) in enumerate(tables):
+        if any(p <= s < q for p, q in std):
+            continue
+        grid = _grid(tx)
+        lines = [" ".join(t for t, _ in r) for r in grid]
+        top = 0
+        while top < len(lines) and re.search(r"기준일|단위\s*[:：]", lines[top]):
+            top += 1
+        end = top
+        while end < len(lines) and not (_DATEISH.search(lines[end]) or _MONEYISH.search(lines[end])):
+            end += 1
+        width = max((len(r) for r in grid[top:end]), default=0)
+        labs = [_sq("".join(r[c][0] for r in grid[top:end] if c < len(r))) for c in range(width)]
+        if not (any(re.search(r"납입기?일", lb) for lb in labs) and any("금액" in lb for lb in labs)):
+            continue
+        out["found"] = True
+        if had:
+            why.append("표준 양식 표 밖에 사용내역 표가 더 있음")
+            continue
+        col = {}
+        for c, lb in enumerate(labs):
+            role = _head_role(lb)
+            if role and role not in col:
+                col[role] = c
+        if not {"type", "pay", "used"} <= set(col):
+            why.append("표준 양식이 아닌 표의 칸 제목을 알아보지 못함")
+            continue
+        j = i - 1
+        while j >= 0 and _unit_only(tables[j][2]):
+            j -= 1
+        lead = notes._cell(sec[tables[j][1] if j >= 0 else 0:s]) + " " + " ".join(lines[:top])
+        units = re.findall(r"단위\s*[:：]?\s*(백만원|천원|억원|원)", lead)
+        named = {u for k in ("plan", "used") if k in col for u in re.findall(r"\((백만원|천원|억원|원)\)", labs[col[k]])}
+        if not units and len(named) != 1:
+            why.append("표준 양식이 아닌 표의 금액 단위를 찾지 못함")
+            continue
+        unit = dict(_UNITS)[units[-1] if units else named.pop()]
+        base = re.findall(r"기준일\s*[:：]?\s*(\d{4}[^)]*?)\s*\)", lead)
+        if base and not out["base"]:
+            out["base"] = dart.kdate(base[-1])
+        side = re.findall(r"(공모|사모)\s*자금의?\s*사용\s*내역", lead)
+        where = ({"공모": "pub", "사모": "priv"}[side[-1]] if side else "priv" if any("주요사항보고서" in lb for lb in labs)
+                 else "pub" if any("증권신고서" in lb for lb in labs) else "")
+        keys = []
+        for r in grid[end:]:
+            def v(role, ident=False):
+                c = col.get(role)
+                return r[c][0] if c is not None and c < len(r) and (ident or r[c][1]) else ""
+            typ, seq, pay_raw = v("type", True), v("seq", True), v("pay", True)
+            if _NOTE.match(typ):
+                _foot(out, " ".join(t for t, org in r if org and t))
+                continue
+            money = _has(v("plan")) or _has(v("used"))
+            if not _has(typ) or _sq(typ) in _SUMS or {_sq(v("plan_use")), _sq(v("use"))} & _SUMS or not (money or _has(v("plan_use"))):
+                continue
+            merged = "plan" in col and col["plan"] < len(r) and not r[col["plan"]][1]
+            row = {"where": where, "type": typ, "seq": seq, "pay": dart.kdate(pay_raw), "pay_raw": pay_raw,
+                   "plan_use": v("plan_use", merged), "plan_raw": v("plan"), "plan": _won(v("plan"), unit),
+                   "use": v("use"), "use_raw": v("used"), "used": _won(v("used"), unit),
+                   "why_amt": _text(v("why_amt"), 120), "why_use": _text(v("why_use"), 120), "unit": unit, "merged": merged}
+            key = (_sq(typ), _sq(seq), row["pay"], _sq(row["plan_use"]), row["plan"], _sq(row["use"]), row["used"])
+            if key not in seen:
+                keys.append(key)
+                out["rows"].append(row)
+        seen.update(keys)
+        _notes_after(sec, e, tables, i + 1, out)
+    if why:
+        out["unread"] = " · ".join(dict.fromkeys(why))
+
+
+def _foot(out, s):
+    s = _text(s, 200)
+    if s and s not in out["foot"]:
+        out["foot"].append(s)
+
+
+def _notes_after(sec, e, tables, k, out):
+    """표 바로 아래의 주석 — 글로 적었든, 주석만 적은 작은 표로 적었든 → out['foot']. 주석이 아닌 글이나 표가 나오면 멈춘다."""
+    while True:
+        nxt = tables[k] if k < len(tables) else None
+        for para in re.split(r"</P>", sec[e:nxt[0] if nxt else len(sec)], flags=re.I):
+            s = notes._cell(para)
+            if s and not _NOTE.match(s):
+                return
+            _foot(out, s)
+        if not nxt:
+            return
+        rows = [r for r in (" ".join(t for t, org in r if org and t) for r in _grid(nxt[2])) if r]
+        if not rows or not all(_NOTE.match(r) for r in rows):
+            return
+        for r in rows:
+            _foot(out, r)
+        e, k = nxt[1], k + 1
 
 
 def report_table(items, memo, read=None):
@@ -343,6 +522,9 @@ def report_table(items, memo, read=None):
         if t and t["found"]:
             if tried:
                 memo.append(f"{tried[0]}에는 '자금의 사용실적' 표가 없어 {r['report_nm']}의 표를 썼습니다.")
+            if t.get("unread"):
+                memo.append(f"{r['report_nm']}의 '자금의 사용실적' 표 가운데 읽지 못한 표가 있습니다 ({t['unread']}) — "
+                            "표에서 찾지 못한 조달은 '표에 없음' 대신 '표를 읽지 못함'으로 둡니다.")
             return r, t
         tried.append(r["report_nm"])
         if len(tried) >= 2:
@@ -383,6 +565,30 @@ def match_group(g, raises, loose=False):
     if not hit:
         return None
     return min(hit, key=lambda r: (abs(_days(r["pay"] or r["decided"], g["pay"])) if g["pay"] else 0, abs((r["amount"] or 0) - g["plan"])))
+
+
+def _merge_paid(raises):
+    """셋째 잇기 — 앞의 두 번(종류·회차·납입일 / 납입일·결정 금액)으로 못 이은 표의 줄 ↔ 공시로 찾은 조달.
+    구분 칸에 증권 종류 없이 시장 이름만 적은 줄('코스닥시장' 등)은 종류로 못 잇고, 결정 금액의 일부만 납입된 조달은 결정 금액으로도 못 잇는다.
+    납입일이 열흘 안이고 표의 조달금액이 발행결과 공시의 실제 발행금액과 같을 때(2% 안), 그런 조달이 하나뿐일 때만 잇는다
+    (증자 공시에는 회차가 없어 회차로는 가를 수 없다). 발행결과 공시가 표의 줄 쪽에 먼저 붙었으면, 그 공시가 이 조달의 것인지 다시 따진 뒤 옮긴다."""
+    for t in [r for r in raises if r.get("table")]:
+        g = t["groups"][0][0]
+        if not (g["pay"] and g["plan"]):
+            continue
+        hit = []
+        for r in raises:
+            if r.get("table") or r.get("groups") or g["kind"] not in ("ETC", r["kind"]) or not r["pay"] or abs(_days(r["pay"], g["pay"])) > 10:
+                continue
+            for res in (r.get("result"), t.get("result")):
+                p = res and res[1]
+                if p and p["amount"] and (res is r.get("result") or _fits(r, p)) and abs(p["amount"] - g["plan"]) <= p["amount"] * 0.02:
+                    hit.append((r, res))
+                    break
+        if len(hit) == 1:
+            r, res = hit[0]
+            r["groups"], r["result"] = t["groups"], res
+            raises.remove(t)
 
 
 _PAIR = re.compile(r"([^\d:：]{2,20}?)\s*[:：]\s*([\d,]+(?:\.\d+)?)")
@@ -677,7 +883,8 @@ def _decision_ev(r):
 
 
 def _row_ev(rep, r):
-    sec = ["자금의 사용실적", ("사모" if r["where"] == "priv" else "공모") + "자금의 사용내역"] + ([r["pay_raw"]] if _has(r["pay_raw"]) else [])
+    side = {"priv": ["사모자금의 사용내역"], "pub": ["공모자금의 사용내역"]}.get(r["where"], [])
+    sec = ["자금의 사용실적"] + side + ([r["pay_raw"]] if _has(r["pay_raw"]) else [])
     m1 = _mark(_lab(r["plan_use"]), r["plan_raw"], sec=sec) if r["plan"] is not None else None
     m2 = _mark(_lab(r["use"]), r["use_raw"], sec=sec + ([r["plan_raw"]] if m1 else [])) if r["used"] is not None else None
     return _ev(rep["rcept_no"], f"{rep['report_nm']} — 자금의 사용실적", m1, m2)
@@ -790,6 +997,7 @@ def build(raises, table, rep, outs, items, today, since, read=None, memo=None):
             raises.append(r)
         r.setdefault("groups", []).append((g, state, left, diff))
     match_results(raises, items, today, memo if memo is not None else [], read)
+    _merge_paid(raises)
     for r in raises:
         r["lines"], r["evs"], r["flags"], r["out"] = [], [], [], []
         r["cats"] = ({k for k, _, a in r["purpose"] if a} | {k for g, *_ in r.get("groups") or [] for row in g["rows"] for k in _cats(row["plan_use"])}) - {"etc"}
@@ -833,7 +1041,8 @@ def build(raises, table, rep, outs, items, today, since, read=None, memo=None):
                 for row in g["rows"]:
                     real = f"실제 '{_text(row['use'], 40) or '-'}' {_amt(row['used'])}" if row["used"] is not None else "실제 사용은 아직 없음 (표의 금액 칸이 비어 있음)"
                     why = _why(row["why_amt"], table["foot"])
-                    _line(r, f"회사가 밝힌 사용 ({base} 기준): 계획 '{_text(row['plan_use'], 40) or '-'}' {_amt(row['plan'])} → {real}"
+                    plan = "(윗줄과 같은 계획)" if row.get("merged") else _amt(row["plan"])
+                    _line(r, f"회사가 밝힌 사용 ({base} 기준): 계획 '{_text(row['plan_use'], 40) or '-'}' {plan} → {real}"
                           + (f" · 금액 차이 사유: {why}" if why else ""), _row_ev(rep, row))
                 for x in diff:
                     _line(r, x)
@@ -866,6 +1075,9 @@ def build(raises, table, rep, outs, items, today, since, read=None, memo=None):
         elif base and _days(r["pay"], base) > TABLE_DAYS:
             r["state"] = "old"
             _line(r, f"보고서 기준일({base})의 '자금의 사용실적' 표에 이 조달이 없습니다 — 납입한 지 2년이 넘어 표에서 빠졌을 수 있습니다.")
+        elif table.get("unread"):
+            r["state"] = "unread"
+            _line(r, f"'자금의 사용실적' 표 가운데 읽지 못한 표가 있습니다 ({table['unread']}) — 이 조달이 그 표에 있는지 원문에서 확인하세요.")
         else:
             r["state"] = "missing"
             sure = bool(r.get("result") and r["result"][1])
