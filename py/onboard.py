@@ -1,16 +1,19 @@
 """처음 맡는 회사 요약 — 지정감사 등으로 처음 맡는 회사를 계획 단계에서 한 화면으로 본다 (감사팀용 탭 ⑦).
 
-회사 이름만 넣으면 DART 공개 자료에서 여덟 묶음을 모은다:
+회사 이름만 넣으면 DART 공개 자료에서 열한 상자를 모은다:
   1 감사인·감사의견 3개 사업연도   2 내부회계관리제도   3 감사보수·감사시간   4 다시 낸 보고서(정정·기한 연장)
-  5 지배구조 변동   6 사건·제재   7 3개 사업연도 숫자   8 메자닌·자금·상장 유지(④·⑤·⑥ 탭으로 잇는 자리)
+  5 지배구조 변동   6 사건·제재   7 3개 사업연도 숫자(전체 줄·비율·이자보상배율)   8 메자닌·자금·상장 유지(④·⑤·⑥ 탭으로 잇는 자리)
+  9 종속회사·연결 범위   10 사람·지분   11 주석 발췌   (화면에는 번호 없이 이름만 보인다)
 읽는 것: 가장 최근 사업보고서 원문 1건(표준 표의 ACLASS·ACODE 코드), 최근 6년 공시 목록, 거래소 '감사보고서 제출' 공시 1건,
-        정기보고서 정정 원문 최대 4건, 가장 최근 정기보고서(미상환 사채 표). 회사 한 곳에 DART 조회 15회 안팎.
+        정기보고서 정정 원문 최대 4건, 가장 최근 정기보고서(미상환 사채 표), 이자보상배율이 두 해 연속 1 미만일 때만 전년도 사업보고서 1건.
+        회사 한 곳에 DART 조회 15회 안팎.
 알림 기준: '법'이라고 적은 것은 외부감사법 제11조 ①(증권선물위원회의 감사인 지정 사유)과 외부감사규정 제12조,
           '어림'이라고 적은 것은 이 화면이 정한 기준 (법규의 문턱이 아니다).
 이 화면은 계획 단계에서 살펴볼 자리를 찾는 도구이고 감사절차를 대신하지 않는다.
 감사인 지정 여부·지정 사유는 공시되지 않으므로 회사가 사업보고서에 적은 글만 옮긴다 (단정하지 않는다).
 """
 import datetime as dt
+import html
 import re
 
 import balance
@@ -49,9 +52,10 @@ LAW = {
 }
 SKIPPED = [
     "감사인 지정 여부·지정 사유·지정 통지 — 공시되지 않습니다. 회사가 사업보고서 '회계감사인의 변경'에 적은 글만 옮깁니다.",
-    "이자보상배율 (법 제11조 ① 6호 다목: 3개 사업연도 연속 1 미만) — 이자비용이 주석에 있어 자동으로 읽지 않습니다. 영업손익이 음수인 해는 1 미만입니다.",
+    "이자보상배율 — 별도 재무제표 주석의 금융수익·금융원가 표에서 '이자비용'만 적힌 줄이 숫자 두 칸(당기·전기)일 때만 읽습니다. 줄이 나뉘어 있거나 단위·칸 이름이 없으면 '못 읽음'으로 둡니다.",
     "표준 감사시간과의 비교 (법 제11조 ① 10호), 감리 결과 조치 (4호) — 표준 감사시간과 조치 내역은 DART 공시 목록에 없습니다.",
-    "특수관계자 거래, 우발부채·소송 금액, 담보·보증 — 사업보고서 주석과 '우발부채 등에 관한 사항'을 직접 읽어야 합니다.",
+    "특수관계자 거래·우발부채·담보의 금액과 상대방 전체 — 주석 발췌는 제목으로 찾은 주석의 앞부분만 보여 줍니다. '우발부채 등에 관한 사항'(XI장)은 읽지 않습니다.",
+    "주요 제품 매출 비중·주요 고객, 주식담보 내용 — 사업보고서에 정해진 표 모양이 없어 읽지 않습니다.",
     "핵심감사사항의 내용과 전기 감사인의 감사조서 — 제목 앞부분만 보여 줍니다.",
     "종속회사의 사건·제재, 6년보다 오래된 공시 (목록은 최근 6년, 알림은 최근 3년).",
     "공시 제목에 드러나지 않는 사건 (언론 보도, 수사, 세무조사 등).",
@@ -804,6 +808,11 @@ _LINES = [
     ("liab", "부채총계", "BS", r"ifrs-full_Liabilities$", r"^부채총계$"),
     ("equity", "자본총계", "BS", r"ifrs-full_Equity$", r"^자본총계$"),
 ]
+_MORE = [
+    ("ca", "유동자산", "BS", r"ifrs-full_CurrentAssets$", r"^유동자산(?:합계)?$"),
+    ("cl", "유동부채", "BS", r"ifrs-full_CurrentLiabilities$", r"^유동부채(?:합계)?$"),
+]
+_KIND = {"BS": "재무상태표", "IS": "손익계산서", "CF": "현금흐름표"}
 
 
 def _slots(vals, flip):
@@ -832,7 +841,7 @@ def statements(x):
         title = notes._cell(tm.group(1)) if tm else ""
         u = _UNIT.search(notes._cell(tabs[0]))
         mult = _UNIT_K.get(_sq(u.group(1)), 1.0) if u else 1.0
-        st = out.setdefault(basis, {"years": [], "rows": {}})
+        st = out.setdefault(basis, {"years": [], "rows": {}, "full": {}})
         if not st["years"]:
             for cells in _rows(tabs[0]):
                 a, ds = re.search(r"제\s*(\d+)\s*기", cells[0][1]), re.findall(r"(\d{4})\.(\d{1,2})\.(\d{1,2})", cells[0][1])
@@ -845,7 +854,11 @@ def statements(x):
                 label = cells[0][1]
                 norm = _sq(_NUMBERING.sub("", label))
                 code = next((cd for cd, _, _ in cells[1:] if cd), "")
-                for key, _, knd, cre, lre in _LINES:
+                whole = _slots(cells[1:], False)
+                if norm and any(s and s[1] is not None for s in whole):
+                    st["full"].setdefault(kind, []).append({"label": label, "title": title, "code": code, "texts": [s[0] if s else None for s in whole],
+                                                            "vals": [s[1] * mult if s and s[1] is not None else None for s in whole]})
+                for key, _, knd, cre, lre in _LINES + _MORE:
                     if knd != kind:
                         continue
                     rank = 0 if re.search(cre, code) else 1 if re.match(lre, norm) else None
@@ -870,7 +883,256 @@ def _streak(vals):
     return n
 
 
-def card_numbers(x, rc, title, listed=True):
+_TITLE_TAG = re.compile(r"<TITLE[^>]*>(.*?)</TITLE>", re.S | re.I)
+_P_TAG = re.compile(r"<P\b[^>]*>(.*?)</P>", re.S | re.I)
+_NOTE_HEAD = re.compile(r"^\s*(\d{1,2})\s*\.\s*([가-힣][가-힣\s·ㆍ,및과와등()]{1,40})")
+_NOTE_TAIL = re.compile(r"\s*\((?:연결|별도)\)\s*$")
+_NOTE_BODY = re.compile(r"(?<=[가-힣)])\s*(?:당기\s*(?:및|와|말)|전기\s*말|보고기간|당사는|회사는|연결실체는|연결회사는|지배기업은|\(\d\))")
+_FIN_NOTE = re.compile(r"금융\s*(?:이익|수익|손익|원가|비용)")
+_INT_ROW = re.compile(r"^\s*이자\s*비용\s*$")
+BIG_MOVE = 0.30
+BIG_BASE = 0.01
+BIG_CAP = 10
+_FIN_CO = re.compile(r"^6[456]")
+
+
+def note_section(x, sep=True):
+    """사업보고서의 '재무제표 주석'(sep) 또는 '연결재무제표 주석' 절 → (시작, 끝, 절 제목) — 없으면 None."""
+    ts = [(m.start(), notes._cell(m.group(1)).strip()) for m in _TITLE_TAG.finditer(x or "")]
+    want = re.compile(r"^\d+\.\s*재무제표\s*주석$" if sep else r"^\d+\.\s*연결\s*재무제표\s*주석$")
+    for i, (p, t) in enumerate(ts):
+        if want.match(t):
+            end = x.find("</SECTION-2>", p)
+            return p, end if end > 0 else next((q for q, u in ts[i + 1:] if re.match(r"^\d+\.\s", u)), len(x)), t
+    return None
+
+
+def _anchor(x, pos, text):
+    """원문 BODY를 빈칸 없이 이어 붙였을 때 pos 자리의 text가 몇 번째인지 → 그만큼 같은 글을 되풀이한 길잡이 목록.
+    화면은 길잡이를 차례로 찾아 좁혀 가므로, 앞쪽의 '…주석 참조' 같은 글에 걸리지 않고 바로 그 제목에 닿는다."""
+    m = re.search(r"<BODY[^>]*>", x)
+    s = _sq(html.unescape(re.sub(r"<[^>]+>", "", x[m.end() if m else 0:pos].replace("&cr;", " "))))
+    return [text] * (s.count(_sq(text)) + 1)
+
+
+def _head_mark(x, hd):
+    """주석 제목 'N. 제목'에 칠할 자리 (같은 제목이 앞에 있으면 건너뛴다)."""
+    k = f"{hd['no']}. {hd['title']}"
+    return _mark(None, k, sec=_anchor(x, hd["pos"], k)[:-1] or None)
+
+
+def note_heads(x, a, b):
+    """주석 절 안의 번호 붙은 주석 제목 ('28. 금융수익과 금융비용') → [{pos, no, title, text}].
+    글 문단(P)에 적힌 제목과 주석마다 단 작은 제목(TITLE)을 함께 본다. 번호가 앞에서부터 커지는 가장 긴 줄만 제목으로 친다
+    (주석 안의 '1. … 2. …' 목록이나 '3. …'으로 시작하는 문단을 제목으로 잘못 잡지 않으려고)."""
+    found = []
+    for pat in (_P_TAG, _TITLE_TAG):
+        for m in pat.finditer(x, a, b):
+            if m.start() == a:
+                continue
+            t = notes._cell(m.group(1)).strip()
+            h = _NOTE_HEAD.match(t)
+            if h and len(t) < 3000:
+                found.append((m.start(), int(h.group(1)), h, t))
+    found.sort(key=lambda v: v[0])
+    best, prev = [1] * len(found), [-1] * len(found)
+    for i in range(len(found)):
+        for j in range(i):
+            if found[j][1] < found[i][1] and best[j] + 1 > best[i]:
+                best[i], prev[i] = best[j] + 1, j
+    i = max(range(len(found)), key=lambda k: (best[k], -k)) if found else -1
+    keep = []
+    while i >= 0:
+        keep.append(found[i])
+        i = prev[i]
+    return [{"pos": pos, "no": str(no), "title": _NOTE_TAIL.sub("", re.sub(r"[\s(]+$", "", _NOTE_BODY.split(h.group(2))[0])).strip(), "text": _clip(t, 60)}
+            for pos, no, h, t in reversed(keep)]
+
+
+def interest(x):
+    """별도 재무제표 주석의 금융원가(금융비용) 표 '이자비용' 줄 → {cur, prev (원), texts, head, unit} 또는 {why: 못 읽은 까닭}.
+    '이자비용'만 적힌 줄이 금융수익·금융원가 주석 표에 있고, 숫자가 두 칸(당기·전기)이며 단위와 당기·전기 칸 이름을 찾았을 때만 읽는다."""
+    s = note_section(x, True)
+    if not s:
+        return {"why": "사업보고서에서 '재무제표 주석' 절을 찾지 못했습니다"}
+    a, b, stitle = s
+    hs = note_heads(x, a, b)
+    for t in _TABLE.finditer(x, a, b):
+        hd = [h for h in hs if h["pos"] < t.start()]
+        if not hd or not _FIN_NOTE.search(hd[-1]["title"]):
+            continue
+        hd, rows = hd[-1], _rows(t.group(0))
+        k = next((i for i, r in enumerate(rows) if r and _INT_ROW.match(r[0][1])), None)
+        if k is None:
+            continue
+        name = f"{hd['no']}. {hd['title']}"
+        vals = [c[1].strip() for c in rows[k][1:] if c[1].strip()]
+        hd = dict(hd, anchor=_anchor(x, hd["pos"], f"{hd['no']}. {hd['title']}"))
+        if len(vals) != 2 or any(_amount(v) is None and not re.fullmatch(r"[-–—]", v) for v in vals):
+            return {"why": f"'{name}' 주석의 '이자비용' 줄에 숫자가 {len(vals)}칸 있어 당기·전기를 가를 수 없습니다", "head": hd, "sec": stitle}
+        upto = t.group(0).find("이자")
+        u = list(_UNIT.finditer(notes._cell(x[hd["pos"]:t.start() + max(upto, 0)])))
+        if not u:
+            return {"why": f"'{name}' 주석에서 금액 단위를 찾지 못했습니다", "head": hd, "sec": stitle}
+        head = " ".join(c[1] for r in rows[:k] for c in r)
+        cur, prev = re.search(r"당\s*기", head), re.search(r"전\s*기", head)
+        terms = [int(v) for v in re.findall(r"제\s*(\d+)\s*\(?\s*당?\s*\)?\s*기", head)]
+        if cur and prev:
+            flip = prev.start() < cur.start()
+        elif len(terms) >= 2 and terms[0] != terms[1]:
+            flip = terms[0] < terms[1]
+        else:
+            return {"why": f"'{name}' 주석 표에서 당기·전기 칸 이름을 찾지 못했습니다", "head": hd, "sec": stitle}
+        mult = _UNIT_K.get(_sq(u[-1].group(1)), 1.0)
+        nums = [abs(_amount(v) or 0.0) * mult for v in vals]
+        if flip:
+            nums, vals = nums[::-1], vals[::-1]
+        return {"cur": nums[0], "prev": nums[1], "texts": vals, "head": hd, "unit": _sq(u[-1].group(1)), "sec": stitle}
+    return {"why": "금융수익·금융원가(금융비용) 주석 표에서 '이자비용' 줄을 찾지 못했습니다"}
+
+
+def _ratio(a, b):
+    return None if a is None or not b else a / b
+
+
+def _pct(v):
+    return "-" if v is None else f"{v * 100:,.1f}%"
+
+
+def _times(v):
+    return "-" if v is None else f"{v:,.2f}배"
+
+
+def big_moves(st):
+    """한 기준(별도 또는 연결)의 전체 줄에서 크게 움직인 계정 (어림) → [(표 종류, 줄, 증감, 증감률)], 큰 것부터."""
+    rows = st["rows"]
+    base = {"BS": (rows.get("assets") or {}).get("vals"), "CF": (rows.get("assets") or {}).get("vals"),
+            "IS": (rows.get("rev") or {}).get("vals") or (rows.get("assets") or {}).get("vals")}
+    out = []
+    for kind, lst in st.get("full", {}).items():
+        ref = base.get(kind)
+        if not ref or not ref[0]:
+            continue
+        floor = abs(ref[0]) * BIG_BASE
+        for r in lst:
+            cur, prev = r["vals"][0], r["vals"][1]
+            if cur is None or prev is None or _sq(_NUMBERING.sub("", r["label"])) in ("자산총계", "부채총계", "자본총계", "부채와자본총계", "자본과부채총계"):
+                continue
+            d = cur - prev
+            if abs(d) < floor or (prev and abs(d) / abs(prev) < BIG_MOVE):
+                continue
+            out.append((kind, r, d, d / abs(prev) if prev else None))
+    out.sort(key=lambda z: -abs(z[2]))
+    return out
+
+
+def _rmarks(r):
+    """재무제표 한 줄의 값 칸들 → 형광펜 자리."""
+    return [_mark(r["label"], t, sec=[r["title"]] if r["title"] else None) for t in r["texts"] if t and not _none(t) and _sq(t) != "0"]
+
+
+def _int_marks(ir, only=None):
+    """이자비용 줄의 칸 → 형광펜 자리. only = 0(당기 칸만) 또는 1(전기 칸만)."""
+    texts = ir["texts"] if only is None else [ir["texts"][only]]
+    return [_mark("이자비용", t, sec=ir["head"]["anchor"]) for t in texts if t and not re.fullmatch(r"[-–—]", t)]
+
+
+def _coverage(c, x, st, ylab, rc, title, listed, prev_read, fin_co):
+    """이자보상배율 = 영업이익 ÷ 이자비용 (외부감사규정 제12조 ③, 별도재무제표). 3개 사업연도 연속 1 미만이면 외부감사법 제11조 ① 6호 다목."""
+    lead = "별도 이자보상배율 (영업손익 ÷ 이자비용)"
+    if fin_co:
+        _line(c, f"{lead}: 금융·보험업 회사는 영업이익 산정 방식이 달라(외부감사규정 제12조 ③) 계산하지 않았습니다.")
+        return
+    op = (st.get("S") or {"rows": {}})["rows"].get("op")
+    if not op:
+        _line(c, f"{lead}: 별도 손익계산서에서 영업손익 줄을 읽지 못해 계산하지 않았습니다.")
+        return
+    ir = interest(x)
+    if "why" in ir:
+        hd = ir.get("head")
+        _line(c, f"{lead}: 못 읽음 — {ir['why']}. 별도 재무제표 주석의 금융원가에서 이자비용을 직접 확인하세요.",
+              _ev(rc, title, _mark(None, f"{hd['no']}. {hd['title']}", sec=hd["anchor"][:-1] or None)) if hd else None)
+        return
+    ints, src = [ir["cur"], ir["prev"], None], [(rc, title, ir)]
+    rat = [_ratio(op["vals"][i], ints[i]) for i in range(2)] + [None]
+    below = lambda v: v is not None and v < 1
+    memo = ""
+    if below(rat[0]) and below(rat[1]) and prev_read:
+        got = prev_read()
+        ir2 = interest(got[2]) if got and got[2] else {"why": "전년도 사업보고서 원문을 받지 못했습니다"}
+        if "why" in ir2:
+            memo = f" · 전전기 이자비용은 못 읽음 ({ir2['why']})"
+        else:
+            ints[2], rat[2] = ir2["prev"], _ratio(op["vals"][2], ir2["prev"])
+            src.append((got[0], got[1], ir2))
+    n = 0
+    for v in rat:
+        if not below(v):
+            break
+        n += 1
+    part = lambda i: (f"{ylab[i]} {_times(rat[i])} (영업손익 {_eok(op['vals'][i])} ÷ 이자비용 {_eok(ints[i])})" if rat[i] is not None
+                      else f"{ylab[i]} 이자비용 없음" if ints[i] == 0 else None)
+    nums = " · ".join(p for p in (part(i) for i in range(3)) if p)
+    if n >= LOSS_YEARS:
+        _sig(c, "bad" if listed else "info", f"별도 이자보상배율이 {LOSS_YEARS}개 사업연도 연속 1 미만 ({nums}) — 외부감사법 제11조 ① 6호 다목의 감사인 지정 사유"
+             + ("" if listed else " (유가증권·코스닥 상장법인이 아니어서 판정하지 않음)"))
+    elif n == LOSS_YEARS - 1:
+        _sig(c, "warn", f"별도 이자보상배율이 최근 {n}개 사업연도 연속 1 미만 ({nums}) — 한 해 더 이어지면 외부감사법 제11조 ① 6호 다목"
+             + (memo and " (전전기는 읽지 못함)"))
+    head = ir["head"]
+    _line(c, f"{lead}: {nums} — 당기부터 연속 1 미만 {n}개 사업연도. 이자비용은 주석 '{head['no']}. {_clip(head['title'], 24)}' (단위 {ir['unit']}){memo}",
+          _ev(rc, title, *_rmarks(op), *_int_marks(ir)), "bad" if n >= LOSS_YEARS and listed else "warn" if n == LOSS_YEARS - 1 else None)
+    for rc2, t2, ir2 in src[1:]:
+        _line(c, f"전전기 이자비용 {_eok(ints[2])} — 전년도 사업보고서 주석 '{ir2['head']['no']}. {_clip(ir2['head']['title'], 24)}'의 전기 칸", _ev(rc2, t2, *_int_marks(ir2, 1)))
+
+
+_RATIOS = [("부채비율", "부채총계 ÷ 자본총계", "liab", "equity"), ("유동비율", "유동자산 ÷ 유동부채", "ca", "cl"),
+           ("영업이익률", "영업손익 ÷ 매출", "op", "rev"), ("순이익률", "당기순손익 ÷ 매출", "ni", "rev")]
+
+
+def _ratios(c, st, ylab, rc, title):
+    """주요 비율 (별도가 있으면 별도, 없으면 연결) — 적힌 숫자로 나눈 값만."""
+    basis = "S" if "S" in st else "C"
+    rows, bname = st[basis]["rows"], "별도" if basis == "S" else "연결"
+    for name, how, a, b in _RATIOS:
+        ra, rb = rows.get(a), rows.get(b)
+        if not ra or not rb:
+            continue
+        vals = []
+        for i in range(3):
+            va, vb = ra["vals"][i], rb["vals"][i]
+            if va is None or vb is None:
+                continue
+            vals.append(f"{ylab[i]} " + ("자본총계 0 이하" if name == "부채비율" and vb <= 0 else _pct(_ratio(va, vb))))
+        if vals:
+            _line(c, f"{bname} {name} ({how}): " + " · ".join(vals), _ev(rc, title, *_rmarks(ra), *_rmarks(rb)))
+
+
+def _folds(c, st, ylab, rc, title):
+    """접어 두는 표: 크게 움직인 계정(어림) · 재무제표 전체 줄."""
+    folds = []
+    basis = "S" if "S" in st else "C"
+    bname = "별도" if basis == "S" else "연결"
+    moves = big_moves(st[basis])
+    rule = f"어림: 전기 대비 {BIG_MOVE:.0%} 넘게 변하고 증감액이 자산총계(손익 줄은 매출)의 {BIG_BASE:.0%} 이상"
+    _line(c, f"크게 움직인 계정 ({bname}, {rule}): " + (f"{len(moves)}개 — 아래 '크게 움직인 계정' 표" + (f"에 큰 것부터 {BIG_CAP}개" if len(moves) > BIG_CAP else "") if moves else "없음"))
+    if moves:
+        folds.append({"t": f"크게 움직인 계정 — {bname} ({rule})",
+                      "table": {"head": ["과목", "표", ylab[0], ylab[1], "증감", "증감률"],
+                                "rows": [[r["label"], _KIND[k], _eok(r["vals"][0]), _eok(r["vals"][1]), ("+" if d > 0 else "") + _eok(d), "새로 생김" if p is None else f"{p:+.0%}"]
+                                         for k, r, d, p in moves[:BIG_CAP]],
+                                "evs": [_ev(rc, title, *_rmarks(r)) for _, r, _, _ in moves[:BIG_CAP]]}})
+    for b, bn in (("S", "별도"), ("C", "연결")):
+        for k in ("BS", "IS", "CF"):
+            lst = (st.get(b) or {}).get("full", {}).get(k) or []
+            if lst:
+                folds.append({"t": f"{bn} {_KIND[k]} 전체 줄 ({len(lst)}줄)",
+                              "table": {"head": ["억원"] + ylab[:3], "rows": [[r["label"]] + [_eok(v) for v in r["vals"]] for r in lst],
+                                        "evs": [_ev(rc, title, *_rmarks(r)) for r in lst]}})
+    c["folds"] = folds
+
+
+def card_numbers(x, rc, title, listed=True, prev_read=None, fin_co=False):
     c = _card(7, "numbers", "3개 사업연도 숫자", "가장 최근 사업보고서의 재무제표 본문 (연결·별도 재무상태표, 손익계산서, 현금흐름표의 당기·전기·전전기 칸)")
     st = statements(x) if x else {}
     st = {b: s for b, s in st.items() if s["rows"]}
@@ -910,6 +1172,9 @@ def card_numbers(x, rc, title, listed=True):
         ro = other and other["rows"].get(key)
         if ro and _streak(ro["vals"]) >= LOSS_YEARS > n:
             _sig(c, "info", f"연결 {name}은 {LOSS_YEARS}개 사업연도 연속 0보다 작음 — 감사인 지정 사유는 별도 기준이라 해당하지 않지만 계속기업 평가에서 볼 것")
+    _coverage(c, x, st, ylab, rc, title, listed, prev_read, fin_co)
+    _ratios(c, st, ylab, rc, title)
+    _folds(c, st, ylab, rc, title)
     op = next((st[b]["rows"]["op"] for b in ("S", "C") if b in st and st[b]["rows"].get("op")), None)
     c["say"] = "영업손익 " + " · ".join(_eok(v) for v in op["vals"] if v is not None) + (" (별도, 당기·전기·전전기)" if "S" in st and st["S"]["rows"].get("op") else " (연결)") if op else "영업손익 줄을 읽지 못함"
     c["refs"] = [{"t": title, "rc": rc}]
@@ -964,7 +1229,328 @@ def card_links(co, items, today, latest):
     return c
 
 
-_MARKET = {"Y": "유가증권시장", "K": "코스닥시장", "N": "코넥스시장", "E": "비상장(기타)"}
+_SIDO = re.compile(r"서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충청|충북|충남|전라|전북|전남|경상|경북|경남|제주|대한민국|한국")
+_SHARE = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
+
+
+def _home(addr):
+    """주소 → '국내'(시·도 이름이 있음) / '해외로 보임' / '-'."""
+    if _none(addr):
+        return "-"
+    return "국내" if _SIDO.search(addr[:24]) else "해외로 보임"
+
+
+def subsidiaries(x):
+    """종속회사 표 셋 → {sum: 요약 칸, new: [(회사, 사유)], out: [(회사, 사유)], rows: [상세 줄], unit}."""
+    g = groups(x)
+    out = {"sum": _coded(g["SUB_CMPN_SMR"][0][1]) if g.get("SUB_CMPN_SMR") else {}, "new": [], "out": [], "rows": [], "unit": 1.0, "found": bool(g.get("SUB_CMPN"))}
+    for _, body in g.get("CONT_CHG") or []:
+        for row in _rows(body):
+            d = {code: t for code, t, _ in row if code}
+            for k, a, b in (("new", "NEW_CPY", "NEW_RES"), ("out", "EXP_CPY", "EXP_RES")):
+                if not _none(d.get(a)):
+                    out[k].append((int(d[a]) if d[a].strip().isdigit() else d[a], "" if _none(d.get(b)) else d[b]))
+    for _, body in g.get("SUB_CMPN") or []:
+        for row in _rows(body):
+            d = {code: t for code, t, _ in row if code}
+            if "WON" in d:
+                out["unit"] = _UNIT_K.get(_sq(re.sub(r"[()단위:：\s]", "", d["WON"])), out["unit"])
+            if not _none(d.get("CRP_NM")):
+                out["rows"].append({"name": d["CRP_NM"], "est": d.get("EST_DT", ""), "addr": d.get("ADR", ""), "biz": d.get("M_IND", ""), "assets": d.get("KEY_IND", ""),
+                                    "rule": d.get("RUL_REL", ""), "major": d.get("M_SUB_COM", "")})
+    return out
+
+
+def card_subs(x, rc, title):
+    c = _card(9, "subs", "종속회사·연결 범위", "가장 최근 사업보고서의 '연결대상 종속회사 현황(요약)'·'연결대상회사의 변동내용' 표와 상세표 '연결대상 종속회사 현황(상세)'")
+    if not x:
+        return _empty(c, "사업보고서 원문이 없어 읽지 못했습니다.")
+    s = subsidiaries(x)
+    sm = s["sum"]
+    n = lambda k: "0" if _none(sm.get(k)) else sm[k]
+    if not sm and not s["rows"]:
+        return _empty(c, "사업보고서에서 종속회사 표를 찾지 못했습니다.")
+    if sm:
+        _line(c, f"연결대상 종속회사: 기초 {n('BASE_SUM')} → 증가 {n('INC_SUM')} · 감소 {n('DEC_SUM')} → 기말 {n('FIN_SUM')}곳 (주요종속회사 {n('MSUB_SUM')}곳)",
+              _ev(rc, title, _mark(None, *[sm[k] for k in ("BASE_SUM", "INC_SUM", "DEC_SUM", "FIN_SUM") if not _none(sm.get(k))], sec=["연결대상회사수"])))
+    for k, word, look in (("new", "신규연결", "사업결합 회계처리(취득일·취득대가 배분)와 연결 시작 시점을 확인"),
+                          ("out", "연결제외", "처분손익·지배력 상실 시점과 남은 지분의 회계처리를 확인")):
+        if s[k]:
+            cnt = sum(a if isinstance(a, int) else 1 for a, _ in s[k])
+            names = ", ".join((f"사유 '{_clip(b, 40)}'" if isinstance(a, int) else f"{_clip(a, 30)}" + (f" ({_clip(b, 20)})" if b else "")) for a, b in s[k][:6]) + (f" 외 {len(s[k]) - 6}줄" if len(s[k]) > 6 else "")
+            if any(isinstance(a, int) for a, _ in s[k]):
+                names += " — 회사 이름 칸에 곳 수만 적혀 있어 이름은 원문 사유 칸에서 확인"
+            first = s[k][0]
+            _line(c, f"당기 {word} {cnt}곳: {names}", _ev(rc, title, _mark(None, first[1] if isinstance(first[0], int) else first[0], sec=["연결대상회사의 변동내용"])))
+            _sig(c, "info", f"당기 {word} {cnt}곳 — {look}")
+    if s["rows"]:
+        rows, evs, low = [], [], []
+        for r in s["rows"]:
+            v = _amount(r["assets"])
+            m = _SHARE.search(r["rule"] or "")
+            if m and float(m.group(1)) <= 50:
+                low.append(f"{_clip(r['name'], 30)} ({_clip(r['rule'], 30)})")
+            rows.append([_clip(r["name"], 40), _home(r["addr"]), _clip(r["biz"], 30), "-" if v is None else _eok(v * s["unit"]), _clip(r["rule"], 30), "예" if re.search(r"^해당|^예|^O$", r["major"].strip()) else "-"])
+            evs.append(_ev(rc, title, _mark(None, r["name"], sec=["연결대상 종속회사 현황(상세)"])))
+        c["table"] = {"head": ["회사", "주소", "주요사업", "자산총액", "지배관계 근거", "주요종속"], "rows": rows, "evs": evs}
+        home = sum(1 for r in s["rows"] if _home(r["addr"]) == "국내")
+        _line(c, f"상세표의 종속회사 {len(s['rows'])}곳 — 주소가 국내 시·도로 적힌 곳 {home} · 그 밖(해외로 보임) {len(s['rows']) - home}. 자산총액은 상세표의 '최근사업연도말자산총액'")
+        if low:
+            _sig(c, "warn", f"지분율 50% 이하로 적힌 종속회사 {len(low)}곳 ({', '.join(low[:3])}{' …' if len(low) > 3 else ''}) — 지배력 판단 근거(실질 지배력·잠재적 의결권·약정)를 확인 (어림)")
+    elif s["found"] is False and sm and not _none(sm.get("FIN_SUM")):
+        _line(c, "상세표 '연결대상 종속회사 현황(상세)'를 찾지 못했습니다 — 원문 XII. 상세표에서 확인하세요.")
+    cnt = lambda k: sum(a if isinstance(a, int) else 1 for a, _ in s[k])
+    c["say"] = f"종속회사 기말 {n('FIN_SUM')}곳" + (f" · 신규 {cnt('new')} · 제외 {cnt('out')}" if s["new"] or s["out"] else "") if sm else f"종속회사 {len(s['rows'])}곳"
+    c["refs"] = [{"t": title, "rc": rc}]
+    return c
+
+
+_FIN_ROLE = re.compile(r"재무|회계|CFO|자금|경영\s*관리|경영\s*지원", re.I)
+_ROLE = re.compile(r"\[[^\]]*\]|대표이사|사내이사|사외이사|기타\s*비상무\s*이사|비?상근\s*감\s*사|감사\s*위원(?:회\s*위원)?|감\s*사")
+_LEN = re.compile(r"^\s*(?:(\d+)\s*년)?\s*(?:(\d+)\s*개월)?\s*(미만)?")
+_AUD_ROLE = re.compile(r"감사")
+CFO_NEW = 12
+_DAY = re.compile(r"(\d{4})\s*[.년-]\s*(\d{1,2})(?:\s*[.월-]\s*(\d{1,2}))?")
+
+
+def _since_months(per, end):
+    """재직기간 칸 → 달 수. '1년 3개월'·'66개월'·'1개월 미만'처럼 기간으로 적었으면 그 값, 'YYYY.MM.DD ~ 현재'처럼 날짜로 적었으면 end(YYYY-MM-DD)까지 센 값.
+    연도를 두 자리로 적은 날짜('03.10.24~')나 그 밖의 글은 None (미루어 읽지 않는다)."""
+    g = _LEN.match(per or "")
+    if g and (g.group(1) or g.group(2)):
+        n = int(g.group(1) or 0) * 12 + int(g.group(2) or 0)
+        return max(n - 1, 0) if g.group(3) else n
+    m = _DAY.search(per or "")
+    if not m:
+        return None
+    y, mo = int(m.group(1)), int(m.group(2))
+    ey, em = int(end[:4]), int(end[5:7])
+    return (ey - y) * 12 + (em - mo)
+
+
+def officers(x):
+    """임원 현황 표 → [{name, pos, reg, full, job, per, until, rel}]."""
+    out = []
+    for _, body in groups(x).get("SH5_DRCT_STT") or []:
+        for row in _rows(body):
+            d = {code: t for code, t, _ in row if code}
+            if not _none(d.get("SH5_NM_T")):
+                out.append({"name": d["SH5_NM_T"], "pos": d.get("SH5_LEV", ""), "reg": d.get("SH5_REG_DRCT", ""), "full": d.get("SH5_FUL", ""), "job": d.get("SH5_OBJ", ""),
+                            "per": d.get("SH5_PER", ""), "until": d.get("SH5_FIH", ""), "rel": d.get("SH5_RLTN", "")})
+    return out
+
+
+def _entries(t):
+    """'[사임]사내이사 갑[임기만료]사외이사 을감사 병(사임)'처럼 줄바꿈 없이 붙은 칸 → [(묶음 꼬리표, 직위, 나머지 글)]."""
+    out, label = [], ""
+    ms = list(_ROLE.finditer(t or ""))
+    for i, m in enumerate(ms):
+        rest = (t[m.end():ms[i + 1].start()] if i + 1 < len(ms) else t[m.end():]).strip()
+        if m.group(0).startswith("["):
+            label = m.group(0)
+            continue
+        out.append((label, re.sub(r"\s+", "", m.group(0)), rest))
+    return out
+
+
+def _entries_text(t):
+    """붙은 칸을 사람마다 쉼표로 나눠 다시 쓴다. 나눌 직위 글자가 없으면 그대로."""
+    es = _entries(t)
+    if not es:
+        return t
+    return ", ".join((f"{lb} " if lb else "") + f"{role} {rest}".strip() for lb, role, rest in es)
+
+
+def _audit_quit(t):
+    """변동 칸에서 감사(위원)가 사임·중도퇴임·해임으로 적힌 사람 → ['감사 병(사임)']. '퇴임'만 적힌 것은 임기만료일 수 있어 세지 않는다."""
+    return [f"{role} {rest}".strip() for lb, role, rest in _entries(t)
+            if "감사" in role and re.search(r"사임|중도|해임", lb + rest) and not re.search(r"임기\s*만료", lb + rest)]
+
+
+def exec_changes(x):
+    """'경영진 및 감사의 중요한 변동' 표 → [{date, date_txt, gm, new, again, gone}]."""
+    out = []
+    for _, body in groups(x).get("MNG_IMP_CHG") or []:
+        for row in _rows(body):
+            d = {code: t for code, t, _ in row if code}
+            if not _none(d.get("CHG_DT")):
+                out.append({"date": dart.kdate(d["CHG_DT"]), "date_txt": d["CHG_DT"], "gm": d.get("GM_TYPE", ""),
+                            "new": "" if _none(d.get("NAPP_NM")) else d["NAPP_NM"], "again": "" if _none(d.get("RAPP_NM")) else d["RAPP_NM"],
+                            "gone": "" if _none(d.get("DISM_NM")) else d["DISM_NM"]})
+    return out
+
+
+def holders(x):
+    """최대주주·특수관계인 표, 5% 이상 주주 표, 최대주주(법인)의 기본정보·변동내역 → dict."""
+    g = groups(x)
+    out = {"owner": None, "total": None, "base": "", "five": [], "corp": None, "corp_chg": [], "staff": []}
+    for _, body in g.get("BSH_SPCL") or []:
+        for row in _rows(body):
+            d = {code: t for code, t, _ in row if code}
+            out["base"] = out["base"] or d.get("SH5_CUR_DT", "")
+            if not out["owner"] and not _none(d.get("SH5_NM_T")) and re.search(r"본인|최대\s*주주", d.get("SH5_RET", "")):
+                out["owner"] = {"name": d["SH5_NM_T"], "rate": d.get("SH5_END_RT", ""), "cnt": d.get("SH5_END_CNT", "")}
+            if not out["total"] and not _none(d.get("STK_RATE_GIML")) and re.search(r"보통|의결권\s*있는", d.get("SH5_STK_KNDT", "") or "보통"):
+                out["total"] = {"rate": d["STK_RATE_GIML"], "cnt": d.get("STK_CNT_GIML", "")}
+    for _, body in g.get("SH5_PRE_STT") or []:
+        for row in _rows(body):
+            d = {code: t for code, t, _ in row if code}
+            if not _none(d.get("SH5_NM")):
+                out["five"].append({"name": d["SH5_NM"], "cnt": d.get("SH5_TOT_CNT", ""), "rate": d.get("SH5_TOT_RT", "")})
+    for _, body in g.get("THD_ASN_BAS") or []:
+        d = _coded(body)
+        if not out["corp"] and not _none(d.get("BAS_NAME")):
+            out["corp"] = {k: ("" if _none(d.get(c)) else d[c]) for k, c in (("name", "BAS_NAME"), ("cnt", "BAS_CNT"), ("ceo", "BAS_NAM1"), ("ceo_rt", "BAS_RAT1"),
+                                                                          ("top", "BAS_NAM3"), ("top_rt", "BAS_RAT3"))}
+    for _, body in g.get("THD_ASN_BASK") or []:
+        for row in _rows(body):
+            d = {code: t for code, t, _ in row if code}
+            if not _none(d.get("BAS_DATE")):
+                out["corp_chg"].append({"date": dart.kdate(d["BAS_DATE"]), "ceo": "" if _none(d.get("BAS_NAM1")) else d["BAS_NAM1"],
+                                        "top": "" if _none(d.get("BAS_NAM3")) else d["BAS_NAM3"], "top_rt": d.get("BAS_RAT3", "")})
+    for _, body in g.get("IAM_OO_TBL1") or []:
+        for row in _rows(body):
+            d = {code: t for code, t, _ in row if code}
+            if not _none(d.get("IOO_ISS")):
+                out["staff"].append({k: d.get(c, "") for k, c in (("unit", "IOO_ISS"), ("tot", "IOO_TOT"), ("a", "IOO_A"), ("b", "IOO_B"), ("mon", "IOO_AVR_CRR"))})
+    return out
+
+
+def card_people(x, rc, title, today, period):
+    c = _card(10, "people", "사람·지분", "가장 최근 사업보고서의 임원 현황, '경영진 및 감사의 중요한 변동', 최대주주·5% 이상 주주 표, 최대주주(법인)의 기본정보, 내부회계 담당 인력 표")
+    if not x:
+        return _empty(c, "사업보고서 원문이 없어 읽지 못했습니다.")
+    offs, chg, h = officers(x), exec_changes(x), holders(x)
+    if not (offs or chg or h["owner"] or h["five"] or h["staff"]):
+        return _empty(c, "사업보고서에서 임원·주주 표를 찾지 못했습니다.")
+    end = period or today
+    rows, evs, new_cfo = [], [], []
+    for o in offs:
+        fin, aud = bool(_FIN_ROLE.search(o["job"] + " " + o["pos"])), bool(_AUD_ROLE.search(o["pos"] + " " + o["reg"]))
+        if not (fin or aud or re.search(r"사내|사외|등기|감사|기타", o["reg"]) and not re.search(r"미등기", o["reg"])):
+            continue
+        mon = _since_months(o["per"], end)
+        if fin and not aud and mon is not None and mon < CFO_NEW:
+            new_cfo.append(f"{o['name']} ({_clip(o['job'] or o['pos'], 20)}, {o['per'].strip()})")
+        rows.append([o["name"], _clip(o["pos"], 20), _clip(o["reg"], 14), _clip(o["job"], 24), _clip(o["per"], 24), _clip(o["until"], 12), _clip(o["rel"], 12)])
+        evs.append(_ev(rc, title, _mark(o["name"], o["per"], sec=["임원 현황"]) if not _none(o["per"]) else _mark(None, o["name"], sec=["임원 현황"])))
+    if rows:
+        c["table"] = {"head": ["성명", "직위", "등기임원", "담당업무", "재직기간", "임기만료", "최대주주와의 관계"], "rows": rows, "evs": evs}
+        _line(c, f"임원 현황 {len(offs)}명 가운데 등기임원과 재무·회계·감사 담당 {len(rows)}명을 표에 놓았습니다. 재직기간은 원문 그대로 (날짜로 적힌 곳은 {end}까지 세어 알림에 씀).")
+    if new_cfo:
+        _sig(c, "warn", f"재무·회계 담당 임원의 재직이 {CFO_NEW}개월이 안 됨: {', '.join(new_cfo[:3])} — 인수인계와 결산 담당자의 경험을 확인 (어림)")
+    since = _add_year(today, -YEARS)
+    recent = [e for e in chg if e["date"] and e["date"] >= since]
+    for e in recent[:LINE_CAP]:
+        parts = [f"선임 {_entries_text(e['new'])}" if e["new"] else "", f"재선임 {_entries_text(e['again'])}" if e["again"] else "",
+                 f"임기만료·해임 {_entries_text(e['gone'])}" if e["gone"] else ""]
+        quit_aud = _audit_quit(e["gone"])
+        _line(c, f"{e['date_txt']} {'' if _none(e['gm']) else e['gm']} — " + " · ".join(_clip(p, 90) for p in parts if p),
+              _ev(rc, title, _mark(None, e["date_txt"], sec=["경영진 및 감사의 중요한 변동"])), "warn" if quit_aud else None)
+        if quit_aud:
+            _sig(c, "warn", f"감사(위원)가 사임·해임으로 물러난 것으로 적힘 ({e['date_txt']}: {', '.join(quit_aud[:2])}) — 사유와 감사인과의 의견 차이가 있었는지 확인 (어림)")
+    if chg and not recent:
+        _line(c, f"최근 {YEARS}년 안에 '경영진 및 감사의 중요한 변동' 표에 적힌 변동이 없습니다.")
+    if h["owner"]:
+        o, t = h["owner"], h["total"]
+        _line(c, f"최대주주 {o['name']} 기말 지분 {o['rate']}%" + (f" · 특수관계인 포함 {t['rate']}%" if t else "") + (f" ({h['base']} 기준)" if h["base"] else ""),
+              _ev(rc, title, _mark(o["name"], o["rate"], sec=["최대주주 및 특수관계인의 주식소유 현황"])))
+    if h["five"]:
+        _line(c, "5% 이상 주주: " + " · ".join(f"{_clip(f['name'], 30)} {f['rate']}%" for f in h["five"][:6]) + (f" 외 {len(h['five']) - 6}명" if len(h["five"]) > 6 else ""),
+              _ev(rc, title, _mark(h["five"][0]["name"], h["five"][0]["rate"], sec=["5% 이상 주주"])))
+    if h["corp"]:
+        p = h["corp"]
+        _line(c, f"최대주주가 법인·단체: {p['name']}" + (f" (출자자 {p['cnt']}명)" if p["cnt"] else "") + (f" — 대표 {p['ceo']}" if p["ceo"] else "")
+              + (f" · 그 법인의 최대출자자 {p['top']} {p['top_rt']}%" if p["top"] else " · 그 법인의 최대출자자는 표에 없음"),
+              _ev(rc, title, _mark(None, p["name"], sec=["최대주주(법인 또는 단체)의 기본정보"])))
+        moved = [e for e in h["corp_chg"] if e["date"] and e["date"] >= since]
+        tops = []
+        for e in sorted(h["corp_chg"], key=lambda e: e["date"] or ""):
+            if e["top"] and (not tops or _sq(tops[-1]) != _sq(e["top"])):
+                tops.append(e["top"])
+        if moved and len(tops) > 1 and any(e["top"] for e in moved):
+            _sig(c, "info", f"최대주주 법인의 최대출자자가 바뀐 적이 있음 ({' → '.join(_clip(t, 20) for t in tops[-3:])}, 최근 {YEARS}년 변동 {len(moved)}건) — 실질 지배자와 특수관계자 범위를 확인")
+    if h["staff"]:
+        acc = next((s for s in h["staff"] if re.search(r"회계\s*처리", s["unit"])), None)
+        _line(c, "내부회계 담당 인력: " + " · ".join(f"{_clip(s['unit'], 14)} {s['a'] if not _none(s['a']) else 0}명(공인회계사 {s['b'] if not _none(s['b']) else 0})" for s in h["staff"][:6]),
+              _ev(rc, title, _mark(None, h["staff"][0]["unit"], sec=["공인회계사"])))
+        if acc and _none(acc["b"]):
+            _line(c, "회계처리부서의 내부회계 담당 인력 가운데 공인회계사 자격증 소지자가 없다고 적혀 있습니다.")
+    c["say"] = (f"최대주주 {h['owner']['name']} {h['owner']['rate']}%" if h["owner"] else "최대주주 표 없음") + (f" · 최근 {YEARS}년 임원 변동 {len(recent)}건" if chg else "")
+    c["refs"] = [{"t": title, "rc": rc}]
+    return c
+
+
+_TOPICS = [("특수관계자", re.compile(r"특수\s*관계")), ("우발부채·약정", re.compile(r"우발|약정")), ("담보·보증", re.compile(r"담보|지급\s*보증|보증"))]
+NOTE_CUT = 320
+
+
+def note_topics(x, sep):
+    """주석 절에서 주제마다 처음 맞는 주석 제목과 그 아래 글의 앞부분 → [(주제, 제목 dict 또는 None, 글)]."""
+    s = note_section(x, sep)
+    if not s:
+        return None
+    a, b, stitle = s
+    hs = note_heads(x, a, b)
+    out = []
+    if not hs:
+        return []
+    for name, pat in _TOPICS:
+        k = next((i for i, h in enumerate(hs) if pat.search(h["title"])), None)
+        if k is None:
+            out.append((name, None, ""))
+            continue
+        end = hs[k + 1]["pos"] if k + 1 < len(hs) else b
+        body = notes._cell(_TABLE.sub(" [표] ", x[hs[k]["pos"]:end]))
+        body = re.sub(r"(?:\s*\[표\])+", " [표]", body)
+        body = re.sub(r"^\s*" + re.escape(hs[k]["no"]) + r"\s*\.\s*" + re.escape(hs[k]["title"]) + r"(?:\s*\((?:연결|별도)\))?\s*", "", body)
+        out.append((name, dict(hs[k], sec=stitle, full=body, mark=_head_mark(x, hs[k])), _clip(body, NOTE_CUT)))
+    return out
+
+
+def card_notes(x, rc, title):
+    c = _card(11, "notes", "주석 발췌", "가장 최근 사업보고서의 연결재무제표 주석(없으면 재무제표 주석)에서 제목으로 찾은 특수관계자·우발부채와 약정·담보 주석의 앞부분, 감사의견 표의 핵심감사사항 3개 사업연도")
+    if not x:
+        return _empty(c, "사업보고서 원문이 없어 읽지 못했습니다.")
+    got = note_topics(x, False)
+    sep = not got
+    if sep:
+        got = note_topics(x, True) or None
+    which = "재무제표 주석" if sep else "연결재무제표 주석"
+    yrs = audit_opinions(x)
+    if got is None and not any(side and not _none(side["kam"]) for y in yrs for side in (y["sep"] or y["con"],)):
+        return _empty(c, "사업보고서에서 재무제표 주석 절과 핵심감사사항을 찾지 못했습니다.")
+    if got is None:
+        _line(c, f"사업보고서에서 '{which}' 절을 찾지 못했습니다 — 원문의 III. 재무에 관한 사항에서 확인하세요.")
+    else:
+        miss = 0
+        for name, hd, body in got:
+            if not hd:
+                inside = [h for n2, h, _ in sorted(got, key=lambda g: g[0] != "우발부채·약정") if h and n2 != name and "담보" in h["full"]] if name == "담보·보증" else []
+                if inside:
+                    h = inside[0]
+                    _line(c, f"[{name}] 따로 된 주석 제목이 없습니다 — '{h['no']}. {_clip(h['title'], 30)}' 주석 안에 '담보' 글이 있습니다.", _ev(rc, title, h["mark"]))
+                else:
+                    miss += 1
+                    _line(c, f"[{name}] 못 읽음 — {which}에서 이 주제의 주석 제목을 찾지 못했습니다. 원문 주석 목차에서 확인하세요.")
+                continue
+            _line(c, f"[{name}] {which} {hd['no']}. {_clip(hd['title'], 30)} — {body}", _ev(rc, title, hd["mark"]))
+    seen = []
+    for y in yrs:
+        side = y["sep"] or y["con"]
+        t = "" if not side or _none(side["kam"]) else _clip(_kam(side["kam"]), 60)
+        seen.append((y["year"], t))
+    if any(t for _, t in seen):
+        for i, (year, t) in enumerate(seen):
+            before = seen[i + 1][1] if i + 1 < len(seen) else None
+            tag = "" if before is None else " (전년과 같음)" if t and before and _sq(t) == _sq(before) else " (전년과 다름)" if t and _sq(t) != _sq(before or "") else ""
+            _line(c, f"핵심감사사항 {year}: {t or '없음'}{tag}")
+    c["say"] = f"{which} " + ("절 없음" if got is None else f"못 읽은 주제 {miss}가지" if miss else "주제 3가지 찾음")
+    c["refs"] = [{"t": title, "rc": rc}]
+    return c
+
+
+_MARKET ={"Y": "유가증권시장", "K": "코스닥시장", "N": "코넥스시장", "E": "비상장(기타)"}
 _SUB_SEC = ["연결대상 종속회사 현황(요약)", "연결대상회사수"]
 
 
@@ -1023,22 +1609,33 @@ def _check(corp_code, today):
     memo = []
     items = _try(("disc", corp_code), lambda: dart.disclosures(corp_code), 1800) or []
     if not items:
-        memo.append("공시 목록을 받지 못했습니다 — 공시 제목으로 세는 묶음(4·5·6·8)은 비어 있습니다.")
+        memo.append("공시 목록을 받지 못했습니다 — 공시 제목으로 세는 상자(다시 낸 보고서·지배구조 변동·사건·제재·메자닌·자금·상장 유지)는 비어 있습니다.")
     reps = balance.reports(corp_code, items) if items else []
     annual = next((r for r in reps if r["type"] == "사업보고서"), None)
     latest = reps[0] if reps else None
     listed = co.get("corp_cls") in ("Y", "K")
+    fin_co = bool(_FIN_CO.match(co.get("induty_code") or ""))
     x, rc, title = None, None, None
+    before = next((r for r in reps if r["type"] == "사업보고서" and annual and r["period"] == _add_year(annual["period"], -1)), None)
+
+    def prev_read():
+        if not before:
+            return None
+        t2 = f"{before['report_nm']} — 접수 {before['date']}"
+        try:
+            return before["rcept_no"], t2, dart.document_xml(before["rcept_no"])
+        except Exception:
+            return before["rcept_no"], t2, None
     if annual:
         rc, title = annual["rcept_no"], f"{annual['report_nm']} — 접수 {annual['date']}"
         try:
             x = dart.document_xml(rc)
         except Exception:
-            memo.append("가장 최근 사업보고서 원문을 받지 못했습니다 — 사업보고서에서 읽는 묶음(1·2·3·7)은 비어 있습니다.")
+            memo.append("가장 최근 사업보고서 원문을 받지 못했습니다 — 사업보고서에서 읽는 상자(감사인·감사의견·내부회계관리제도·감사보수·감사시간·3개 사업연도 숫자·종속회사·연결 범위·사람·지분·주석 발췌)는 비어 있습니다.")
         if annual["period"] < _add_year(today, -2):
             memo.append(f"가장 최근 사업보고서가 {annual['period']} 결산분입니다 — 그 뒤 사업보고서가 공시 목록에 없습니다.")
     elif items:
-        memo.append("최근 6년 공시 목록에 사업보고서가 없습니다 (사업보고서 제출 대상이 아니거나 새로 상장한 회사) — 사업보고서에서 읽는 묶음(1·2·3·7)은 비어 있습니다.")
+        memo.append("최근 6년 공시 목록에 사업보고서가 없습니다 (사업보고서 제출 대상이 아니거나 새로 상장한 회사) — 사업보고서에서 읽는 상자는 비어 있습니다.")
     if not listed:
         memo.append(f"{_MARKET.get(co.get('corp_cls'), '시장 구분 없음')} 회사입니다 — 외부감사법 제11조 ① 6호·11호(주권상장법인)에 견주는 알림은 '참고'로만 적습니다.")
     try:
@@ -1055,8 +1652,11 @@ def _check(corp_code, today):
              _safe(4, "refile", "다시 낸 보고서", lambda: card_refile(items, today)),
              _safe(5, "gov", "지배구조 변동", lambda: card_gov(x, rc, title, items, today, listed)),
              _safe(6, "events", "사건·제재", lambda: card_events(items, today)),
-             _safe(7, "numbers", "3개 사업연도 숫자", lambda: card_numbers(x, rc, title, listed)),
-             _safe(8, "links", "메자닌·자금·상장 유지", lambda: card_links(co, items, today, latest))]
+             _safe(7, "numbers", "3개 사업연도 숫자", lambda: card_numbers(x, rc, title, listed, prev_read, fin_co)),
+             _safe(8, "links", "메자닌·자금·상장 유지", lambda: card_links(co, items, today, latest)),
+             _safe(9, "subs", "종속회사·연결 범위", lambda: card_subs(x, rc, title)),
+             _safe(10, "people", "사람·지분", lambda: card_people(x, rc, title, today, annual and annual["period"])),
+             _safe(11, "notes", "주석 발췌", lambda: card_notes(x, rc, title))]
     sigs = [dict(s, card=0, name="회사 기본") for s in base["sigs"]]
     for c in cards:
         sigs += [dict(s, card=c["no"], name=c["name"]) for s in c["sigs"]]

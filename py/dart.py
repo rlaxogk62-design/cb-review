@@ -155,7 +155,7 @@ def company(corp_code):
     """DART 기업개황 (주소·법인구분 등). 화면에는 필요한 값만 쓴다."""
     if corp_code not in _company_cache:
         j = _json("company.json", corp_code=corp_code)
-        _company_cache[corp_code] = {k: j.get(k) for k in ("corp_name", "corp_cls", "stock_code", "adres", "est_dt", "acc_mt")}
+        _company_cache[corp_code] = {k: j.get(k) for k in ("corp_name", "corp_cls", "stock_code", "adres", "est_dt", "acc_mt", "induty_code")}
     return _company_cache[corp_code]
 
 

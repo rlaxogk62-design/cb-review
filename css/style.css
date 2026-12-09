@@ -250,6 +250,8 @@ table.rprows tr.lsrow td:not(.l) { white-space: nowrap; text-align: right; } tab
 .obcard { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 12px 14px; margin: 10px 0; max-width: 1020px; scroll-margin-top: 124px; }
 .obhead { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin-bottom: 4px; color: var(--ink); font-size: 14px; } .obhead .obsay { color: var(--text); font-size: 13px; }
 .obcard .scroll { margin: 8px 0 4px; } .bkdetail .obcard table.lsrows { max-width: none; } .bkdetail .obcard ul.lswhy { margin-top: 6px; }
+.obfold { margin: 6px 0 2px; } .obfold > summary { cursor: pointer; color: var(--muted, #666); font-size: 13px; padding: 2px 0; } .obfold[open] > summary { color: inherit; }
+.obfold table.obrows td:first-child { white-space: normal; min-width: 150px; word-break: keep-all; }
 table.obrows td, table.obrows td.l { font-size: 12.5px; line-height: 1.5; min-width: 56px; } table.obrows td:first-child { white-space: nowrap; font-weight: 600; color: var(--ink); } table.obrows th { cursor: default; }
 table.obrows td.n, table.obrows th.n { text-align: right; white-space: nowrap; } table.obrows td.n { font-family: var(--mono); } table.obrows td.l:not(.wide) { white-space: nowrap; } table.obrows td.l.wide { min-width: 170px; }
 table.obrows td.ev { white-space: nowrap; min-width: 0; } table.obrows td.ev .link { margin-right: 0; white-space: nowrap; }
@@ -258,6 +260,7 @@ table.obrows td.ev { white-space: nowrap; min-width: 0; } table.obrows td.ev .li
 .bkdetail ul.oblines { list-style: none; padding-left: 0; } ul.oblines li { padding: 1px 4px 1px 20px; text-indent: -14px; } ul.oblines li > * { text-indent: 0; }
 ul.fdsig .obwhere { color: var(--muted); font-size: 12px; margin-right: 6px; white-space: nowrap; cursor: pointer; text-decoration: underline dotted; }
 .objump > div { margin: 7px 0; font-size: 13px; line-height: 1.7; } .objump button.mini { margin-right: 8px; padding: 3px 10px; font-size: 12px; } .objump .link { margin-left: 6px; white-space: nowrap; }
+.objumpin { margin: 6px 0 10px; padding-left: 10px; border-left: 2px solid var(--line, #ddd); } .objump ul.fdsig { margin: 4px 0; }
 .obbasis { font-size: 11.5px; margin: 6px 0 0; }
 .scroll { overflow-x: auto; }
 /* 근거 원문 창 — 상장 유지 점검·자금 흐름 추적이 같이 쓴다. 넓은 화면은 오른쪽에, 좁은 화면은 아래에 붙는다 */
