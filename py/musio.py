@@ -22,6 +22,8 @@ BONUS = ("금액", "매출액", "공급가액", "잔액", "amount")
 EXCLUDE = ("수량", "단가", "세액", "코드", "번호", "날짜")
 TOTAL_WORDS = {"합계", "소계", "총계", "누계", "계", "total", "subtotal", "grandtotal", "sum"}
 BOOK_FORM = "mus-book-1"
+COVER = "표지"
+IDENT = (("company", "회사", "B3"), ("period_end", "보고기간말", "B4"), ("wp_no", "조서번호", "B5"))
 
 
 class Bad(Exception):
@@ -319,6 +321,7 @@ def read_book(data):
         sheet = list(wb["표본"].iter_rows(min_row=1, values_only=True))
         excluded = [[cell(v)[0] for v in r] for r in wb["제외"].iter_rows(min_row=2, values_only=True)
                     if r and any(v not in (None, "") for v in r)] if "제외" in wb.sheetnames else []
+        cover = {k: cell(wb[COVER][a].value)[0] for k, _, a in IDENT} if COVER in wb.sheetnames else None
     finally:
         wb.close()
     head = [cell(c)[0] for c in (sheet[0] if sheet else [])]
@@ -352,8 +355,11 @@ def read_book(data):
             continue
         if v is not None:
             audits.append({"i": i, "audit": int(v) if float(v).is_integer() else v})
+    if cover is None:
+        cover = rec.get("ident") if isinstance(rec.get("ident"), dict) else {}
+    ident = {k: str(cover.get(k) or "").strip() for k, _, _ in IDENT}
     out = {"kind": "book", "rec": rec, "book_inp": _clean_inp(book_inp), "audits": audits, "sample_rows": rows,
-           "excluded_raw": excluded}
+           "excluded_raw": excluded, "ident": ident}
     before = {a[0]: a[1] for a in rec.get("audits") or ()}
     now = {a["i"]: a["audit"] for a in audits}
     out["audits_changed"] = sum(1 for i in set(before) | set(now) if before.get(i) != now.get(i))
@@ -483,7 +489,7 @@ def route(method, path, body):
     st = json.loads(body or "{}")
     if path == "/api/mus/meta":
         return 200, {"choices": mus.CHOICES, "defaults": mus.DEFAULTS, "label": mus.LABEL, "cell": mus.CELL,
-                     "fixes": mus.FIXES, "version": mus.VERSION}, js, None
+                     "fixes": mus.FIXES, "version": mus.VERSION, "ident": [[k, n, f"{COVER}!{a}"] for k, n, a in IDENT]}, js, None
     if path == "/api/mus/read":
         return 200, read(st), js, None
     if path == "/api/mus/plan":

@@ -1,6 +1,8 @@
 """표본감사(MUS) 조서 엑셀 — 법인 MUS 엑셀(v6)의 MUS 시트와 같은 칸·같은 수식에 표본·요약·기록·제외 시트를 붙인 새 파일.
 
 시트
+  표지   맨 앞. 회사·보고기간말·조서번호(화면에서 넣은 값 — 비우면 빈칸), 계정과목·상태·만든 시각(다른 시트 칸을 끌어옴),
+         서명 칸(작성·검토의 이름·일자·검토 범위 — 엑셀에서 적는다. 도구가 다시 만든 파일은 새 판이라 늘 비어 있다)
   MUS    엑셀 MUS 시트와 같은 칸 배치. 입력과 매크로가 쓰던 칸(B5:G5, C10·D10, E12, D13, C15, C17, C20·D20)은 값,
          K5·C11·D11·C12·D12·F12·E13·C16·C21·D21·G25:I35·C37:I37·C39·C40·C43은 엑셀과 같은 수식(같은 이름: Interval·조정베타 …).
          평가표 C26:D35는 표본 시트의 순위로 끌어오는 수식 — 확인금액을 어느 순서로 적어도 오류율 큰 순서로 RF 증분이 붙는다.
@@ -10,6 +12,8 @@
   기록   상태·변수와 출처·모집단·표본·추출 기록·엑셀과 다르게 계산한 곳, 다시 읽기용 값
   제외   모집단에서 떼어 낸 음수·0원 줄 (있을 때만)
 - 모집단 전체와 추출 수식은 넣지 않는다(파일이 커지고 명세 전체가 남는다).
+- 인쇄: 시트마다 A4·폭 1쪽 맞춤(길이는 쪽수 제한 없음)·머리글(회사·보고기간말 / 시트 이름 / 조서번호)·바닥글(쪽 번호).
+  표본·제외는 제목 줄을 쪽마다(모집단 열 너비는 칸 글자 길이로), 기록은 '다시 읽기용 값' 줄을 인쇄 영역에서 뺀다.
 - 파일은 메모리에서 만들어 돌려주기만 한다.
 """
 import datetime as dt
@@ -39,6 +43,22 @@ def _value(t):
     return t
 
 
+def _wide(t):
+    """보이는 글자 너비 — 한글·한자 같은 넓은 글자는 2칸으로 센다."""
+    return sum(2 if ord(ch) > 0x2E7F else 1 for ch in str(t))
+
+
+def _ident(d):
+    """화면에서 넣은 표지 값(회사·보고기간말·조서번호) → 글자. 없는 칸은 빈칸 — 기본값으로 채우지 않는다."""
+    d = d if isinstance(d, dict) else {}
+    return {k: re.sub(r"\s+", " ", str(d.get(k) or "")).strip()[:100] for k, _, _ in musio.IDENT}
+
+
+def _hf(s, n):
+    """머리글 글자 — '&'는 엑셀 서식 부호라 '&&'로 적는다. 머리글은 서식 부호까지 255자가 한도라 칸마다 n자까지만."""
+    return str(s or "")[:n].replace("&", "&&")
+
+
 def _compute(st):
     inp = musio._inp(st)
     if st.get("resume"):
@@ -65,9 +85,11 @@ def layout(n_rows, n_errors):
 def xlsx(st):
     """POST /api/mus/xlsx → (파일 바이트, 파일 이름). 입력 확인이 없으면 만들지 않는다."""
     from openpyxl import Workbook
-    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.workbook.defined_name import DefinedName
     from openpyxl.worksheet.datavalidation import DataValidation
+    from openpyxl.worksheet.page import PageMargins
+    from openpyxl.worksheet.properties import PageSetupProperties
 
     st = st or {}
     if not st.get("confirmed"):
@@ -97,6 +119,7 @@ def xlsx(st):
     draw_no = 1 + sum(1 for e in log if isinstance(e, dict) and e.get("phase") == "확인 뒤")
     status = o["status"]
     now = dt.datetime.now()
+    ident = _ident(st.get("ident"))
 
     wb = Workbook()
     f_norm, f_bold = Font(name=FACE, size=10), Font(name=FACE, size=10, bold=True)
@@ -106,6 +129,13 @@ def xlsx(st):
     wrap = Alignment(wrap_text=True, vertical="center")
     MONEY, PCT, PCT2, RF7, INT = '#,##0;-#,##0;"-"', "0.0000%", "0.0%", "0.0000000", "#,##0"
     MONEY0 = '#,##0;-#,##0;""'
+
+    def fit(sh, lines):
+        """모집단 열 너비 — 칸 글자 길이로 6~30. 제목은 12칸까지 그대로, 더 길면 두 줄로 접히니 절반만 센다(인쇄 배율이 너무 작아지지 않게)."""
+        for c in range(P):
+            hw = _wide(header[c])
+            need = max([_wide(r[c]) for r in lines if c < len(r) and r[c] not in (None, "")] + [hw if hw <= 12 else (hw + 1) // 2, 4])
+            sh.column_dimensions[musio.col_letter(c)].width = min(30, need + 2)
 
     def put(ws, ref, v, fmt=None, font=None, fill=None, text=False, al=None):
         c = ws[ref]
@@ -256,8 +286,10 @@ def xlsx(st):
         put(sp, f"{C_}{r}", f'=IF({Z_}{r}="","",IF({A_}{r}>Interval,{E_}{r},IF({E_}{r}=0,0,Interval*{F_}{r}*'
                             f'(ROUND(_xlfn.GAMMA.INV(1-조정베타,1+{Z_}{r},1),7)-ROUND(_xlfn.GAMMA.INV(1-조정베타,{Z_}{r},1),7)))))', MONEY)
     sp.freeze_panes = "A2"
-    for c in range(P + len(SAMPLE_COLS)):
-        sp.column_dimensions[musio.col_letter(c)].width = 14
+    fit(sp, [[f"{x['amount']:,}" if c == j else v for c, v in enumerate(rows[x["i"]])] for x in sel])
+    money = max(12, sp.column_dimensions[A_].width)
+    for c, w in zip((R_, X_, musio.col_letter(P + 2), E_, F_, K_, Z_, C_), (8, money, 14, money, 10, 10, 6, money)):
+        sp.column_dimensions[c].width = w
 
     sm = wb.create_sheet("요약")
     for c, t in enumerate(("항목", "엑셀 수식 값", "도구 값", "차이", "판정", "엑셀 칸")):
@@ -340,12 +372,19 @@ def xlsx(st):
     put(rc, f"A{r}", "모집단", font=f_bold)
     r += 1
     totals = src.get("totals") or []
+    ex_src = src.get("ex") if isinstance(src.get("ex"), dict) else {}
+    if "ex_count" in pop:
+        ex_text = f"{pop['ex_count']:,}건 · 합계 {pop.get('ex_sum', 0):,}원"
+    elif "count" in ex_src:
+        ex_text = f"{ex_src.get('count') or 0:,}건 · 합계 {ex_src.get('sum') or 0:,}원"
+    else:
+        ex_text = src.get("excluded") or ""
     for k, v, fmt in (("자료", src.get("name") or "", None), ("시트", src.get("sheet") or "", None),
                       ("제목 줄(행)", src.get("header_row") or "", None),
                       ("금액 열", f"{col.get('name', '')} ({musio.col_letter(j)}열)", None), ("금액 열 고른 방법", col.get("how") or "", None),
                       ("모집단 금액(PV)", pop["pv"], MONEY), ("건수 (넣은 줄 — MUS!D10)", pop.get("total", pop["count"]), INT),
                       ("표본 대상 (떼어 낸 줄을 뺀 건수)", pop["count"], INT),
-                      ("떼어 낸 음수·0원 줄", f"{pop.get('ex_count', 0):,}건 · 합계 {pop.get('ex_sum', 0):,}원" if "ex_count" in pop else (src.get("excluded") or ""), None),
+                      ("떼어 낸 음수·0원 줄", ex_text, None),
                       ("빈 금액 칸(0원으로 봄)", src.get("blank", ""), None),
                       ("합계 줄로 보고 뺀 줄(행)", ", ".join(map(str, totals)) if totals else "없음", None)):
         put(rc, f"A{r}", k)
@@ -392,6 +431,7 @@ def xlsx(st):
     r += 1
     put(rc, f"A{r}", "이 파일", font=f_bold)
     put(rc, f"B{r}", TOOL_NOTE)
+    print_end = r
     r += 2
     rec = {"form": FORM, "version": mus.VERSION, "made": now.strftime("%Y-%m-%d %H:%M:%S"), "status": status, "rule": rule,
            "inp": {k: inp[k] for k in ("pm", "ir", "crs", "sap", "ofe", "beta", "ratio")}, "account": str(st.get("account") or ""),
@@ -402,7 +442,7 @@ def xlsx(st):
            "header": header, "col": {"j": j, "name": col.get("name", ""), "how": col.get("how", "")},
            "src": {k: src.get(k) for k in ("name", "sheet", "header_row", "blank", "totals", "excluded")},
            "ex": {"count": pop.get("ex_count", (src.get("ex") or {}).get("count", 0)), "sum": pop.get("ex_sum", (src.get("ex") or {}).get("sum", 0))},
-           "log": [e for e in log if isinstance(e, dict)], "confirmed": True, "draw_no": draw_no}
+           "log": [e for e in log if isinstance(e, dict)], "confirmed": True, "draw_no": draw_no, "ident": ident}
     text = json.dumps(rec, ensure_ascii=False, separators=(",", ":"))
     put(rc, f"A{r}", "다시 읽기용 값 — 고치지 마세요. 이 파일을 도구에 다시 넣으면 여기서 변수·시드·표본·기록을 되살립니다.", font=f_note)
     r += 1
@@ -422,11 +462,12 @@ def xlsx(st):
             if x["i"] in rows and x["i"] in rowno:
                 ex_rows.append((rows[x["i"]], int(rowno[x["i"]]), x["why"], x["amount"]))
     elif st.get("excluded_raw"):
-        ex_rows = [(r_[:P], r_[P] if len(r_) > P else "", r_[P + 1] if len(r_) > P + 1 else "", None) for r_ in st["excluded_raw"]]
+        ex_rows = [(r_[:P], _value(r_[P]) if len(r_) > P else "", r_[P + 1] if len(r_) > P + 1 else "", None)
+                   for r_ in st["excluded_raw"]]
     if ex_rows:
         xs = wb.create_sheet("제외")
         for c, t in enumerate(header + ["원본 행", "제외 까닭"]):
-            put(xs, f"{musio.col_letter(c)}1", t, font=f_bold, fill=fill_head)
+            put(xs, f"{musio.col_letter(c)}1", t, font=f_bold, fill=fill_head, al=wrap)
         for k, (cells, no, why, a) in enumerate(ex_rows):
             r = k + 2
             cells = list(cells)[:P] + [""] * max(0, P - len(cells))
@@ -435,6 +476,62 @@ def xlsx(st):
             put(xs, f"{R_}{r}", no, "0")
             put(xs, f"{X_}{r}", why)
         xs.freeze_panes = "A2"
+        fit(xs, [[f"{a:,}" if (c == j and a is not None) else v for c, v in enumerate(cells)] for cells, _, _, a in ex_rows])
+        xs.column_dimensions[R_].width = 8
+        xs.column_dimensions[X_].width = min(30, max([_wide(why) for _, _, why, _ in ex_rows] + [8]) + 2)
+
+    cv = wb.create_sheet(musio.COVER, 0)
+    put(cv, "A1", "MUS 표본감사 조서", font=f_title)
+    for k, label, ref in musio.IDENT:
+        put(cv, f"A{ref[1:]}", label, font=f_bold)
+        put(cv, ref, ident[k] or None, fill=fill_in, text=bool(ident[k]))
+    for r, label, fml in ((6, "계정과목", '=MUS!B5&""'), (7, "상태", f'=SUBSTITUTE(MUS!C{L["status"]},"상태: ","")'),
+                          (8, "만든 시각", '=기록!B4&""')):
+        put(cv, f"A{r}", label, font=f_bold)
+        put(cv, f"B{r}", fml)
+    put(cv, "A9", f"계정과목·상태·만든 시각은 MUS!B5 · MUS!C{L['status']} · 기록!B4를 끌어옵니다.", font=f_note)
+    put(cv, "A10", "회사·보고기간말·조서번호는 화면에서 넣은 값입니다 — 엑셀에서 고쳐도 됩니다.", font=f_note)
+    put(cv, "A12", "작성·검토", font=f_bold)
+    line = Side(style="thin", color="A6A6A6")
+    for c, t in enumerate(("구분", "이름", "일자", "검토 범위")):
+        put(cv, f"{'ABCD'[c]}13", t, font=f_bold, fill=fill_head)
+    put(cv, "A14", "작성자")
+    put(cv, "A15", "검토자")
+    for ref in ("B14", "C14", "B15", "C15", "D15"):
+        cv[ref].fill = fill_in
+    for row in cv["A13:D15"]:
+        for c in row:
+            c.border = Border(left=line, right=line, top=line, bottom=line)
+    for r in (14, 15):
+        cv.row_dimensions[r].height = 22
+    put(cv, "A16", "서명 칸은 엑셀에서 적습니다 — 도구에 다시 넣어 새로 받은 파일은 새 판이라 비어 있습니다.", font=f_note)
+    for c, w in zip("ABCD", (13, 34, 13, 28)):
+        cv.column_dimensions[c].width = w
+    cv.sheet_view.showGridLines = False
+    for sh in wb.worksheets:
+        sh.sheet_view.tabSelected = sh is cv
+    wb.active = cv
+
+    head_left = " · ".join(x for x in (_hf(ident["company"], 40), _hf(ident["period_end"], 20)) if x)
+    head_right = _hf(ident["wp_no"], 30)
+    pages = [(cv, False, None, None), (ws, True, None, None), (sp, True, "1:1", None), (sm, True, None, None),
+             (rc, True, None, f"A1:K{print_end}")]
+    if ex_rows:
+        pages.append((wb["제외"], True, "1:1", None))
+    for sh, wide, titles, area in pages:
+        sh.page_setup.paperSize = sh.PAPERSIZE_A4
+        sh.page_setup.orientation = "landscape" if wide else "portrait"
+        sh.page_setup.fitToWidth, sh.page_setup.fitToHeight = 1, 0
+        sh.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+        sh.page_margins = PageMargins(left=0.4, right=0.4, top=0.6, bottom=0.6, header=0.25, footer=0.25)
+        if titles:
+            sh.print_title_rows = titles
+        if area:
+            sh.print_area = area
+        for part, text in ((sh.oddHeader.left, head_left), (sh.oddHeader.center, "&A"), (sh.oddHeader.right, head_right),
+                           (sh.oddFooter.center, "&P / &N")):
+            if text:
+                part.text, part.size = text, 9
     bio = io.BytesIO()
     wb.save(bio)
     name = f"MUS조서_{status.replace(' ', '')}" + (f"_추출{draw_no}" if draw_no >= 2 else "") + f"_{now:%y%m%d_%H%M%S}.xlsx"

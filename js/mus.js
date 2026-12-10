@@ -41,7 +41,7 @@
   let cur = null;
   const mu = {
     seq: 0, rseq: 0, out: null, pending: null, key: null, seed: null, seedHow: '', typedSeed: null,
-    account: '', audits: {}, auditText: {}, completed: false, confirmed: false, confirmedAt: null, confirmedDefs: 0, log: [], dl: null, dlSnap: null, fileB64: null, sig: '',
+    account: '', ident: {}, audits: {}, auditText: {}, completed: false, confirmed: false, confirmedAt: null, confirmedDefs: 0, log: [], dl: null, dlSnap: null, fileB64: null, sig: '',
   };
   const snap = (x) => ({ ...x, src: { ...x.src }, inp: { ...x.inp }, srcOf: { ...x.srcOf } });
   const sameInputs = (a, b) => a && b && a.pop === b.pop && a.book === b.book && a.col === b.col && a.rule === b.rule && KEYS.every((k) => a.inp[k] === b.inp[k]);
@@ -182,6 +182,7 @@
     live.inp = {};
     KEYS.forEach((k) => { live.inp[k] = r.book_inp[k]; live.srcOf[k] = r.changed.includes(k) ? '조서' : (rec.sources || {})[k] || '조서'; });
     mu.account = r.book_inp.account || rec.account || '';
+    mu.ident = { ...(r.ident || {}) };              // 표지의 회사·보고기간말·조서번호 (서명 칸은 다시 읽지 않는다)
     mu.audits = {}; mu.auditText = {};
     r.audits.forEach((a) => { mu.audits[a.i] = a.audit; mu.auditText[a.i] = fmt(a.audit, Number.isInteger(a.audit) ? 0 : 2); });
     mu.log = (rec.log || []).map((e) => ({ ...e }));
@@ -246,13 +247,17 @@
   function buildVars() {
     const opt = (k, v) => `<option value="${esc(String(v))}">${esc(k === 'beta' || k === 'ratio' ? pcShort(v) : v)}</option>`;
     const cell = (k) => `<em class="mucell">${esc(M.cell[k])}</em>`;
+    const hint = { company: '회사 이름', period_end: '예: 2026-12-31', wp_no: '예: F-3' };
     $('#muVars', box).innerHTML = `
+      ${(M.ident || []).map(([k, n, ref]) => `<label><span class="mul">${esc(n)}<em class="mucell">${esc(ref)}</em></span>
+        <input data-ident="${esc(k)}" autocomplete="off" placeholder="${esc(hint[k] || '')}"></label>`).join('')}
       <label><span class="mul">계정과목${cell('account')}</span><input id="muAccount" autocomplete="off" placeholder="예: 매출"></label>
       <label><span class="mul">${esc(M.label.pm)}${cell('pm')}</span><input id="muPm" inputmode="numeric" autocomplete="off" placeholder="원"></label>
       ${VARS.map((k) => `<label><span class="mul">${esc(M.label[k])}<i class="mudot hidden" data-dot="${k}" title="기본값 — 아직 확인하지 않음"></i>${cell(k)}</span>
         <select data-k="${k}">${M.choices[k].map((v) => opt(k, v)).join('')}</select></label>`).join('')}
       <label><span class="mul">계산 규칙</span><select id="muRule"><option value="fixed">고친 규칙 (기본)</option><option value="excel">엑셀 규칙 (엑셀과 대조할 때)</option></select></label>`;
     $('#muAccount', box).addEventListener('input', (e) => { mu.account = e.target.value; });
+    box.querySelectorAll('#muVars input[data-ident]').forEach((el) => el.addEventListener('input', () => { mu.ident[el.dataset.ident] = el.value; }));
     const pm = $('#muPm', box);
     pm.addEventListener('input', () => {
       const v = amt(pm.value);
@@ -292,6 +297,7 @@
     const pm = $('#muPm', box);
     if (document.activeElement !== pm) pm.value = live.inp.pm == null ? '' : fmt(live.inp.pm, Number.isInteger(live.inp.pm) ? 0 : 2);
     if (document.activeElement !== $('#muAccount', box)) $('#muAccount', box).value = mu.account;
+    box.querySelectorAll('#muVars input[data-ident]').forEach((el) => { if (document.activeElement !== el) el.value = mu.ident[el.dataset.ident] || ''; });
     VARS.forEach((k) => {
       const s = box.querySelector(`#muVars select[data-k="${k}"]`);
       s.value = String(live.inp[k]);
@@ -583,12 +589,14 @@
     const defs = VARS.filter((k) => live.srcOf[k] === '기본값');
     const q = popParts(o);
     const colName = live.book ? live.book.rec.col.name : live.pop.header[live.col];
+    const noId = (M.ident || []).filter(([k]) => !String(mu.ident[k] || '').trim());
     ask.innerHTML = `<div>이 값으로 표본을 정합니다. 맞는지 확인해 주세요.</div><ul>
       <li>금액 열: <b>${esc(colName)}</b> (${esc(colLetter(live.col))}열) — ${esc(live.colHow || '')}</li>
       <li>모집단: ${fmt(q.total)}건 · ${won(o.pop.pv)}원${q.ex ? ` — 그중 표본 대상 ${fmt(q.used)}건 (${esc(popSplit(q))}은 따로 둠)` : ''}</li>
       <li>PM: <b>${won(live.inp.pm)}원</b> → TM ${won(o.tm)}원 · 표본수 ${fmt(o.n)}건</li>
       ${defs.length ? `<li>기본값 그대로인 칸 ${defs.length}개: ${defs.map((k) => `${esc(M.label[k])} <b>${esc(shown(k, live.inp[k]))}</b>`).join(' · ')}</li>` : ''}
-      ${mu.account ? '' : '<li class="warnc">계정과목이 비어 있습니다 (조서 MUS!B5) — 비워 두어도 됩니다.</li>'}</ul>
+      ${mu.account ? '' : '<li class="warnc">계정과목이 비어 있습니다 (조서 MUS!B5) — 비워 두어도 됩니다.</li>'}
+      ${noId.length ? `<li class="warnc">비어 있는 표지 칸: ${noId.map(([, n]) => esc(n)).join('·')} (조서 ${noId.map(([, , ref]) => esc(ref)).join('·')}) — 비워 두어도 됩니다.</li>` : ''}</ul>
       <div class="scbar"><button id="muYes" class="primary alt">이대로 확인</button><button id="muNo">고치기</button></div>`;
     ask.classList.remove('hidden');
     $('#muYes', box).onclick = () => {
@@ -622,7 +630,7 @@
     const sources = {};
     KEYS.forEach((k) => { if (['직접 입력', '기본값 확인', '조서'].includes(cur.srcOf[k])) sources[k] = cur.srcOf[k]; });
     const common = { inp, audits: Object.entries(mu.audits).map(([i, a]) => ({ i: Number(i), audit: a })), completed: mu.completed,
-      account: mu.account, sources, log: mu.log, confirmed: true };
+      account: mu.account, ident: mu.ident, sources, log: mu.log, confirmed: true };
     if (cur.book) {
       const rec = cur.book.rec;
       return { ...common, resume: rec, src: { ...rec.src, ex: rec.ex }, header: rec.header, col: rec.col, seed_how: rec.seed_how,
