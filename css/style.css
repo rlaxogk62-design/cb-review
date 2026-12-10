@@ -188,7 +188,7 @@ table.bktable td.good { color: var(--good); } table.bktable td.warn { color: var
 .bkpill.good { background: var(--good-bg); color: var(--good); } .bkpill.warn { background: var(--warn-bg); color: var(--warn); } .bkpill.bad { background: var(--bad-bg); color: var(--bad); }
 table.bktable > tbody > tr.bkdetail > td { text-align: left; white-space: normal; font-family: var(--sans); background: var(--bg); padding: 14px 18px; }
 /* 표가 옆으로 넘치는 좁은 화면에서도 펼친 상세는 보이는 너비 안에서 줄을 바꾼다 (표를 옆으로 밀어도 제자리) */
-#bkResult > .scroll, #lsResult > .scroll, #fdResult > .scroll, #rpResult > .scroll, #obResult > .scroll, #ssResult > .scroll { container-type: inline-size; }
+#bkResult > .scroll, #lsResult > .scroll, #fdResult > .scroll, #rpResult > .scroll, #obResult > .scroll, #ssResult > .scroll, #fcResult > .scroll { container-type: inline-size; }
 tr.bkdetail > td > .bkdin { position: sticky; left: 18px; max-width: calc(100cqw - 36px); }
 .bksay { font-size: 15px; color: var(--ink); margin: 0 0 10px; }
 table.bkser td { white-space: nowrap; cursor: default; } table.bkser td.l { white-space: normal; min-width: 120px; } table.bkser tr.off td { color: var(--muted); }
@@ -289,14 +289,14 @@ table.ssrows tr.ssline td { border-top: 2px solid var(--ink); border-bottom: 2px
 .evpane .evbox { max-height: 24vh; overflow: auto; }
 .evpane .evbox .q { display: inline-block; margin: 2px 6px 0 0; font-family: var(--sans); }
 #evDoc { flex: 1; min-height: 0; width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-body.evopen #listTab, body.evopen #fundTab, body.evopen #repayTab, body.evopen #onboardTab, body.evopen #subseqTab { margin-right: min(46vw, 760px); }
+body.evopen #listTab, body.evopen #fundTab, body.evopen #repayTab, body.evopen #onboardTab, body.evopen #subseqTab, body.evopen #focusTab { margin-right: min(46vw, 760px); }
 li.evline { cursor: pointer; border-radius: 6px; } li.evline:hover { background: var(--surface-2); } li.evline.on { background: #FFF8D6; box-shadow: 0 0 0 1px #F5D76E; }
 li.evline .evbtn { margin-left: 6px; vertical-align: 1px; }
 li.evline, a.evdoc { scroll-margin: 124px 0 24px; }
 a.evdoc { cursor: pointer; } a.evdoc.on { background: #FFF8D6; box-shadow: 0 0 0 1px #F5D76E; border-radius: 4px; }
 @media (max-width: 1000px) {
   .evpane { top: auto !important; left: 0; width: auto; height: 62vh; border-left: 0; border-top: 1px solid var(--line-2); box-shadow: 0 -10px 26px rgba(21, 35, 59, .14); }
-  body.evopen #listTab, body.evopen #fundTab, body.evopen #repayTab, body.evopen #onboardTab, body.evopen #subseqTab { margin-right: auto; padding-bottom: 64vh; }
+  body.evopen #listTab, body.evopen #fundTab, body.evopen #repayTab, body.evopen #onboardTab, body.evopen #subseqTab, body.evopen #focusTab { margin-right: auto; padding-bottom: 64vh; }
   .evpane .evbox { max-height: 15vh; }
 }
 
@@ -411,6 +411,12 @@ main:not([id]) .heroart .inset { background-image: url("bg/review-inset.jpg"); }
 #pasteTab .heroart .inset { background-image: url("bg/paste-inset.jpg"); }
 #subseqTab .heroart .main { background-image: url("bg/listing-main.jpg"); }      /* 새로 받지 않고 있는 사진을 새로 짝지음 */
 #subseqTab .heroart .inset { background-image: url("bg/repay-inset.jpg"); }
+#focusTab .heroart .main { background-image: url("bg/funds-main.jpg"); }        /* 새로 받지 않고 있는 사진을 새로 짝지음 */
+#focusTab .heroart .inset { background-image: url("bg/onboard-inset.jpg"); }
+.fcsum .bkpill { min-width: 66px; text-align: center; margin-right: 6px; } .fcsum > span { line-height: 1.6; }
+#fcTable td.fcco { white-space: normal; word-break: keep-all; min-width: 140px; width: 30%; } #fcTable td.fcco small { display: block; }
+#fcTable table.obrows td:first-child, #fcTable table.obrows td.l { white-space: normal; word-break: keep-all; } #fcTable table.obrows td:first-child { min-width: 120px; } #fcTable table.obrows td.l.wide { min-width: 120px; }
+.fcquote { max-width: 980px; line-height: 1.7; } .fcquote .muted { display: block; font-size: 12px; }
 /* ① 회차 리뷰에서 회차 목록이 뜨면 사진은 비켜 주고 목록이 넓게 쓴다 */
 .hero:has(> .issues:not(:empty)) { min-height: 0; }
 .hero:has(> .issues:not(:empty)) > .heroart { display: none; }

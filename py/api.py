@@ -16,6 +16,7 @@ import export
 import market
 import notes
 import balance
+import focus
 import funds
 import listing
 import onboard
@@ -718,6 +719,8 @@ def route(method, path, query="", body=None):
             return 200, onboard.check(q["corp_code"]), JSON, None
         if path == "/api/subseq":
             return 200, subseq.check(q["corp_code"], q.get("end"), q.get("until")), JSON, None
+        if path == "/api/focus":
+            return 200, focus.check(q["corp_code"], q.get("rep")), JSON, None
     if method == "POST":
         st = json.loads(body or "{}")
         if path == "/api/bookcheck":

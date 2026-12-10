@@ -287,7 +287,7 @@ function showTab(name) {
   document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   const bar = $('#tabs'), on = bar.querySelector('.tab.on');             // 창이 좁아 탭 줄이 넘치면 고른 탭이 보이게 줄 안에서만 옆으로 민다 (넘치지 않으면 그대로)
   if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft += on.getBoundingClientRect().left - bar.getBoundingClientRect().left - (bar.clientWidth - on.offsetWidth) / 2;
-  document.querySelector('main:not(#screenTab):not(#bookTab):not(#listTab):not(#fundTab):not(#repayTab):not(#onboardTab):not(#pasteTab):not(#subseqTab):not(#musTab)').classList.toggle('hidden', name !== 'review');
+  document.querySelector('main:not(#screenTab):not(#bookTab):not(#listTab):not(#fundTab):not(#repayTab):not(#onboardTab):not(#pasteTab):not(#subseqTab):not(#musTab):not(#focusTab)').classList.toggle('hidden', name !== 'review');
   $('#screenTab').classList.toggle('hidden', name !== 'screen');
   $('#bookTab').classList.toggle('hidden', name !== 'book');
   $('#listTab').classList.toggle('hidden', name !== 'listing');
@@ -297,10 +297,11 @@ function showTab(name) {
   $('#pasteTab').classList.toggle('hidden', name !== 'paste');
   $('#subseqTab').classList.toggle('hidden', name !== 'subseq');
   $('#musTab').classList.toggle('hidden', name !== 'mus');
+  $('#focusTab').classList.toggle('hidden', name !== 'focus');
   evClose();
   if (name !== 'review') {
     if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
-    ({ screen: scInit, book: bkInit, listing: lsInit, funds: fdInit, repay: rpInit, onboard: obInit, paste: ptInit, subseq: ssInit, mus: musInit })[name]();
+    ({ screen: scInit, book: bkInit, listing: lsInit, funds: fdInit, repay: rpInit, onboard: obInit, paste: ptInit, subseq: ssInit, mus: musInit, focus: fcInit })[name]();
   } else if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   window.scrollTo(0, 0);
 }
@@ -2640,6 +2641,123 @@ function ssCsv() {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
   a.download = `후속사건점검_${ok[0].o.asof}.csv`;               // 맨 앞 ﻿는 엑셀이 한글을 알아보게 하는 표시(BOM)
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* ------------------------------------------------------------ ⑪ 중점 이슈 판정: 금감원 2026년 중점심사 회계이슈 네 가지 → 이슈마다 해당·살펴볼 것·해당 없음·읽지 못함 */
+const fc = { list: [], evs: [], running: false, stop: false, ready: false };
+const FC_PILL = { hit: 'bad', look: 'warn', none: 'good', unread: '' };      // 해당 = 빨강 · 살펴볼 것 = 노랑 · 해당 없음 = 초록 · 읽지 못함 = 회색
+const FC_LABEL = { hit: '해당', look: '살펴볼 것', none: '해당 없음', unread: '읽지 못함' };
+const FC_SHORT = { fx: '국외 매출·매출채권', inv: '재고자산 평가손실', ip: '투자부동산', prov: '충당부채·우발부채' };
+const FC_NO = ['', '①', '②', '③', '④'];
+const FC_MARKET = { Y: '유가증권시장', K: '코스닥시장', N: '코넥스시장', E: '기타법인' };
+const fcPill = (I) => `<span class="bkpill ${FC_PILL[I.v] || ''}">${esc(I.label)}</span>`;
+const fcCount = (o) => ['hit', 'look', 'none', 'unread'].filter((v) => o.counts[v]).map((v) => `${FC_LABEL[v]} ${o.counts[v]}`).join(' · ');
+const fcRep = (o) => (o.report && o.report.rc ? `${o.report.t}${o.basis ? ` · ${o.basis}` : ''}` : '정기보고서 없음');
+function fcInit() {
+  if (fc.ready) return;
+  fc.ready = true;
+  $('#fcStart').onclick = fcRun;
+  $('#fcStop').onclick = () => { fc.stop = true; $('#fcProg').textContent += ' — 중지하는 중…'; };
+  $('#fcCsv').onclick = fcCsv;
+  $('#fcNames').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); fcRun(); } });
+  $('#fcTable').addEventListener('click', (e) => {
+    if (evClick(fc.evs, e)) return;
+    const tr = e.target.closest('tr[data-i]');
+    if (tr && !e.target.closest('a')) { const z = fc.list[+tr.dataset.i]; z.open = !z.open; fcRender(); }
+  });
+}
+async function fcRun() {
+  if (fc.running) return;
+  const names = [...new Set($('#fcNames').value.split(/[,\n]/).map((s) => s.trim()).filter(Boolean))];
+  if (!names.length) { toast('회사 이름을 넣어 주세요.', true); return; }
+  if (names.length > 10) { toast('정기보고서 원문을 읽기 때문에 한 번에 10곳까지만 됩니다 (DART 하루 조회 한도).', true, 6000); return; }
+  const rep = $('#fcRep').value;
+  fc.running = true; fc.stop = false;
+  fc.list = names.map((name) => ({ name, open: names.length === 1 }));
+  $('#fcStart').disabled = true; $('#fcStop').disabled = false; $('#fcResult').classList.remove('hidden');
+  const t0 = Date.now();
+  let done = 0;
+  const prog = () => { $('#fcProg').textContent = `${done}/${names.length}곳 · ${Math.round((Date.now() - t0) / 1000)}초`; };
+  fcRender(); prog();
+  for (const z of fc.list) {
+    if (fc.stop) break;
+    z.state = '공시 목록과 정기보고서를 읽는 중… (회사마다 5~40초)'; fcRender();
+    try {
+      const c = await bkFind(z.name);
+      if (!c) throw new Error('회사를 찾지 못했습니다.');
+      z.o = await api('/api/focus?' + new URLSearchParams({ corp_code: c.corp_code, rep }));
+      z.state = '';
+    } catch (e) { z.state = '못함: ' + e.message; }
+    done += 1; prog(); fcRender();
+  }
+  $('#fcProg').textContent += fc.stop ? ' — 중지됨' : ' — 완료';
+  fc.running = false;
+  $('#fcStart').disabled = false; $('#fcStop').disabled = true;
+}
+function fcCard(I, i) {               // 이슈 하나 — 판정 · 왜 · 표 · 읽은 것 · 크게 움직인 것 · 금감원이 적은 것
+  const E = fc.evs, name = `${FC_NO[I.no]} ${I.name}`;
+  const lines = (xs, evs, tones) => (xs.length ? `<ul class="lswhy oblines">${xs.map((x, k) => obLi(E, x, (evs || [])[k], (tones || [])[k])).join('')}</ul>` : '');
+  const f = I.fss;
+  return `<div class="obcard" id="fcc-${i}-${I.no}">
+    <div class="obhead"><b>${esc(name)}</b>${fcPill(I)}<span class="obsay">${esc(I.say)}</span></div>
+    ${lines(I.why, I.whyev)}${I.table && I.table.rows.length ? obTable(E, { name, table: I.table }) : ''}${lines(I.lines, I.evs, I.tones)}
+    ${lines(I.alerts.map((a) => a.text), [], I.alerts.map((a) => a.tone))}
+    <details class="obfold"><summary>금감원이 적은 것 — 심사대상 선정 문구 · 회사 유의사항 · 볼 기준서 문단</summary>
+      <p class="fcquote"><span class="muted">심사대상 선정 (보도자료 원문)</span> “${esc(f.select)}”</p>
+      <p class="muted">회사 유의사항 (요약)</p><ul class="lswhy">${f.care.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>
+      <p class="muted">볼 기준서 문단</p><ul class="lswhy">${f.std.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></details></div>`;
+}
+function fcDetail(o, i) {
+  const E = fc.evs;
+  const rep = o.report && o.report.rc ? evA(E, { t: o.report.t, rc: o.report.rc, say: `${o.corp.corp_name} — 읽은 정기보고서` }) : '정기보고서 없음';
+  return `<p class="bksay">${fcCount(o)} <span class="muted">읽은 보고서 ${rep}${o.basis ? ` · ${esc(o.basis)} 재무제표` : ''} · 점검일 ${esc(o.asof)}</span></p>
+    ${o.notes.length ? `<b>자료 메모</b><ul>${o.notes.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}
+    ${o.ylab && o.plab ? `<p class="muted">표의 '당기·전기'는 재무상태표 줄이면 ${esc(o.ylab[0])}·${esc(o.ylab[1])}, 매출 줄이면 ${esc(o.plab[0])}·${esc(o.plab[1])}입니다. 금액은 억원·만원으로 줄여 적었고, 근거를 누르면 원문 숫자를 봅니다.</p>` : ''}
+    ${o.issues.map((I) => fcCard(I, i)).join('')}
+    <details><summary>이 화면이 보지 않는 것</summary><ul>${o.skipped.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></details>
+    <details><summary>업종을 맞춘 방법과 '크게 움직임' 기준</summary><p class="lsrules-say">${esc(o.ksic)}</p><p class="lsrules-say">${esc(o.rule)} — 이 화면이 정한 기준이며 금감원의 문턱이 아닙니다.</p></details>
+    <p class="lsrefs"><span class="muted">기준이 된 자료 (${esc(o.checked)} 원문 확인)</span> ${o.refs.map((x) => evA(E, x)).join(' ')}</p>
+    <p class="muted">'근거'가 붙은 줄과 표의 '근거'를 누르면 원문 창이 열리고 그 자리에 형광펜이 칠해집니다. ↗ 표시는 바깥 사이트로 나갑니다. '해당'은 금감원이 적은 조건에 든다는 뜻이며, 실제로 심사 대상이 된다는 뜻은 아닙니다.</p>`;
+}
+function fcRender() {
+  fc.evs = [];
+  $('#fcTable').innerHTML = '<tr><th class="l">회사</th><th class="l">네 이슈 판정</th></tr>'
+    + fc.list.map((z, i) => {
+      if (!z.o) return `<tr><td class="l fcco">${esc(z.name)}</td><td class="l muted">${esc(z.state || '기다리는 중')}</td></tr>`;
+      const o = z.o;
+      return `<tr data-i="${i}" class="bkrow"><td class="l fcco">${z.open ? '▾' : '▸'} <b>${esc(o.corp.corp_name)}</b><small>${esc([o.corp.stock_code, FC_MARKET[o.corp.corp_cls], fcRep(o)].filter(Boolean).join(' · '))}</small></td>
+        <td class="l lshot fdhot fcsum">${o.issues.map((I) => `<span>${fcPill(I)} <b>${FC_NO[I.no]} ${esc(FC_SHORT[I.key] || I.name)}</b> ${esc(I.say)}</span>`).join('')}</td></tr>`
+        + (z.open ? `<tr class="bkdetail"><td colspan="2"><div class="bkdin">${fcDetail(o, i)}</div></td></tr>` : '');
+    }).join('');
+}
+function fcCsv() {
+  const ok = fc.list.filter((z) => z.o);
+  if (!ok.length) { toast('저장할 결과가 없습니다.', true); return; }
+  const q = (x) => `"${String(x == null ? '' : x).replace(/"/g, '""')}"`;
+  const lines = [['회사', '종목코드', '점검일', '읽은 보고서', '기준', '이슈', '판정', '구분', '내용', '근거 공시 (DART 접수번호)'].map(q).join(',')];
+  ok.forEach(({ o }) => {
+    const row = (...xs) => lines.push([o.corp.corp_name, o.corp.stock_code, o.asof, o.report && o.report.rc ? o.report.t : '정기보고서 없음', o.basis, ...xs].map(q).join(','));
+    const rc = (ev) => (ev && ev.rc) || '';
+    o.issues.forEach((I) => {
+      const name = `${FC_NO[I.no]} ${I.name}`;
+      row(name, I.label, '판정', I.say, o.report ? o.report.rc : '');
+      I.why.forEach((x, k) => row(name, I.label, '왜', x, rc(I.whyev[k])));
+      if (I.table) I.table.rows.forEach((r, k) => row(name, I.label, '표', r.map((v, j) => (j ? `${I.table.head[j]}: ${v}` : v)).join(' / '), rc(I.table.evs[k])));
+      I.lines.forEach((x, k) => row(name, I.label, '내용', x, rc(I.evs[k])));
+      I.alerts.forEach((a) => row(name, I.label, '어림 알림', a.text, ''));
+      row(name, '', '금감원 심사대상 선정 문구', I.fss.select, '');
+      I.fss.care.forEach((s) => row(name, '', '회사 유의사항 (요약)', s, ''));
+      I.fss.std.forEach((s) => row(name, '', '볼 기준서 문단', s, ''));
+    });
+    o.notes.forEach((s) => row('', '', '자료 메모', s, ''));
+    o.skipped.forEach((s) => row('', '', '이 화면이 보지 않는 것', s, ''));
+    row('', '', '기준', `${o.refs.map((x) => `${x.t} ${x.url}`).join(' / ')} (${o.checked} 원문 확인) / ${o.ksic} / ${o.rule} / '해당'은 금감원이 적은 조건에 든다는 뜻이며 실제 심사 대상이라는 뜻이 아닙니다.`, '');
+  });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));      // 맨 앞 글자는 엑셀이 한글을 알아보게 하는 표시(BOM)
+  a.download = `중점이슈판정_${ok[0].o.asof}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
