@@ -1095,6 +1095,12 @@ async function bkRecent() {
 }
 async function bkFind(name) {
   const list = await api('/api/search?q=' + encodeURIComponent(name));
+  if (!list.length) {        // 못 찾으면 비슷한 이름을 알리기만 한다 — 고르지 않는다 (넣은 이름 안에 다른 회사 이름이 들어 있을 수 있어서)
+    const near = await api('/api/search/near?q=' + encodeURIComponent(name)).catch(() => []);
+    throw new Error(near.length
+      ? `회사를 찾지 못했습니다 — DART 공시 회사명이 다를 수 있습니다. 비슷한 이름: ${near.map((c) => `${c.corp_name}(${c.stock_code || '비상장'})`).join(', ')}`
+      : '회사를 찾지 못했습니다 — DART 공시 회사명이나 종목코드 6자리로 넣어 보세요.');
+  }
   return list.find((c) => c.corp_name === name && c.stock_code) || list.find((c) => c.corp_name === name) || list.find((c) => c.stock_code) || list[0];
 }
 /* 회사의 금리 (웹): 이 PC의 사내 대시보드 → 공개자료 → 기본값. 사내 화면은 서버가 회사별로 고른다 */

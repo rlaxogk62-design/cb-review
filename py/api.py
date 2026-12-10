@@ -659,6 +659,8 @@ def route(method, path, query="", body=None):
     if method == "GET":
         if path == "/api/search":
             return 200, dart.search(q.get("q")), JSON, None
+        if path == "/api/search/near":
+            return 200, dart.near(q.get("q")), JSON, None
         if path == "/api/issues":
             return 200, issues_for(q["corp_code"], q.get("val_date")), JSON, None
         if path == "/api/load":

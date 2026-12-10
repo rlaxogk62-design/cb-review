@@ -139,12 +139,44 @@ def corps():
     return _corps
 
 
+_NAME_JUNK = re.compile(r"\(주\)|㈜|주식회사|\s+")
+_names_memo = (None, 0, [])
+
+
+def _norm(s):
+    """찾기용 이름 — '(주)'·'㈜'·'주식회사'·띄어쓰기를 뗀다 ('가상전자(주)'·'가상 전자' → '가상전자')."""
+    return _NAME_JUNK.sub("", s or "")
+
+
+def _names():
+    """회사 목록 이름을 _norm으로 바꾼 것 (목록과 같은 순서). 목록이 바뀌면 다시 만든다 — 웹은 비상장사를 나중에 뒤에 더한다."""
+    global _names_memo
+    cs = corps()
+    if _names_memo[0] is not cs or _names_memo[1] != len(cs):
+        _names_memo = (cs, len(cs), [_norm(c["corp_name"]) for c in cs])
+    return _names_memo[2]
+
+
 def search(q, limit=20):
+    """회사 찾기: 넣은 이름(_norm)이 회사 목록 이름 안에 있거나 종목코드가 같은 회사. 상장사 → 이름이 똑같은 것 → 짧은 이름 순."""
     q = (q or "").strip()
-    if not q:
+    n = _norm(q)
+    if not n:
         return []
-    hits = [c for c in corps() if q in c["corp_name"] or q == c["stock_code"]]
-    hits.sort(key=lambda c: (not c["stock_code"], c["corp_name"] != q, len(c["corp_name"])))
+    hits = [c for c, x in zip(corps(), _names()) if n in x or c["stock_code"] in (q, n)]
+    hits.sort(key=lambda c: (not c["stock_code"], _norm(c["corp_name"]) != n, len(c["corp_name"])))
+    return hits[:limit]
+
+
+def near(q, limit=3):
+    """search가 못 찾은 이름에 붙일 후보 — 회사 목록 이름(두 글자 이상)이 넣은 이름 안에 들어 있는 회사, 긴 이름·상장사 먼저.
+    DART 공시 회사명(회사 목록)과 기업개황 정식명칭이 다른 회사를 정식명칭으로 넣었을 때 공시 회사명을 알려 주려는 것.
+    화면은 후보를 알리기만 하고 고르지 않는다 — 넣은 이름 안에 다른 회사 이름이 들어 있을 수 있어서."""
+    n = _norm(q)
+    if len(n) < 2:
+        return []
+    hits = [c for c, x in zip(corps(), _names()) if len(x) >= 2 and x in n]
+    hits.sort(key=lambda c: (-len(_norm(c["corp_name"])), not c["stock_code"], c["corp_name"]))
     return hits[:limit]
 
 
