@@ -6,8 +6,8 @@
 <meta name="description" content="DART 공시로 메자닌 평가 리뷰와 감사 계획 점검을 돕는 대시보드">
 <title>DART 복합금융상품 리뷰 대시보드</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-<link rel="stylesheet" href="css/style.css?v=202612101439">
-<link rel="stylesheet" href="css/web.css?v=202612101439">
+<link rel="stylesheet" href="css/style.css?v=202612101639">
+<link rel="stylesheet" href="css/web.css?v=202612101639">
 </head>
 <body>
 <header class="top">
@@ -26,6 +26,7 @@
   <button class="tab" data-tab="subseq">⑨ 후속사건 점검</button>
   <button class="tab" data-tab="mus">⑩ 표본감사(MUS)</button>
   <button class="tab" data-tab="focus">⑪ 중점 이슈 판정</button>
+  <button class="tab" data-tab="deadline">⑫ 기한 달력</button>
 </nav>
 
 <main>
@@ -422,7 +423,7 @@
   <section class="hero">
     <div class="eyebrow">감사 계획 · 금감원 중점심사</div>
     <h1>금감원이 예고한 2026년 회계이슈 네 가지에 드는지</h1>
-    <p>회사 이름을 넣으면 가장 최근 정기보고서의 재무제표 본문과 주석에서 <b>국외 매출·매출채권, 재고자산, 투자부동산, 충당부채·우발부채</b>를 읽어, 금감원이 적은 심사대상 선정 조건에 견줘 이슈마다 '해당 · 살펴볼 것 · 해당 없음 · 읽지 못함'으로 나누고 숫자를 원문 근거와 함께 보여 줍니다.</p>
+    <p>회사 이름을 넣으면 가장 최근 정기보고서의 재무제표 본문과 주석에서 <b>국외 매출·매출채권, 재고자산, 투자부동산, 충당부채·우발부채</b>를 읽어, 금감원이 적은 심사대상 선정 조건에 견줘 이슈마다 '해당 · 살펴볼 것 · 해당 없음 · 읽지 못함'으로 나누고 숫자를 원문 근거와 함께 보여 줍니다. 이슈별 기준은 아래 표에 있습니다.</p>
     <div class="heroart" aria-hidden="true"><i class="main"></i><i class="inset"></i></div>
   </section>
   <div class="card">
@@ -433,6 +434,10 @@
     <div class="scbar"><button id="fcStart" class="primary alt">판정하기</button><button id="fcStop" disabled>중지</button>
       <button id="fcCsv" class="ghost">CSV 저장 (조서 첨부용)</button><span id="fcProg" class="muted"></span></div>
   </div>
+  <details id="fcRules" class="card lsrules" open>
+    <summary><span class="kicker">기준</span><span>금감원 2026년 중점심사 회계이슈 4가지 — 심사대상 선정 문구와 이 화면의 판정</span><span id="fcRulesWhen" class="lsrules-when"></span></summary>
+    <div id="fcRulesBody"><p class="lsrules-say">기준표를 불러오는 중…</p></div>
+  </details>
   <div id="fcResult" class="card hidden">
     <div class="scroll"><table id="fcTable" class="bktable"></table></div>
     <div class="note"><b>판정</b>: 해당 = 금감원이 적은 업종에 들고 그 계정 금액이 재무상태표(국외 매출은 지역별 매출 표)에 있음 · 살펴볼 것 = 금액은 있지만 업종이 목록 밖, 또는 전기에만 있음·임대수익 줄만 있음·충당부채가 주석에만 있음 ·
@@ -442,6 +447,38 @@
       '크게 움직임'의 30%·1%는 이 화면이 정한 어림 기준입니다.<br>
       <b>자료</b>: DART 기업개황(업종 코드), 정기공시 목록, 고른 정기보고서 원문의 재무제표 본문(XBRL 표)과 주석 — 회사마다 DART 조회 3번. 국외 매출은 영업부문·수익(매출) 주석의 지역별 표에서, 표의 합이 손익계산서 매출과 맞을 때만 옮깁니다(연결조정 줄이 있으면 읽지 않음).
       손실충당금·평가충당금·투자부동산 공정가치는 표 모양을 읽을 수 있을 때만 옮기고, 못 읽으면 '읽지 못함'으로 둡니다. 공시에 적힌 것을 모은 화면이며 감사절차를 대신하지 않습니다. 투자 판단 자료가 아닙니다.</div>
+  </div>
+</main>
+
+<main id="deadlineTab" class="hidden">
+  <section class="hero">
+    <div class="eyebrow">감사 계획 · 법정 기한</div>
+    <h1>보고서와 감사 일정의 법정 기한을 달력으로</h1>
+    <p>회사 이름을 넣으면 결산월과 공시로 <b>분기·반기·사업보고서, 감사 전 재무제표, 감사보고서, 내부회계 평가보고, 감사인 선임</b> 기한을 세어 석 달 달력과 날짜순 목록으로 보여 줍니다.
+      주총에 묶인 기한은 그 사업연도의 정기주총 소집결의 공시가 나온 뒤에만 셉니다. 세는 법과 근거 법령은 아래 표에 있습니다.</p>
+    <div class="heroart" aria-hidden="true"><i class="main"></i><i class="inset"></i></div>
+  </section>
+  <div class="card">
+    <div class="bkform">
+      <label class="grow">회사 이름 또는 종목코드 (여러 곳은 쉼표로, 10곳까지)<input id="dlNames" placeholder="예: 회사A, 회사B" autocomplete="off"></label>
+    </div>
+    <div class="scbar"><button id="dlStart" class="primary alt">달력 만들기</button><button id="dlStop" disabled>중지</button>
+      <button id="dlCsv" class="ghost">CSV 저장</button><span id="dlProg" class="muted"></span></div>
+  </div>
+  <details id="dlRules" class="card lsrules" open>
+    <summary><span class="kicker">기준</span><span>기한마다 세는 법, 쉬는 날 처리, 근거 법령</span><span id="dlRulesWhen" class="lsrules-when"></span></summary>
+    <div id="dlRulesBody"><p class="lsrules-say">기준표를 불러오는 중…</p></div>
+  </details>
+  <div id="dlResult" class="card hidden">
+    <div id="dlCal" class="dlcal"></div>
+    <div id="dlFilter" class="dlfilter"></div>
+    <div class="scroll"><table id="dlTable" class="bktable"></table></div>
+    <div id="dlWaits"></div>
+    <div id="dlLines"></div>
+    <div class="note"><b>표시</b>: 제출함 = 그 보고서가 공시 목록에 있음 · 받음 = 감사보고서제출 공시가 있음 · 쉬는 날 = 미루는 규정이 없는 기한이 토요일·일요일·공휴일에 걸림 ·
+      공휴일 자료 없음 = 공휴일 표(2026-12-01~2027-12-31) 밖이라 주말만 넘김.<br>
+      <b>자료</b>: DART 기업개황(결산월·시장), 공시 목록(정기공시·거래소공시), 정기주총 소집결의 원문, 가장 최근 정기보고서 원문(감사인 계약기간) — 회사마다 DART 조회 3~5번.
+      주총일은 소집결의 공시에서만 읽고 미루어 짐작하지 않습니다. 공시에 적힌 것으로 센 날이며, 실제 일정은 회사·감사인과 확인하세요.</div>
   </div>
 </main>
 <footer class="foot">
@@ -458,8 +495,8 @@
   <iframe id="evDoc" sandbox="allow-same-origin" title="근거 공시 원문"></iframe>
 </aside>
 <div id="toast" class="toast hidden"></div>
-<script src="js/config.js?v=202612101439"></script>
-<script src="js/web.js?v=202612101439"></script>
-<script src="js/app.js?v=202612101439"></script>
+<script src="js/config.js?v=202612101639"></script>
+<script src="js/web.js?v=202612101639"></script>
+<script src="js/app.js?v=202612101639"></script>
 </body>
 </html>

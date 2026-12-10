@@ -287,7 +287,7 @@ function showTab(name) {
   document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   const bar = $('#tabs'), on = bar.querySelector('.tab.on');             // 창이 좁아 탭 줄이 넘치면 고른 탭이 보이게 줄 안에서만 옆으로 민다 (넘치지 않으면 그대로)
   if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft += on.getBoundingClientRect().left - bar.getBoundingClientRect().left - (bar.clientWidth - on.offsetWidth) / 2;
-  document.querySelector('main:not(#screenTab):not(#bookTab):not(#listTab):not(#fundTab):not(#repayTab):not(#onboardTab):not(#pasteTab):not(#subseqTab):not(#musTab):not(#focusTab)').classList.toggle('hidden', name !== 'review');
+  document.querySelector('main:not(#screenTab):not(#bookTab):not(#listTab):not(#fundTab):not(#repayTab):not(#onboardTab):not(#pasteTab):not(#subseqTab):not(#musTab):not(#focusTab):not(#deadlineTab)').classList.toggle('hidden', name !== 'review');
   $('#screenTab').classList.toggle('hidden', name !== 'screen');
   $('#bookTab').classList.toggle('hidden', name !== 'book');
   $('#listTab').classList.toggle('hidden', name !== 'listing');
@@ -298,10 +298,11 @@ function showTab(name) {
   $('#subseqTab').classList.toggle('hidden', name !== 'subseq');
   $('#musTab').classList.toggle('hidden', name !== 'mus');
   $('#focusTab').classList.toggle('hidden', name !== 'focus');
+  $('#deadlineTab').classList.toggle('hidden', name !== 'deadline');
   evClose();
   if (name !== 'review') {
     if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
-    ({ screen: scInit, book: bkInit, listing: lsInit, funds: fdInit, repay: rpInit, onboard: obInit, paste: ptInit, subseq: ssInit, mus: musInit, focus: fcInit })[name]();
+    ({ screen: scInit, book: bkInit, listing: lsInit, funds: fdInit, repay: rpInit, onboard: obInit, paste: ptInit, subseq: ssInit, mus: musInit, focus: fcInit, deadline: dlInit })[name]();
   } else if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   window.scrollTo(0, 0);
 }
@@ -2667,12 +2668,46 @@ function fcInit() {
     const tr = e.target.closest('tr[data-i]');
     if (tr && !e.target.closest('a')) { const z = fc.list[+tr.dataset.i]; z.open = !z.open; fcRender(); }
   });
+  fcRulesInit();
+}
+/* 기준표: 판정하기 전에도 네 이슈의 기준을 바로 보여 준다 (글은 focus.criteria — 판정이 쓰는 같은 상수, ④ 기준표와 같은 모양).
+   판정을 시작하면 결과가 바로 보이게 접고, 손으로 여닫은 뒤로는 그대로 둔다 */
+function fcRulesDraw(o) {
+  const sig = JSON.stringify(o);
+  if (sig === fc.rulesSig) return;
+  fc.rulesSig = sig;
+  const li = (xs) => xs.map((x) => `<li>${esc(x)}</li>`).join('');
+  const cell = (xs, h) => (xs.length
+    ? `<td data-h="${esc(h)}">${xs.length > 1 ? `<ul>${li(xs)}</ul>` : esc(xs[0])}</td>`
+    : `<td class="none" data-h="${esc(h)}">—</td>`);
+  const rows = o.rows.map((r) => `<tr><td><b>${FC_NO[r.no]} ${esc(r.name)}</b><small>${esc(r.ind)}</small></td>`
+    + `<td data-h="${esc(o.cols[0])}">“${esc(r.select)}”</td>${cell(r.hit, o.cols[1])}${cell(r.look, o.cols[2])}${cell(r.none, o.cols[3])}</tr>`).join('');
+  const own = o.rows.filter((r) => r.unread.length).map((r) => `<li>${FC_NO[r.no]} ${esc(r.name)}: ${esc(r.unread.join(' / '))}</li>`).join('');
+  const fss = o.refs[0], link = (x, say) => `<a class="link" target="_blank" rel="noopener" href="${esc(x.url)}">${esc(say)} ↗</a>`;
+  const day = (fss.t.match(/\((\d{4}\.\d{1,2}\.\d{1,2}\.)/) || [])[1];
+  $('#fcRulesWhen').textContent = `${day ? `금감원 보도자료 ${day} · ` : ''}${o.checked} 원문 확인`;
+  $('#fcRulesBody').innerHTML = `<div class="scroll"><table class="lsrule fcrule"><tr class="h"><th>이슈 · 대상 업종</th>${o.cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr>${rows}</table></div>
+    <div class="lsrules-say"><b>${esc(o.labels.unread)}</b>은 이럴 때입니다 — 결과에 까닭과 원문에서 볼 곳을 적습니다.<ul><li>네 이슈 모두: ${esc(o.unread_all)}</li>${own}</ul></div>
+    <p class="lsrules-say">'해당'은 금감원이 적은 업종·계정 조건에 든다는 뜻이며, 실제로 심사 대상으로 뽑힌다는 뜻이 아닙니다 (선정 결과는 공개되지 않습니다). ${esc(o.when)}
+      '수출 비중이 높은'·'재고자산 비중이 높은'의 문턱은 금감원이 밝히지 않아 가르지 않고 비중만 보여 줍니다. 선정 문구는 ${link(fss, fss.t)}에서 그대로 옮겼습니다.</p>
+    <details><summary>이슈별 회사 유의사항과 볼 기준서 문단</summary><ul>${o.rows.map((r) => `<li><b>${FC_NO[r.no]} ${esc(r.name)}</b><ul>${li(r.care)}${r.std.map((s) => `<li>볼 문단: ${esc(s)}</li>`).join('')}</ul></li>`).join('')}</ul></details>
+    <details><summary>업종을 맞춘 방법과 '크게 움직임' 기준</summary><ul><li>${esc(o.ksic)}</li><li>${esc(o.rule)}</li></ul></details>
+    <details><summary>이 화면이 보지 않는 것 ${o.skipped.length}가지</summary><ul>${li(o.skipped)}</ul></details>`;
+}
+function fcRulesInit() {
+  $('#fcRules > summary').addEventListener('click', () => { fc.rulesTouched = true; });
+  const pre = window.CBR_CONFIG && window.CBR_CONFIG.focusRules;       // 웹: 빌드 때 넣어 둔 표를 먼저 그린다 (파이썬 엔진을 기다리지 않게)
+  if (pre) fcRulesDraw(pre);
+  api('/api/focus/rules').then(fcRulesDraw).catch(() => {
+    if (!pre) $('#fcRulesBody').innerHTML = '<p class="lsrules-say">기준표를 불러오지 못했습니다. 화면을 새로 고쳐 주세요.</p>';
+  });
 }
 async function fcRun() {
   if (fc.running) return;
   const names = [...new Set($('#fcNames').value.split(/[,\n]/).map((s) => s.trim()).filter(Boolean))];
   if (!names.length) { toast('회사 이름을 넣어 주세요.', true); return; }
   if (names.length > 10) { toast('정기보고서 원문을 읽기 때문에 한 번에 10곳까지만 됩니다 (DART 하루 조회 한도).', true, 6000); return; }
+  if (!fc.rulesTouched) $('#fcRules').open = false;
   const rep = $('#fcRep').value;
   fc.running = true; fc.stop = false;
   fc.list = names.map((name) => ({ name, open: names.length === 1 }));
@@ -2970,6 +3005,166 @@ async function ctShow(key) {
       ? `${head} · ${esc(f.note || f.na)} 관련 조항 근처(${near[0].page}쪽)를 띄웠습니다 · ${open}`
       : `${head} · 값은 읽지 못했습니다. 관련 조항 근처(${near[0].page}쪽)를 띄웠습니다 · ${open}
        ${f.note ? `<div class="muted">${esc(f.note)}</div>` : ''}`;
+}
+
+/* ------------------------------------------------------------ ⑫ 기한 달력: 상장회사의 정기보고서·외부감사 법정 기한 → 석 달 달력 + 날짜순 목록 */
+const dl = { list: [], evs: [], running: false, stop: false, ready: false, day: '', rules: null };
+const DL_GROUP = { rep: '보고서', aud: '감사·내부회계', agm: '정기주총' };
+const DL_WD = ['일', '월', '화', '수', '목', '금', '토'];
+const dlIso = (y, m, d) => `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;      // m은 0부터 (1월 = 0)
+function dlToday() {                    // 서버가 센 날(오늘)을 기준으로 — 결과가 없으면 이 PC의 오늘
+  const z = dl.list.find((x) => x.o);
+  if (z) return z.o.asof;
+  const t = new Date();
+  return dlIso(t.getFullYear(), t.getMonth(), t.getDate());
+}
+const dlSort = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+function dlInit() {
+  if (dl.ready) return;
+  dl.ready = true;
+  $('#dlStart').onclick = dlRun;
+  $('#dlStop').onclick = () => { dl.stop = true; $('#dlProg').textContent += ' — 중지하는 중…'; };
+  $('#dlCsv').onclick = dlCsv;
+  $('#dlNames').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); dlRun(); } });
+  $('#dlResult').addEventListener('click', (e) => {
+    if (evClick(dl.evs, e)) return;
+    if (e.target.closest('#dlAll')) { dl.day = ''; dlRender(); return; }
+    const td = e.target.closest('td[data-d]');
+    if (td && td.classList.contains('has')) { dl.day = dl.day === td.dataset.d ? '' : td.dataset.d; dlRender(); }
+  });
+  dlRulesInit();
+}
+/* 기준표: 달력을 만들기 전에도 기한마다 세는 법·쉬는 날 처리·근거 법령을 보여 준다 (글은 deadline.criteria — 계산이 쓰는 같은 상수, ④·⑪ 기준표와 같은 모양) */
+function dlRulesDraw(o) {
+  const sig = JSON.stringify(o);
+  if (sig === dl.rulesSig) return;
+  dl.rulesSig = sig; dl.rules = o;
+  const link = (x) => `<a class="link" target="_blank" rel="noopener" href="${esc(x.url)}">${esc(x.t)} ↗</a>`;
+  const rows = o.rows.map((r) => `<tr><td><b>${esc(r.name)}</b><small>${esc(DL_GROUP[r.group] || '')}</small></td>`
+    + `<td data-h="세는 법">${esc(r.how)}</td><td data-h="쉬는 날이면">${esc(r.roll)}</td>`
+    + `<td data-h="근거">${r.law.map((x) => `<span class="nx">${esc(x)}</span>`).join('')}${(r.refs || []).map((x) => `<span class="nx">${link(x)}</span>`).join('')}</td></tr>`).join('');
+  $('#dlRulesWhen').textContent = `${o.checked} 법령 현행 원문·금감원 안내 확인`;
+  $('#dlRulesBody').innerHTML = `<div class="scroll"><table class="lsrule dlrule"><tr class="h"><th>기한</th><th>세는 법</th><th>쉬는 날이면</th><th>근거 (시행일)</th></tr>${rows}</table></div>
+    <p class="lsrules-say">${esc(o.agm)}</p>
+    <p class="lsrules-say">${esc(o.reads)} 오늘부터 ${o.horizon}일 안의 기한을 놓습니다.</p>
+    <details><summary>공휴일 표 ${o.holi.days.length}일 (${esc(o.holi.from)} ~ ${esc(o.holi.to)})</summary><ul><li>${o.holi.days.map((h) => `${esc(h.date)}(${esc(h.wd)}) ${esc(h.name)}`).join(' · ')}</li>${o.holi.refs.map((x) => `<li>${link(x)}</li>`).join('')}<li>일요일은 따로 셉니다. 임시공휴일은 넣지 않았습니다.</li></ul></details>
+    <details><summary>이 화면이 세지 않는 것 ${o.skipped.length}가지</summary><ul>${o.skipped.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>`;
+  if (dl.list.some((z) => z.o)) dlRender();          // 공휴일을 달력에 칠한다
+}
+function dlRulesInit() {
+  $('#dlRules > summary').addEventListener('click', () => { dl.rulesTouched = true; });
+  const pre = window.CBR_CONFIG && window.CBR_CONFIG.deadlineRules;    // 웹: 빌드 때 넣어 둔 표를 먼저 그린다 (파이썬 엔진을 기다리지 않게)
+  if (pre) dlRulesDraw(pre);
+  api('/api/deadline/rules').then(dlRulesDraw).catch(() => {
+    if (!pre) $('#dlRulesBody').innerHTML = '<p class="lsrules-say">기준표를 불러오지 못했습니다. 화면을 새로 고쳐 주세요.</p>';
+  });
+}
+async function dlRun() {
+  if (dl.running) return;
+  const names = [...new Set($('#dlNames').value.split(/[,\n]/).map((s) => s.trim()).filter(Boolean))];
+  if (!names.length) { toast('회사 이름을 넣어 주세요.', true); return; }
+  if (names.length > 10) { toast('공시 원문을 읽기 때문에 한 번에 10곳까지만 됩니다 (DART 하루 조회 한도).', true, 6000); return; }
+  if (!dl.rulesTouched) $('#dlRules').open = false;
+  dl.running = true; dl.stop = false; dl.day = '';
+  dl.list = names.map((name) => ({ name }));
+  $('#dlStart').disabled = true; $('#dlStop').disabled = false; $('#dlResult').classList.remove('hidden');
+  const t0 = Date.now();
+  let done = 0;
+  const prog = () => { $('#dlProg').textContent = `${done}/${names.length}곳 · ${Math.round((Date.now() - t0) / 1000)}초`; };
+  dlRender(); prog();
+  for (const z of dl.list) {
+    if (dl.stop) break;
+    z.state = '공시 목록과 소집결의를 읽는 중… (회사마다 3~20초)'; dlRender();
+    try {
+      const c = await bkFind(z.name);
+      if (!c) throw new Error('회사를 찾지 못했습니다.');
+      z.o = await api('/api/deadline?' + new URLSearchParams({ corp_code: c.corp_code }));
+      z.state = '';
+    } catch (e) { z.state = '못함: ' + e.message; }
+    done += 1; prog(); dlRender();
+  }
+  $('#dlProg').textContent += dl.stop ? ' — 중지됨' : ' — 완료';
+  dl.running = false;
+  $('#dlStart').disabled = false; $('#dlStop').disabled = true;
+}
+function dlCalendar(all, today) {
+  const byDay = {}, hol = {};
+  all.forEach((it) => { (byDay[it.date] = byDay[it.date] || []).push(it); });
+  ((dl.rules && dl.rules.holi.days) || []).forEach((h) => { hol[h.date] = h.name; });
+  const [ty, tm] = today.split('-').map(Number);
+  let out = '';
+  for (let k = 0; k < 3; k += 1) {
+    const y = ty + Math.floor((tm - 1 + k) / 12), m = (tm - 1 + k) % 12;
+    const first = new Date(y, m, 1).getDay(), n = new Date(y, m + 1, 0).getDate();
+    let cells = '<td class="off"></td>'.repeat(first);
+    for (let d = 1; d <= n; d += 1) {
+      const iso = dlIso(y, m, d), wd = (first + d - 1) % 7, its = byDay[iso] || [];
+      const cls = [wd === 0 || wd === 6 || hol[iso] ? 'rest' : '', iso === today ? 'today' : '', iso < today ? 'past' : '', its.length ? 'has' : '', dl.day === iso ? 'sel' : ''];
+      const tip = [hol[iso], ...its.map((it) => `${it.co.corp_name} · ${it.short}`)].filter(Boolean).join('\n');
+      const dots = its.slice(0, 4).map((it) => `<i class="dl-${it.group}"></i>`).join('') + (its.length > 4 ? `<small>+${its.length - 4}</small>` : '');
+      cells += `<td data-d="${iso}" class="${cls.filter(Boolean).join(' ')}"${tip ? ` title="${esc(tip)}"` : ''}><b>${d}</b>${dots}</td>`;
+      if (wd === 6 && d < n) cells += '</tr><tr>';
+    }
+    cells += '<td class="off"></td>'.repeat((7 - ((first + n) % 7)) % 7);
+    out += `<div class="dlmon"><h4>${y}년 ${m + 1}월</h4><table class="dlgrid"><tr>${DL_WD.map((w) => `<th>${w}</th>`).join('')}</tr><tr>${cells}</tr></table></div>`;
+  }
+  return `<div class="dlmons">${out}</div><p class="dlkey"><i class="dl-rep"></i>보고서 <i class="dl-aud"></i>감사·내부회계 <i class="dl-agm"></i>정기주총 · 빨간 날짜 = 토요일·일요일·공휴일 · 점이 있는 날을 누르면 그날 기한만 봅니다</p>`;
+}
+function dlRender() {
+  dl.evs = [];
+  const today = dlToday();
+  const ok = dl.list.filter((z) => z.o && z.o.ok);
+  const all = ok.flatMap((z) => z.o.items.map((it) => ({ ...it, co: z.o.corp }))).sort(dlSort);
+  $('#dlCal').innerHTML = dlCalendar(all, today);
+  const rows = dl.day ? all.filter((it) => it.date === dl.day) : all;
+  $('#dlFilter').innerHTML = dl.day ? `<b>${esc(dl.day)}</b> 기한만 보는 중 <button id="dlAll" class="mini">모두 보기</button>` : '';
+  const pill = (t, c) => (t ? ` <span class="bkpill ${c}">${esc(t)}</span>` : '');
+  const evl = (ev, say) => (ev ? evA(dl.evs, { t: ev.t, rc: ev.rc, marks: ev.marks, say }) : '');
+  $('#dlTable').innerHTML = '<tr><th class="l">날짜</th><th>남은 날</th><th class="l">회사</th><th class="l">기한</th><th class="l">계산과 근거</th></tr>'
+    + (rows.length ? rows.map((it) => `<tr><td class="l dldate">${esc(it.date)} (${esc(it.wd)})</td><td class="dldays">${it.days === 0 ? '오늘' : `D-${it.days}`}</td>`
+      + `<td class="l dlco"><b>${esc(it.co.corp_name)}</b><small>${esc(it.fy)}</small></td>`
+      + `<td class="l dlname">${esc(it.name)}${pill(it.status, 'good')}${pill(it.flag, 'warn')}</td>`
+      + `<td class="l dlcalc">${esc(it.calc)}${it.note ? `<small>${esc(it.note)}</small>` : ''}${it.flag_say ? `<small class="dlwarn">${esc(it.flag_say)}</small>` : ''}`
+      + `<small class="muted">${it.law.map(esc).join(' / ')}</small>`
+      + (it.ev || it.status_ev ? `<small>${[evl(it.ev, `${it.co.corp_name} ${it.short}`), evl(it.status_ev, `${it.co.corp_name} ${it.short} ${it.status}`)].filter(Boolean).join(' ')}</small>` : '')
+      + '</td></tr>').join('')
+      : `<tr><td class="l muted" colspan="5">${ok.length ? '오늘부터 1년 안에 날짜가 정해진 기한이 없습니다.' : '아직 결과가 없습니다.'}</td></tr>`);
+  const waits = ok.flatMap((z) => z.o.waits.map((w) => ({ ...w, co: z.o.corp })));
+  $('#dlWaits').innerHTML = waits.length ? '<h4 class="dlh">주총일이 아직 없는 기한 — 정기주총 소집결의 공시가 나오면 날짜가 생깁니다</h4>'
+    + waits.map((w) => `<div class="dlwait"><b>${esc(w.co.corp_name)}</b> · ${esc(w.fy)}${pill(w.why, '')}${w.ev ? ` ${evl(w.ev, `${w.co.corp_name} 소집결의`)}` : ''}`
+      + (w.bound.length ? `<div>주총일과 상관없이 늦어도: ${w.bound.map((b) => `${esc(b.short)} <b>${esc(b.date)}(${esc(b.wd)})</b>${pill(b.flag, 'warn')}`).join(' · ')}
+        <small class="muted">— 사업보고서 기한 ${esc(w.y_due)}에서 셈 (시행령 제8조 ②·제27조 ②). 주총이 그보다 앞이면 더 이릅니다.</small></div>` : '')
+      + `<div class="muted">작년 (참고, ${esc(w.last_fy)}): ${w.refs.length ? w.refs.map((r) => `${esc(r.name)} ${esc(r.date)}(${esc(r.wd)}) ${evl(r.ev, `${w.co.corp_name} ${r.name}`)}`).join(' · ') : '공시 목록에서 찾지 못함'}</div></div>`).join('') : '';
+  const lines = [];
+  dl.list.forEach((z) => {
+    if (!z.o) { if (z.state) lines.push(`<li><b>${esc(z.name)}</b> — ${esc(z.state)}</li>`); return; }
+    const co = z.o.corp;
+    if (!z.o.ok) { lines.push(`<li><b>${esc(co.corp_name)}</b> — 세지 않음: ${esc(z.o.why)}</li>`); return; }
+    const head = `<b>${esc(co.corp_name)}</b> <small class="muted">${esc([co.stock_code, co.market, `${+co.acc_mt}월 결산`, z.o.basis].filter(Boolean).join(' · '))}</small>`;
+    lines.push(`<li>${head}${z.o.lines.length ? `<ul>${z.o.lines.map((x) => `<li>${esc(x.text)}${x.ev ? ` ${evl(x.ev, `${co.corp_name} 메모`)}` : ''}</li>`).join('')}</ul>` : ''}</li>`);
+  });
+  $('#dlLines').innerHTML = lines.length ? `<h4 class="dlh">회사별 메모</h4><ul class="dllines">${lines.join('')}</ul>` : '';
+}
+function dlCsv() {
+  const ok = dl.list.filter((z) => z.o && z.o.ok);
+  if (!ok.length) { toast('저장할 결과가 없습니다.', true); return; }
+  const q = (x) => `"${String(x == null ? '' : x).replace(/"/g, '""')}"`;
+  const lines = [['날짜', '요일', '남은 날', '회사', '종목코드', '사업연도', '기한', '상태', '표시', '계산', '비고', '근거 법령 (시행일)', '근거 공시 (DART 접수번호)'].map(q).join(',')];
+  const all = ok.flatMap((z) => z.o.items.map((it) => ({ ...it, co: z.o.corp }))).sort(dlSort);
+  all.forEach((it) => lines.push([it.date, it.wd, it.days, it.co.corp_name, it.co.stock_code, it.fy, it.name, it.status, it.flag, it.calc,
+    [it.note, it.flag_say].filter(Boolean).join(' / '), it.law.join(' / '), (it.ev || it.status_ev || {}).rc || ''].map(q).join(',')));
+  ok.forEach(({ o }) => {
+    o.waits.forEach((w) => lines.push(['', '', '', o.corp.corp_name, o.corp.stock_code, w.fy, '주총에 묶인 기한', w.why, '',
+      w.bound.map((b) => `${b.short} 늦어도 ${b.date}`).join(' / '), `작년(${w.last_fy}): ${w.refs.map((r) => `${r.name} ${r.date}`).join(' / ') || '못 찾음'}`,
+      '외부감사법 시행령 제8조 ②·제27조 ② (사업보고서 기한에서 셈)', (w.ev || {}).rc || ''].map(q).join(',')));
+    o.lines.forEach((x) => lines.push(['', '', '', o.corp.corp_name, o.corp.stock_code, '', '메모', '', '', x.text, '', '', (x.ev || {}).rc || ''].map(q).join(',')));
+  });
+  if (dl.rules) lines.push(['', '', '', '', '', '', '기준', '', '', `세는 법과 근거 법령은 화면의 기준표 — ${dl.rules.checked} 법령 현행 원문·금감원 안내 확인, 공휴일 표 ${dl.rules.holi.from}~${dl.rules.holi.to}`, '', '', ''].map(q).join(','));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));      // 맨 앞 글자는 엑셀이 한글을 알아보게 하는 표시(BOM)
+  a.download = `기한달력_${ok[0].o.asof}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
 /* ------------------------------------------------------------ 시작 */

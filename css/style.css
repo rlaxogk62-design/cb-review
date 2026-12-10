@@ -188,7 +188,7 @@ table.bktable td.good { color: var(--good); } table.bktable td.warn { color: var
 .bkpill.good { background: var(--good-bg); color: var(--good); } .bkpill.warn { background: var(--warn-bg); color: var(--warn); } .bkpill.bad { background: var(--bad-bg); color: var(--bad); }
 table.bktable > tbody > tr.bkdetail > td { text-align: left; white-space: normal; font-family: var(--sans); background: var(--bg); padding: 14px 18px; }
 /* 표가 옆으로 넘치는 좁은 화면에서도 펼친 상세는 보이는 너비 안에서 줄을 바꾼다 (표를 옆으로 밀어도 제자리) */
-#bkResult > .scroll, #lsResult > .scroll, #fdResult > .scroll, #rpResult > .scroll, #obResult > .scroll, #ssResult > .scroll, #fcResult > .scroll { container-type: inline-size; }
+#bkResult > .scroll, #lsResult > .scroll, #fdResult > .scroll, #rpResult > .scroll, #obResult > .scroll, #ssResult > .scroll, #fcResult > .scroll, #dlResult > .scroll { container-type: inline-size; }
 tr.bkdetail > td > .bkdin { position: sticky; left: 18px; max-width: calc(100cqw - 36px); }
 .bksay { font-size: 15px; color: var(--ink); margin: 0 0 10px; }
 table.bkser td { white-space: nowrap; cursor: default; } table.bkser td.l { white-space: normal; min-width: 120px; } table.bkser tr.off td { color: var(--muted); }
@@ -217,8 +217,8 @@ details.lsrules[open] > summary::before { content: "▾"; }
 details.lsrules[open] > summary { margin-bottom: 10px; }
 .lsrules-when { font: 400 12px var(--sans); color: var(--text); }
 .lsrules-say { margin: 10px 0 6px; font-size: 12.5px; line-height: 1.6; color: var(--text); max-width: 980px; } .lsrules-say .link { margin-left: 0; }
-#lsRulesBody details { margin-top: 6px; } #lsRulesBody details summary { cursor: pointer; font-weight: 600; font-size: 13px; color: var(--ink); }
-#lsRulesBody details ul { margin: 6px 0 2px; padding-left: 20px; font-size: 12.5px; line-height: 1.6; max-width: 980px; } #lsRulesBody details ul ul { margin: 0 0 4px; }
+#lsRulesBody details, #fcRulesBody details { margin-top: 6px; } #lsRulesBody details summary, #fcRulesBody details summary { cursor: pointer; font-weight: 600; font-size: 13px; color: var(--ink); }
+#lsRulesBody details ul, #fcRulesBody details ul { margin: 6px 0 2px; padding-left: 20px; font-size: 12.5px; line-height: 1.6; max-width: 980px; } #lsRulesBody details ul ul, #fcRulesBody details ul ul { margin: 0 0 4px; }
 table.lsrule { width: 100%; min-width: 520px; border-collapse: collapse; font: 13px var(--sans); color: var(--text); }
 table.lsrule th { background: var(--surface-2); color: var(--ink); font: 600 12px var(--sans); padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line-2); white-space: nowrap; }
 table.lsrule td { padding: 8px 10px; vertical-align: top; line-height: 1.5; border-top: 1px solid var(--line); }
@@ -238,6 +238,10 @@ table.lsrule .nx { display: block; margin-top: 3px; font-size: 12px; }
   table.lsrule td:first-child { white-space: normal; font-size: 14px; } table.lsrule td:first-child small { display: inline; margin-left: 8px; }
   table.lsrule td[data-h]::before { content: attr(data-h); display: inline-block; margin-right: 8px; font: 700 11px var(--sans); color: var(--ink); background: var(--surface-2); border-radius: 5px; padding: 1px 6px; }
 }
+/* ⑪ 중점 이슈 기준표 — 첫 칸 아래에 대상 업종이 길게 붙어 줄을 바꾼다 */
+table.fcrule td:first-child, table.dlrule td:first-child { white-space: normal; min-width: 150px; max-width: 220px; }
+#fcRulesBody div.lsrules-say ul { margin: 4px 0 0; padding-left: 20px; }
+@container (max-width: 640px) { table.fcrule td:first-child, table.dlrule td:first-child { min-width: 0; max-width: none; } table.fcrule td:first-child small { display: block; margin-left: 0; } }
 /* 자금 흐름 추적 */
 #fdTable > tbody > tr.bkrow > td:nth-child(3), #rpTable > tbody > tr.bkrow > td:nth-child(3) { min-width: 110px; white-space: nowrap; }
 .fdhot > span { display: block; margin: 0 0 5px; font-size: 12.5px; line-height: 1.5; } .fdhot .bkpill { margin-right: 4px; }
@@ -289,14 +293,14 @@ table.ssrows tr.ssline td { border-top: 2px solid var(--ink); border-bottom: 2px
 .evpane .evbox { max-height: 24vh; overflow: auto; }
 .evpane .evbox .q { display: inline-block; margin: 2px 6px 0 0; font-family: var(--sans); }
 #evDoc { flex: 1; min-height: 0; width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-body.evopen #listTab, body.evopen #fundTab, body.evopen #repayTab, body.evopen #onboardTab, body.evopen #subseqTab, body.evopen #focusTab { margin-right: min(46vw, 760px); }
+body.evopen #listTab, body.evopen #fundTab, body.evopen #repayTab, body.evopen #onboardTab, body.evopen #subseqTab, body.evopen #focusTab, body.evopen #deadlineTab { margin-right: min(46vw, 760px); }
 li.evline { cursor: pointer; border-radius: 6px; } li.evline:hover { background: var(--surface-2); } li.evline.on { background: #FFF8D6; box-shadow: 0 0 0 1px #F5D76E; }
 li.evline .evbtn { margin-left: 6px; vertical-align: 1px; }
 li.evline, a.evdoc { scroll-margin: 124px 0 24px; }
 a.evdoc { cursor: pointer; } a.evdoc.on { background: #FFF8D6; box-shadow: 0 0 0 1px #F5D76E; border-radius: 4px; }
 @media (max-width: 1000px) {
   .evpane { top: auto !important; left: 0; width: auto; height: 62vh; border-left: 0; border-top: 1px solid var(--line-2); box-shadow: 0 -10px 26px rgba(21, 35, 59, .14); }
-  body.evopen #listTab, body.evopen #fundTab, body.evopen #repayTab, body.evopen #onboardTab, body.evopen #subseqTab, body.evopen #focusTab { margin-right: auto; padding-bottom: 64vh; }
+  body.evopen #listTab, body.evopen #fundTab, body.evopen #repayTab, body.evopen #onboardTab, body.evopen #subseqTab, body.evopen #focusTab, body.evopen #deadlineTab { margin-right: auto; padding-bottom: 64vh; }
   .evpane .evbox { max-height: 15vh; }
 }
 
@@ -413,6 +417,8 @@ main:not([id]) .heroart .inset { background-image: url("bg/review-inset.jpg"); }
 #subseqTab .heroart .inset { background-image: url("bg/repay-inset.jpg"); }
 #focusTab .heroart .main { background-image: url("bg/funds-main.jpg"); }        /* 새로 받지 않고 있는 사진을 새로 짝지음 */
 #focusTab .heroart .inset { background-image: url("bg/onboard-inset.jpg"); }
+#deadlineTab .heroart .main { background-image: url("bg/screen-main.jpg"); }     /* 새로 받지 않고 있는 사진을 새로 짝지음 */
+#deadlineTab .heroart .inset { background-image: url("bg/book-inset.jpg"); }
 .fcsum .bkpill { min-width: 66px; text-align: center; margin-right: 6px; } .fcsum > span { line-height: 1.6; }
 #fcTable td.fcco { white-space: normal; word-break: keep-all; min-width: 140px; width: 30%; } #fcTable td.fcco small { display: block; }
 #fcTable table.obrows td:first-child, #fcTable table.obrows td.l { white-space: normal; word-break: keep-all; } #fcTable table.obrows td:first-child { min-width: 120px; } #fcTable table.obrows td.l.wide { min-width: 120px; }
@@ -505,4 +511,34 @@ table.ct sup { font: 500 10px var(--sans); color: var(--warn); margin-left: 2px;
   .hero p { font-size: 14px; margin-bottom: 24px; }
   .heroart { display: none; }
   .foot .in { padding: 28px 16px 32px; }
+}
+/* ⑫ 기한 달력 — 석 달 달력(넓으면 나란히, 좁으면 아래로) + 날짜순 목록 */
+.dlmons { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px 20px; }
+.dlmon h4 { margin: 0 0 6px; font-size: 14px; color: var(--ink); }
+table.dlgrid { width: 100%; border-collapse: collapse; table-layout: fixed; font: 12px var(--sans); }
+table.dlgrid th { font-weight: 600; color: var(--muted); padding: 2px 0 4px; text-align: center; }
+table.dlgrid td { height: 40px; vertical-align: top; text-align: center; border: 1px solid var(--line); padding: 2px 1px; line-height: 1.2; }
+table.dlgrid td.off { border-color: transparent; }
+table.dlgrid td b { display: block; font-weight: 600; margin-bottom: 2px; }
+table.dlgrid td.rest b { color: var(--bad); }
+table.dlgrid td.past { opacity: .45; }
+table.dlgrid td.today { box-shadow: inset 0 0 0 2px var(--ink); }
+table.dlgrid td.has { cursor: pointer; background: var(--surface-2); }
+table.dlgrid td.sel { background: var(--warn-bg); }
+table.dlgrid td small { font-size: 10px; color: var(--muted); }
+.dlgrid i, .dlkey i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin: 0 1px; }
+.dlkey i { margin: 0 4px 0 10px; } .dlkey i:first-child { margin-left: 0; }
+i.dl-rep { background: var(--info); } i.dl-aud { background: var(--accent); } i.dl-agm { background: var(--good); }
+.dlkey { font-size: 12px; color: var(--muted); margin: 10px 0 12px; }
+.dlfilter { margin: 0 0 8px; font-size: 13px; } .dlfilter:empty { display: none; }
+#dlTable td.dldate, #dlTable td.dldays { white-space: nowrap; }
+#dlTable td.dlco { white-space: normal; word-break: keep-all; min-width: 110px; } #dlTable td.dlco small { display: block; }
+#dlTable td.dlname { white-space: normal; word-break: keep-all; min-width: 150px; } #dlTable td.dlname .bkpill { margin-left: 4px; white-space: nowrap; }
+#dlTable td.dlcalc { white-space: normal; word-break: keep-all; min-width: 200px; line-height: 1.5; } #dlTable td.dlcalc small { display: block; margin-top: 3px; }
+#dlTable td.dlcalc small.dlwarn { color: var(--warn); }
+.dlh { margin: 18px 0 6px; font-size: 14px; color: var(--ink); }
+.dlwait { border-top: 1px solid var(--line); padding: 9px 0; font-size: 13px; line-height: 1.65; max-width: 980px; word-break: keep-all; } .dlwait .bkpill { margin-left: 6px; }
+ul.dllines { margin: 4px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.6; max-width: 980px; word-break: keep-all; } ul.dllines ul { padding-left: 18px; margin: 2px 0 6px; }
+@container (max-width: 640px) {
+  #dlTable td.dlcalc { min-width: 160px; } #dlTable td.dlname { min-width: 110px; } #dlTable td.dlco { min-width: 80px; }
 }
