@@ -118,7 +118,6 @@ _PROV_MOVE = re.compile(r"증가|감소|증감|전입|환입|사용|설정|대�
 _PROV_NOTE_SKIP = re.compile(r"현금\s*흐름|퇴직|종업원|급여|특수\s*관계|법인세|충당")
 _CAP = re.compile(r"(당\s*(?:기|분기|반기)\s*말?|전\s*(?:기|분기|반기)\s*말?)\s*[)\]>）】]?\s*(?:[(（]\s*단위\s*[:：][^)）]*[)）])?\s*[-–—:：]*\s*$")
 _TITLE_CUT = re.compile(r"(?:연결실체|연결회사|당사|회사|지배기업|지배회사|(?:연결)?재무제표)(?:의|는|은|가)\s|한국채택국제")
-_SUBHEAD = re.compile(r"^\s*(\d{1,2}\s*-\s*\d{1,2})\s*\.\s*([가-힣][^()]{1,40}?)\s*(?:\((?:연결|별도)\))?\s*$")
 _BS = {
     "inv": ([r"ifrs-full_(?:Current)?Inventories$"], [r"^재고자산$"]),
     "ip": ([r"ifrs-full_InvestmentProperty$"], [r"^투자부동산$"]),
@@ -847,11 +846,6 @@ def prov_kinds(x, note):
     return names[:8]
 
 
-_XB_LABEL = re.compile(r"(?:에\s*대한|관련)\s*(?:공시|기술|내역)\s*$")
-_CAPS_ONLY = re.compile(r"\[표\]|[(（]\s*단위\s*[:：][^)）]*[)）]|(?:당|전)\s*(?:기|분기|반기)\s*말?|[-–]\s*(?:연결|별도)|[(（]\s*(?:연결|별도)\s*[)）]|\s+")
-
-
-
 def prov_elsewhere(x, sec, hs):
     """재무상태표에 충당부채 줄이 없을 때 — 다른 주석(기타부채 등)의 표에 금액이 적힌 충당부채 줄 → [(보일 이름, 원문 글, 주석 머리)] (같은 이름은 한 번).
     금액은 옮기지 않는다 (그 주석 표의 기간·단위를 가려 읽지 않으므로) — 이름과 자리만 알린다."""
@@ -879,35 +873,12 @@ def prov_elsewhere(x, sec, hs):
     return out
 
 
-def _tab_text(m):
-    """한 칸짜리 표(DART 표준 주석이 설명 글을 담는 표)는 그 글을, 여러 칸 표는 '[표]'로."""
-    rows = onboard._rows(m.group(0))
-    if not rows or any(len([c for c in r if c[1].strip()]) > 1 for r in rows):
-        return " [표] "
-    texts = [c[1].strip() for r in rows for c in r if c[1].strip() and not _XB_LABEL.search(c[1])]
-    return " " + " ".join(texts) + " " if texts else " [표] "
-
-
-def contingent(x, sec, hs, topics):
-    """우발부채·약정 주석 → (제목 dict, 앞부분 글) 또는 None. 처음 맡는 회사 요약(⑦)과 같은 주석 발췌를 쓰고,
-    거기서 못 찾으면 DART 표준 주석(XBRL)의 작은 제목('39-1. 우발부채 및 주요계약')에서 찾는다."""
+def contingent(topics):
+    """우발부채·약정 주석 → (제목 dict, 앞부분 글) 또는 None — 처음 맡는 회사 요약(⑦)과 같은 주석 발췌
+    (번호 하나짜리 제목에서 먼저, 없으면 DART 표준 주석의 작은 제목 '39-1. 우발부채 및 주요계약'에서 — onboard.note_topics)."""
     for n, h, body in topics or []:
         if n == "우발부채·약정" and h:
             return h, body
-    if not sec:
-        return None
-    for m in onboard._TITLE_TAG.finditer(x, sec[0], sec[1]):
-        t = notes._cell(m.group(1)).strip()
-        h = _SUBHEAD.match(t)
-        if not h or not re.search(r"우발|약정", h.group(2)):
-            continue
-        nxt = [q["pos"] for q in hs if q["pos"] > m.start()]
-        end = min([sec[1]] + nxt + [m.start() + 40000])
-        body = notes._cell(onboard._TABLE.sub(_tab_text, x[m.end():end]))
-        body = re.sub(r"(?:\s*\[표\])+", " [표]", body).strip()
-        hd = {"pos": m.start(), "no": re.sub(r"\s+", "", h.group(1)), "title": h.group(2).strip()}
-        hd["mark"] = _mark(None, t, sec=onboard._anchor(x, m.start(), t)[:-1] or None)
-        return hd, _clip(body, onboard.NOTE_CUT)
     return None
 
 
@@ -1149,11 +1120,10 @@ def issue_prov(c):
     if not c["sec"]:
         _line(I, "우발부채·약정 주석: 주석 절을 찾지 못했습니다.")
     else:
-        got = contingent(x, c["sec"], c["hs"], c["topics"])
+        got = contingent(c["topics"])
         if got:
             hd, body = got
-            body = body.strip()
-            _line(I, f"우발부채·약정 주석 {_hname(hd)} — " + (body if _CAPS_ONLY.sub("", body) else "표로만 적혀 있음 (근거로 원문 확인)"), _ev(rc, title, hd["mark"]))
+            _line(I, f"우발부채·약정 주석 {_hname(hd)} — " + (body.strip() or onboard.TABLE_ONLY), _ev(rc, title, hd["mark"]))
         else:
             _line(I, "우발부채·약정 주석을 제목으로 찾지 못했습니다 — 원문 주석 목차에서 확인하세요.")
     if cur:

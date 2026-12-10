@@ -1482,11 +1482,45 @@ def card_people(x, rc, title, today, period):
 
 
 _TOPICS = [("특수관계자", re.compile(r"특수\s*관계")), ("우발부채·약정", re.compile(r"우발|약정")), ("담보·보증", re.compile(r"담보|지급\s*보증|보증"))]
+_SUB_PREF = {"우발부채·약정": re.compile(r"우발"), "담보·보증": re.compile(r"담보")}
+_SUBHEAD = re.compile(r"^\s*(\d{1,2}\s*-\s*\d{1,2})\s*\.\s*([가-힣][^()]{1,40}?)\s*(?:\((?:연결|별도)\))?\s*$")
+_XB_LABEL = re.compile(r"(?:에\s*대한|관련)\s*(?:공시|기술|내역)\s*$")
+_ENG = re.compile(r'\bENG\s*=\s*"[^"]', re.I)
+_CAPS_ONLY = re.compile(r"\[표\]|[(（]\s*단위\s*[:：][^)）]*[)）]|(?:당|전)\s*(?:기|분기|반기)\s*말?|[-–]\s*(?:연결|별도)|[(（]\s*(?:연결|별도)\s*[)）]|\s+")
+TABLE_ONLY = "표로만 적혀 있음 (근거로 원문 확인)"
 NOTE_CUT = 320
 
 
+def _tab_text(m):
+    """한 칸짜리 표(DART 표준 주석이 설명 글을 담는 표)는 그 글을 — 표 이름·단위·기간 칸(영문 이름이 붙은 칸, '…에 대한 공시')은 빼고.
+    여러 칸 표와 이름·단위·기간뿐인 한 칸짜리 표(바로 뒤 표의 머리)는 '[표]'로."""
+    rows = _rows(m.group(0))
+    if not rows or any(len([c for c in r if c[1].strip()]) > 1 for r in rows):
+        return " [표] "
+    t = " ".join(c[1].strip() for r in rows for c in r if c[1].strip() and not _ENG.search(c[2]) and not _XB_LABEL.search(c[1]))
+    return f" {t} " if _CAPS_ONLY.sub("", t) else " [표] "
+
+
+def _note_text(x, a, b):
+    """주석 글 [a, b) — 표는 _tab_text로 바꾸고 이어진 '[표]'는 하나로."""
+    return re.sub(r"(?:\s*\[표\])+", " [표]", notes._cell(_TABLE.sub(_tab_text, x[a:b])))
+
+
+def sub_heads(x, a, b):
+    """주석 절 안의 작은 제목 ('39-1. 우발부채 및 주요계약' — DART 표준 주석은 주석 하나를 이렇게 나눠 적는다) → [{pos, end, no, title, text}]."""
+    out = []
+    for m in _TITLE_TAG.finditer(x, a, b):
+        t = notes._cell(m.group(1)).strip()
+        h = _SUBHEAD.match(t)
+        if h:
+            out.append({"pos": m.start(), "end": m.end(), "no": re.sub(r"\s+", "", h.group(1)), "title": h.group(2).strip(), "text": t})
+    return out
+
+
 def note_topics(x, sep):
-    """주석 절에서 주제마다 처음 맞는 주석 제목과 그 아래 글의 앞부분 → [(주제, 제목 dict 또는 None, 글)]."""
+    """주석 절에서 주제마다 처음 맞는 주석 제목과 그 아래 글의 앞부분 → [(주제, 제목 dict 또는 None, 글)].
+    번호 하나짜리 제목('28. 특수관계자 거래')에서 먼저 찾고, 없으면 작은 제목('39-1. 우발부채 및 주요계약')에서 찾는다.
+    글은 한 칸짜리 표의 글까지 읽고, 표·단위 글만 있으면 TABLE_ONLY."""
     s = note_section(x, sep)
     if not s:
         return None
@@ -1495,16 +1529,28 @@ def note_topics(x, sep):
     out = []
     if not hs:
         return []
+    subs = None
     for name, pat in _TOPICS:
         k = next((i for i, h in enumerate(hs) if pat.search(h["title"])), None)
-        if k is None:
-            out.append((name, None, ""))
-            continue
-        end = hs[k + 1]["pos"] if k + 1 < len(hs) else b
-        body = notes._cell(_TABLE.sub(" [표] ", x[hs[k]["pos"]:end]))
-        body = re.sub(r"(?:\s*\[표\])+", " [표]", body)
-        body = re.sub(r"^\s*" + re.escape(hs[k]["no"]) + r"\s*\.\s*" + re.escape(hs[k]["title"]) + r"(?:\s*\((?:연결|별도)\))?\s*", "", body)
-        out.append((name, dict(hs[k], sec=stitle, full=body, mark=_head_mark(x, hs[k])), _clip(body, NOTE_CUT)))
+        if k is not None:
+            end = hs[k + 1]["pos"] if k + 1 < len(hs) else b
+            hd = dict(hs[k], mark=_head_mark(x, hs[k]))
+            body = _note_text(x, hs[k]["pos"], end)
+            body = re.sub(r"^\s*" + re.escape(hs[k]["no"]) + r"\s*\.\s*" + re.escape(hs[k]["title"]) + r"(?:\s*\((?:연결|별도)\))?\s*", "", body)
+        else:
+            subs = sub_heads(x, a, b) if subs is None else subs
+            cand = [h for h in subs if pat.search(h["title"])]
+            pref = _SUB_PREF.get(name)
+            h = next((h for h in cand if pref and pref.search(h["title"])), cand[0] if cand else None)
+            if not h:
+                out.append((name, None, ""))
+                continue
+            end = min([b] + [q["pos"] for q in hs + subs if q["pos"] > h["pos"]])
+            hd = {"pos": h["pos"], "no": h["no"], "title": h["title"], "text": _clip(h["text"], 60),
+                  "mark": _mark(None, h["text"], sec=_anchor(x, h["pos"], h["text"])[:-1] or None)}
+            body = _note_text(x, h["end"], end)
+        body = body.strip()
+        out.append((name, dict(hd, sec=stitle, full=body), _clip(body if not body or _CAPS_ONLY.sub("", body) else TABLE_ONLY, NOTE_CUT)))
     return out
 
 
