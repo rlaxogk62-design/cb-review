@@ -7,7 +7,7 @@
 상관없는 공시(정기보고서·주총 소집·지분 보고 등)는 '그 밖의 공시'로 제목만 둔다.
 
 읽는 것: 기업개황 1회, 기간의 공시 목록(100건마다 1회), 금액을 읽는 공시와 정정 공시의 원문(공시마다 1회 — 받은 원문은 캐시에 남는다.
-DART에서 새로 받는 원문은 회사마다 DOC_CAP건까지).
+DART에서 새로 받는 원문은 한 번에 회사마다 DOC_CAP건까지 — 한도에 걸린 결과는 기억하지 않아, 다시 부르면 받아 둔 원문은 건너뛰고 다음 건을 이어 읽는다).
 금액은 공시 양식의 칸 이름 바로 뒤에 적힌 값만 옮긴다 (매출액·자기자본 대비 비율도 공시에 적힌 값). 칸에 '-'로 적혀 있으면 그대로 '-'라고 적고,
 칸을 못 찾으면 비워 두고 '금액을 읽지 못함'으로 적는다.
 정정 공시는 원문에 적힌 제출일로 짝을 찾아 그 행에 합치고, 금액은 가장 최근 정정본의 값을 쓴다. 짝을 못 찾으면 따로 둔다.
@@ -383,8 +383,9 @@ def _check(corp_code, end, until, today):
         fetched += not have
         _read(r, dart.document_xml)
     if skipped:
-        notes.append(f"DART에서 새로 받는 원문은 회사마다 {DOC_CAP}건까지입니다 — 나머지 {skipped}건은 금액 없이 제목만 둡니다 "
-                     "(DART 하루 조회 한도 · 전에 받아 둔 원문은 이 수에 넣지 않음).")
+        notes.append(f"DART에서 새로 받는 원문은 한 번에 회사마다 {DOC_CAP}건까지입니다 — 나머지 {skipped}건은 아직 금액 없이 제목만 둡니다. "
+                     f"[점검하기]를 다시 누르면 다음 {DOC_CAP}건을 이어 읽습니다 (DART 하루 조회 한도 · 받아 둔 원문은 다시 받지 않고 이 수에도 넣지 않음 · "
+                     "웹은 페이지를 새로 고치면 처음부터).")
     rows = _merge_fixes(rows)
 
     lost = 0
@@ -420,7 +421,7 @@ def _check(corp_code, end, until, today):
         notes.append(f"감사보고서 제출 공시({audit['date']}) 뒤의 공시 {n}건은 선 아래에 둡니다 — 그 해 감사의 후속사건 기간이 끝난 뒤입니다.")
 
     counts = {g: sum(1 for r in rows if r["g"] == g) for g in GROUPS}
-    return {"corp": corp, "asof": today, "end": end, "how": how, "start": start, "until": stop, "audit": audit, "rows": rows, "other": other,
+    return {"corp": corp, "asof": today, "end": end, "how": how, "start": start, "until": stop, "audit": audit, "rows": rows, "other": other, "left": skipped,
             "counts": counts, "notes": notes, "basis": BASIS, "groups": [{"g": g, "name": v[0], "tone": v[1]} for g, v in GROUPS.items()]}
 
 
@@ -438,4 +439,8 @@ def check(corp_code, end=None, until=None, today=None):
         raise ValueError("회사 코드 형식 오류")
     end, until = _date(end, "보고기간말"), _date(until, "끝 날")
     today = today or dt.datetime.now(dart._KST).date().isoformat()
-    return screen._memo(("subseq", corp_code, end, until, today), lambda: _check(corp_code, end, until, today), ttl=1800)
+    key = ("subseq", corp_code, end, until, today)
+    res = screen._memo(key, lambda: _check(corp_code, end, until, today), ttl=1800)
+    if res.get("left"):
+        screen._MEM.pop(key, None)
+    return res
