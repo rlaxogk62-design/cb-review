@@ -26,6 +26,11 @@ import screen
 import subseq
 
 try:
+    import musio
+except ImportError:
+    musio = None
+
+try:
     import ras
 except ImportError:
     ras = None
@@ -647,6 +652,8 @@ def route(method, path, query="", body=None):
     q = {k: v[0] for k, v in parse_qs(query or "").items()}
     if path.startswith("/api/contract/"):
         return contract_route(method, path, q, body)
+    if path.startswith("/api/mus/") and musio is not None:
+        return musio.route(method, path, body)
     if method == "GET":
         if path == "/api/search":
             return 200, dart.search(q.get("q")), JSON, None

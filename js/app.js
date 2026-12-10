@@ -287,7 +287,7 @@ function showTab(name) {
   document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   const bar = $('#tabs'), on = bar.querySelector('.tab.on');             // 창이 좁아 탭 줄이 넘치면 고른 탭이 보이게 줄 안에서만 옆으로 민다 (넘치지 않으면 그대로)
   if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft += on.getBoundingClientRect().left - bar.getBoundingClientRect().left - (bar.clientWidth - on.offsetWidth) / 2;
-  document.querySelector('main:not(#screenTab):not(#bookTab):not(#listTab):not(#fundTab):not(#repayTab):not(#onboardTab):not(#pasteTab):not(#subseqTab)').classList.toggle('hidden', name !== 'review');
+  document.querySelector('main:not(#screenTab):not(#bookTab):not(#listTab):not(#fundTab):not(#repayTab):not(#onboardTab):not(#pasteTab):not(#subseqTab):not(#musTab)').classList.toggle('hidden', name !== 'review');
   $('#screenTab').classList.toggle('hidden', name !== 'screen');
   $('#bookTab').classList.toggle('hidden', name !== 'book');
   $('#listTab').classList.toggle('hidden', name !== 'listing');
@@ -296,12 +296,23 @@ function showTab(name) {
   $('#onboardTab').classList.toggle('hidden', name !== 'onboard');
   $('#pasteTab').classList.toggle('hidden', name !== 'paste');
   $('#subseqTab').classList.toggle('hidden', name !== 'subseq');
+  $('#musTab').classList.toggle('hidden', name !== 'mus');
   evClose();
   if (name !== 'review') {
     if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
-    ({ screen: scInit, book: bkInit, listing: lsInit, funds: fdInit, repay: rpInit, onboard: obInit, paste: ptInit, subseq: ssInit })[name]();
+    ({ screen: scInit, book: bkInit, listing: lsInit, funds: fdInit, repay: rpInit, onboard: obInit, paste: ptInit, subseq: ssInit, mus: musInit })[name]();
   } else if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   window.scrollTo(0, 0);
+}
+
+/* ⑩ 표본감사(MUS) — 화면은 static/mus.js·mus.css. 탭을 처음 열 때 받는다 (웹은 build_web.py가 js/mus.js·css/mus.css로 복사) */
+function musInit() {
+  if (musInit.on) return;
+  musInit.on = true;
+  const s = document.createElement('script');
+  s.src = window.CBR_WEB ? 'js/mus.js?v=' + ((window.CBR_CONFIG || {}).version || '') : '/static/mus.js';
+  s.onerror = () => { musInit.on = false; s.remove(); toast('표본감사 화면 파일을 불러오지 못했습니다 — 새로 고쳐 주세요.', true); };
+  document.head.appendChild(s);
 }
 
 /* ------------------------------------------------------------ 근거 원문 창 (상장 유지 점검·자금 흐름 추적·12개월 상환 부담·처음 맡는 회사 요약·후속사건 점검 공용)

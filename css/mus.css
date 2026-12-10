@@ -1,0 +1,75 @@
+/* ⑩ 표본감사(MUS) — static/mus.js가 탭을 처음 열 때 붙인다 (PC 전용). 색·글꼴은 style.css 끝 블록의 토큰(숯빛·밝은 바탕·연두)을 쓴다.
+   사진은 새로 받지 않고 있는 사진을 새로 짝지었다 (static/bg, Unsplash 무료 — 출처 CREDITS.txt) */
+#musTab .heroart .main { background-image: url("bg/screen-main.jpg"); }
+#musTab .heroart .inset { background-image: url("bg/book-inset.jpg"); }
+
+#musTab textarea#muPaste { width: 100%; box-sizing: border-box; font-family: var(--sans); font-size: 13px; }
+#musTab .mudrop { outline: 2px dashed var(--accent); outline-offset: -8px; }
+#musTab .mustop { background: var(--warn-bg); color: var(--warn); border-radius: var(--radius); padding: 10px 14px; font-size: 13px; margin-top: 12px; line-height: 1.7; }
+#musTab .mubanner { background: var(--info-bg); color: var(--info); border-radius: var(--radius); padding: 10px 14px; font-size: 13px; margin-top: 12px; line-height: 1.7; }
+#musTab .tag.info { background: var(--info-bg); color: var(--info); }
+
+/* 금액 열 고르기 */
+#musTab table.mucol tr.on td { background: #EFF5D6; }
+#musTab table.mucol input { width: auto; margin: 0; }
+
+/* 변수 — 칸 이름 줄(이름 · 빨간 점 · 엑셀 칸) 아래 입력칸 */
+#musTab .mugrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px 16px; }
+#musTab .mugrid label { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+#musTab .mugrid input, #musTab .mugrid select { width: 100%; box-sizing: border-box; }
+#musTab .mul { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+#musTab .mudot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--bad); }
+#musTab .mucell { font: 500 10.5px var(--mono); font-style: normal; color: var(--muted); }
+#musTab table.mudesign { margin-top: 16px; }
+/* 설계 표 — 건수 풀이 줄은 위 줄과 한 덩어리로. '어떻게'는 좁은 창에서 항목 아래 작은 글씨로 (아래 @media) */
+#musTab table.mudesign tr.mupair td { border-bottom: 0; padding-bottom: 2px; }
+#musTab table.mudesign tr.musub td { padding-top: 0; font-size: 12px; color: var(--text); line-height: 1.6; }
+#musTab .muhow { display: none; }
+
+/* 표 — 숫자 칸은 오른쪽·한 줄, 글 칸은 왼쪽 */
+#musTab table.res { font-size: 12.5px; }
+#musTab table.res th.txt, #musTab table.res td.txt { text-align: left; font-family: var(--sans); }
+#musTab table.res td { white-space: nowrap; }
+#musTab table.res td.txt { white-space: normal; }
+#musTab .mustats { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 13px; color: var(--text); }
+#musTab .mustats b { color: var(--ink); font-weight: 600; margin-left: 4px; }
+#musTab table.mutab { table-layout: fixed; }
+#musTab table.mutab col.c1 { width: 44px; } #musTab table.mutab col.c2 { width: 70px; }
+#musTab table.mutab col.c4 { width: 150px; } #musTab table.mutab col.c5 { width: 140px; } #musTab table.mutab col.c6 { width: 110px; }
+#musTab table.mutab td.txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#musTab table.mutab input { width: 100%; box-sizing: border-box; text-align: right; font: inherit; padding: 3px 6px; }
+#musTab table.mutab input.bad { border-color: var(--bad); background: var(--bad-bg); }
+#musTab .mubig { font: 600 10.5px var(--sans); color: var(--warn); margin-left: 4px; }
+#musTab .muline { font-size: 13px; color: var(--text); margin-bottom: 8px; }
+#musTab .mucon { margin-top: 14px; font-size: 14px; color: var(--ink); line-height: 1.8; }
+
+/* 입력 확인 · 기록 */
+#musTab .muask { border: 1px solid var(--ink); border-radius: var(--radius); padding: 12px 16px; margin-top: 12px; font-size: 13px; color: var(--text); }
+#musTab .muask ul { margin: 8px 0 0; padding-left: 18px; line-height: 1.8; }
+#musTab .mulogh { font-weight: 700; color: var(--ink); margin: 18px 0 6px; font-size: 13px; }
+/* 입력 확인한 뒤의 표시 — 누르는 단추가 아니라 상태라서 단추 모양(테두리·화살표)을 쓰지 않는다 */
+#musTab .muconf { display: inline-flex; align-items: center; border-radius: 99px; padding: 8px 16px; font-size: 13px; font-weight: 600; background: var(--good-bg); color: var(--good); }
+#musTab .muaudl { font-size: 13px; color: var(--text); margin-top: 10px; line-height: 1.7; }
+#musTab .muaudl b { color: var(--ink); }
+#musTab .muconfl { font-size: 12.5px; color: var(--text); margin-bottom: 8px; line-height: 1.7; }
+#musTab .scbar > button:disabled { cursor: not-allowed; }
+#musTab details.mufix { margin-top: 14px; font-size: 13px; }
+#musTab details.mufix summary { cursor: pointer; font-weight: 600; color: var(--ink); }
+#musTab details.mufix table td.txt { white-space: normal; min-width: 90px; }
+
+/* 잠금 중 바꾼 값 미리보기 — 화면 아래에 붙는 숯빛 띠 (어두운 곳이라 연두 버튼) */
+#musTab .mupend { position: sticky; bottom: 12px; z-index: 5; display: flex; gap: 12px 20px; align-items: center; flex-wrap: wrap; justify-content: space-between;
+  background: var(--char); color: var(--on-navy); border-radius: var(--radius); padding: 14px 18px; font-size: 13px; line-height: 1.7;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .28); }
+#musTab .mupend b { color: #fff; }
+#musTab .mupendb { display: flex; gap: 8px; }
+#musTab .mupend button { border-radius: 99px; padding: 8px 18px; background: transparent; color: var(--on-navy); border: 1px solid rgba(255, 255, 255, .35); }
+#musTab .mupend button:hover { border-color: #fff; }
+#musTab .mupend button.primary { background: var(--lime); border-color: var(--lime); color: var(--ink); }
+
+@media (max-width: 760px) {
+  #musTab .mxn { display: none; }
+  #musTab .muhow { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; line-height: 1.5; }
+  #musTab table.mutab col.txt, #musTab table.mutab .txt { display: none; }
+  #musTab table.mutab col.c4 { width: 120px; } #musTab table.mutab col.c5 { width: 120px; } #musTab table.mutab col.c6 { width: 90px; }
+}
