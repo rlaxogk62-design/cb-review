@@ -44,7 +44,11 @@ try:
     import acctmap
 except ImportError:
     acctmap = None
-TOOLS = {"footing": footing, "jet": jet, "acctmap": acctmap}
+try:
+    import disclose
+except ImportError:
+    disclose = None
+TOOLS = {"footing": footing, "jet": jet, "acctmap": acctmap, "disclose": disclose}
 
 try:
     import ras

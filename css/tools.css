@@ -250,3 +250,52 @@ table.amlist td:nth-child(3) { min-width: 170px; max-width: 340px; word-break: k
   table.amarea tr.amar > td:has(> .muted) { display: none; }
   table.amarea tr.amar > td[data-h]::before { content: attr(data-h); margin-right: 6px; font: 600 11px var(--sans); color: var(--muted); }
 }
+
+/* ⑯ 공시 점검표 */
+#discTab .heroart .main { background-image: url("bg/funds-main.jpg"); }
+#discTab .heroart .inset { background-image: url("bg/onboard-inset.jpg"); }
+.dcsum { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+.dcsumk { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px 5px 6px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface); cursor: pointer; font: inherit; color: var(--ink); }
+.dcsumk b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.dcsumk:hover { border-color: var(--line-2); }
+.dcsumk.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.dcstds { display: grid; gap: 2px; margin: 10px 0; }
+details.dcstd { border-top: 1px solid var(--line); }
+details.dcstd > summary { cursor: pointer; padding: 8px 0; font-size: 13.5px; color: var(--ink); }
+details.dcstd > summary small { color: var(--muted); margin-left: 6px; }
+table.dcrule td, table.dcstat td { white-space: normal; word-break: keep-all; }
+table.dcrule td:first-child { white-space: nowrap; }
+table.dcrule td small, table.dctable td small { display: block; color: var(--muted); font-size: 12px; white-space: normal; margin-top: 2px; }
+table.dcstat { max-width: 980px; }
+table.dctable { margin-top: 10px; }
+table.dctable tr.dcstdrow > td { background: var(--surface-2); color: var(--ink); font-size: 13px; padding: 7px 10px; text-align: left; white-space: normal; }
+table.dctable td.dcwhat { white-space: normal; min-width: 240px; max-width: 460px; word-break: keep-all; }
+table.dctable td.dcwhere { white-space: normal; min-width: 200px; max-width: 440px; word-break: keep-all; }
+table.dctable tr.dcrow { cursor: pointer; }
+table.dctable tr.dcrow.on > td { background: #F6F8EC; }
+table.dctable tr.dcrow.done > td { color: var(--muted); }
+table.dctable tr.dcrow.done .bkpill { opacity: .6; }
+.dcsnip { font-size: 13px; line-height: 1.75; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; max-width: 980px; word-break: keep-all; overflow-wrap: anywhere; }
+.dcsnip mark { background: var(--warn-bg); color: var(--ink); padding: 0 2px; border-radius: 2px; }
+/* 좁은 창: 한 줄을 카드처럼 — 판정·확인 두 칸 / 문단 / 찾은 곳 */
+#dcList > .scroll { container-type: inline-size; }
+@container (max-width: 900px) {
+  table.dctable, table.dctable > tbody, table.dctable tr.bkdetail, table.dctable tr.bkdetail > td, table.dctable tr.dcstdrow, table.dctable tr.dcstdrow > td { display: block; width: 100%; }
+  table.dctable > tbody > tr:has(> th) { display: none; }
+  table.dctable tr.dcrow { display: grid; grid-template-columns: 1fr auto auto; gap: 6px 12px; padding: 12px 6px; border-bottom: 1px solid var(--line); }
+  table.dctable > tbody > tr.dcrow > td { border: 0; padding: 0; text-align: left; white-space: normal; min-width: 0; max-width: none; }
+  table.dctable tr.dcrow > td:nth-child(1) { grid-column: 1; grid-row: 1; }
+  table.dctable tr.dcrow > td:nth-child(4) { grid-column: 2; grid-row: 1; }
+  table.dctable tr.dcrow > td:nth-child(5) { grid-column: 3; grid-row: 1; }
+  table.dctable tr.dcrow > td:nth-child(2), table.dctable tr.dcrow > td:nth-child(3) { grid-column: 1 / -1; }
+  table.dctable tr.dcrow.on > td { background: transparent; }
+  table.dctable tr.dcrow.on, table.dctable tr.dcrow:hover { background: #F6F8EC; }
+  table.dctable tr.dcrow:hover > td { background: transparent; }
+}
+@container (max-width: 640px) {
+  table.dcrule { min-width: 0; }
+  table.dcrule tr { display: block; padding: 8px 0; border-top: 1px solid var(--line); }
+  table.dcrule tr.h { display: none; }
+  table.dcrule td { display: block; border: 0; padding: 2px 0; }
+  table.dcrule td[data-h]::before { content: attr(data-h) " · "; color: var(--muted); font-size: 12px; }
+}
