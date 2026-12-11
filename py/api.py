@@ -60,7 +60,11 @@ try:
     import confirm
 except ImportError:
     confirm = None
-TOOLS = {"footing": footing, "jet": jet, "acctmap": acctmap, "disclose": disclose, "threeway": threeway, "vouch": vouch, "confirm": confirm}
+try:
+    import pbc
+except ImportError:
+    pbc = None
+TOOLS = {"footing": footing, "jet": jet, "acctmap": acctmap, "disclose": disclose, "threeway": threeway, "vouch": vouch, "confirm": confirm, "pbc": pbc}
 
 try:
     import ras

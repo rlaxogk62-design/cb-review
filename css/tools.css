@@ -512,3 +512,82 @@ table.cfmore tr.cfmrow.done > td { color: var(--muted); }
   table.cfmore tr.cfmrow > td:nth-child(2), table.cfmore tr.cfmrow > td:nth-child(3) { grid-column: 1 / -1; }
   table.cfmore tr.bkdetail > td { padding: 10px 6px 14px; }
 }
+
+/* ⑳ 자료 요청(PBC) 관리 — 상태판 · 자료 목록 · 독촉 메일 초안 */
+#pbTab .heroart .main { background-image: url("bg/listing-main.jpg"); }
+#pbTab .heroart .inset { background-image: url("bg/funds-inset.jpg"); }
+.pbopts label { min-width: 150px; }
+.pbopts input[type="date"] { width: 100%; max-width: 170px; }
+.pbopts input#pbSoon, .pbopts input#pbMonths { width: 100%; max-width: 110px; }
+.pbopts label.vccheck { display: inline-flex; align-items: center; gap: 8px; min-width: 0; padding-bottom: 8px; cursor: pointer; }
+.pbopts label.vccheck input { width: auto; margin: 0; }
+.pbmore { margin: 4px 0 2px; }
+.pbmore > summary { cursor: pointer; font-size: 13.5px; color: var(--ink); padding: 4px 0; }
+.pbmore > summary small { margin-left: 4px; }
+.pbmore > .bkform { margin-top: 6px; }
+.pbsum { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 2px 0 6px; font-size: 13px; }
+.pbsum > span { white-space: nowrap; }
+table.pbboard td { vertical-align: middle; }
+table.pbboard td small { display: block; color: var(--muted); font-size: 12px; white-space: nowrap; margin-top: 2px; }
+table.pbboard td.pbname { min-width: 130px; max-width: 240px; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
+table.pbboard td.pbname small { white-space: normal; overflow-wrap: anywhere; }
+table.pbboard td.pbn { white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.pbboard td.pbend { min-width: 120px; }
+table.pbboard tr.pbbrow { cursor: pointer; }
+table.pbboard tr.pbbrow:hover > td, table.pbboard tr.pbbrow.on > td { background: #F6F8EC; }
+.pbbar { display: block; width: 100%; max-width: 140px; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.pbbar > i { display: block; height: 100%; background: var(--char, #222320); }
+.pbpick { margin: 0 0 4px; }
+.pbpick label { min-width: 180px; }
+.pbpick select { max-width: 260px; }
+table.pblist td { vertical-align: top; }
+table.pblist td small { display: block; color: var(--muted); font-size: 12px; white-space: normal; margin-top: 2px; }
+table.pblist td.pbst { white-space: nowrap; }
+table.pblist td.pbitem { min-width: 160px; max-width: 320px; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
+table.pblist td.pbwho { min-width: 90px; max-width: 160px; white-space: normal; word-break: keep-all; }
+table.pblist td.pbdue { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 12.5px; }
+table.pblist td.pbdue .warn { color: var(--warn); font-weight: 600; white-space: normal; }
+table.pblist td.pbrecv { white-space: nowrap; }
+table.pblist td.pbrecv input { width: 136px; padding: 4px 6px; font-size: 12.5px; }
+table.pblist td.pbrecv .pbtoday { margin: 0 0 0 4px; padding: 3px 8px; font-size: 12px; }
+table.pblist td.pblook { min-width: 180px; max-width: 380px; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; font-size: 12.5px; }
+table.pblist tr.pbrow.edited td.pbrecv input { border-color: var(--warn); }
+.pbdet dl.pbfields { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px 18px; margin: 0; }
+.pbdet dl.pbfields > div { min-width: 0; }
+.pbdet dl.pbfields dt { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+.pbdet dl.pbfields dd { margin: 1px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.pbmail { border-top: 1px solid var(--line); padding: 12px 0 4px; max-width: 980px; }
+.pbmail:first-child { border-top: 0; padding-top: 2px; }
+.pbmailhead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 14px; }
+.pbmailhead .muted { font-size: 12.5px; overflow-wrap: anywhere; }
+.pbmailn { display: inline-flex; gap: 6px; }
+.pbsubj { margin: 6px 0; font-size: 13px; overflow-wrap: anywhere; }
+.pbsubj small { margin-right: 6px; }
+textarea.pbbody { display: block; width: 100%; box-sizing: border-box; font: 13px/1.6 var(--sans); color: var(--ink); background: var(--surface-2);
+  border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; resize: vertical; white-space: pre-wrap; }
+/* 좁은 창: 상태판은 이름 · 전체 / 끝남 / 건수 넷, 자료 목록은 상태 · 자료 / 담당자 · 기한 / 받은 날 / 까닭 */
+.pbboardwrap, .pblistwrap { container-type: inline-size; }
+@container (max-width: 860px) {
+  table.pbboard, table.pbboard > tbody { display: block; width: 100%; }
+  table.pbboard > tbody > tr:has(> th) { display: none; }
+  table.pbboard tr.pbbrow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 12px; padding: 12px 6px; border-bottom: 1px solid var(--line); }
+  table.pbboard tr.pbbrow > td { border: 0; padding: 0; text-align: left; white-space: normal; min-width: 0; max-width: none; }
+  table.pbboard tr.pbbrow > td:nth-child(1) { grid-column: 1 / 4; grid-row: 1; }
+  table.pbboard tr.pbbrow > td:nth-child(2) { grid-column: 4; grid-row: 1; justify-self: end; text-align: right; }
+  table.pbboard tr.pbbrow > td:nth-child(3) { grid-column: 1 / -1; }
+  table.pbboard tr.pbbrow > td:nth-child(8) { display: none; }
+  table.pbboard tr.pbbrow > td[data-h]::before { content: attr(data-h); display: block; font: 600 11px var(--sans); color: var(--muted); }
+  .pbbar { max-width: none; }
+  table.pblist, table.pblist > tbody, table.pblist tr.bkdetail, table.pblist tr.bkdetail > td { display: block; width: 100%; }
+  table.pblist > tbody > tr:has(> th) { display: none; }
+  table.pblist tr.pbrow { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 6px 12px; padding: 12px 6px; border-bottom: 1px solid var(--line); }
+  table.pblist tr.pbrow > td { border: 0; padding: 0; text-align: left; white-space: normal; min-width: 0; max-width: none; }
+  table.pblist tr.pbrow > td:nth-child(1) { grid-column: 1; grid-row: 1; }
+  table.pblist tr.pbrow > td:nth-child(2) { grid-column: 2 / -1; grid-row: 1; }
+  table.pblist tr.pbrow > td:nth-child(3) { grid-column: 1 / 3; }
+  table.pblist tr.pbrow > td:nth-child(4) { grid-column: 3; }
+  table.pblist tr.pbrow > td:nth-child(n+5) { grid-column: 1 / -1; }
+  table.pblist tr.pbrow > td[data-h]::before { content: attr(data-h); display: block; font: 600 11px var(--sans); color: var(--muted); }
+  table.pblist td.pbrecv input { width: 100%; max-width: 170px; }
+  table.pblist tr.bkdetail > td { padding: 10px 6px 14px; }
+}
