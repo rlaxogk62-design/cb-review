@@ -56,7 +56,11 @@ try:
     import vouch
 except ImportError:
     vouch = None
-TOOLS = {"footing": footing, "jet": jet, "acctmap": acctmap, "disclose": disclose, "threeway": threeway, "vouch": vouch}
+try:
+    import confirm
+except ImportError:
+    confirm = None
+TOOLS = {"footing": footing, "jet": jet, "acctmap": acctmap, "disclose": disclose, "threeway": threeway, "vouch": vouch, "confirm": confirm}
 
 try:
     import ras

@@ -294,20 +294,24 @@ def _nums(text, loose):
         a, b = mm.start(), mm.end()
         if a > 0 and b < len(text) and text[a - 1] in _IDCH and text[b] in _IDCH:
             continue
-        t = mm.group(0)
-        keys = []
-        if _STRICT.fullmatch(t):
-            ip, _, fr = t.replace(",", "").partition(".")
-            keys.append(_key(ip, fr))
-        if loose:
-            if _DOTS3.fullmatch(t):
-                keys.append(_key(re.sub(r"[.,]", "", t), ""))
-            m2 = _LASTDEC.fullmatch(t)
-            if m2:
-                keys.append(_key(re.sub(r"[.,]", "", m2.group(1)), m2.group(2)))
-        for k in keys:
+        for k in _numkeys(mm.group(0), loose):
             out.setdefault(k, (a, b))
     return out
+
+
+def _numkeys(t, loose):
+    """숫자 덩어리 글 하나 → 맞대는 열쇠들 (⑲ 금융거래조회서도 씀)."""
+    keys = []
+    if _STRICT.fullmatch(t):
+        ip, _, fr = t.replace(",", "").partition(".")
+        keys.append(_key(ip, fr))
+    if loose:
+        if _DOTS3.fullmatch(t):
+            keys.append(_key(re.sub(r"[.,]", "", t), ""))
+        m2 = _LASTDEC.fullmatch(t)
+        if m2:
+            keys.append(_key(re.sub(r"[.,]", "", m2.group(1)), m2.group(2)))
+    return keys
 
 
 def _vat_alts(v):
@@ -583,8 +587,15 @@ def run(st):
 
 
 def page(fid, f, n):
-    """쪽 보기 — 낱말과 자리(W·H에 대한 비율). 그림이 있으면(PC) img = True."""
-    F = _FILES.get(str(fid or ""))
+    return page_view(_FILES.get(str(fid or "")), f, n)
+
+
+def image(fid, f, n):
+    return page_image(_FILES.get(str(fid or "")), f, n)
+
+
+def page_view(F, f, n):
+    """쪽 보기 — 낱말과 자리(W·H에 대한 비율). 그림이 있으면(PC) img = True. F: 읽어 둔 파일 묶음 (⑲도 같은 모양으로 넘긴다)."""
     if not F or F["pages"] is None:
         raise ValueError("넣은 파일이 메모리에 없습니다 — [대사하기]를 다시 눌러 주세요.")
     pg = next((p for p in F["pages"] if p["f"] == int(f) and p["n"] == int(n)), None)
@@ -597,9 +608,8 @@ def page(fid, f, n):
     return dict(f=pg["f"], n=pg["n"], W=W, H=H, src=pg["src"], words=words, img=can)
 
 
-def image(fid, f, n):
+def page_image(F, f, n):
     """쪽 그림 (PC만) — 글자 인식한 파일은 그때 그린 그림, 글자층 PDF는 처음 볼 때 그 파일을 한 번 그려 둔다 (저장하지 않음)."""
-    F = _FILES.get(str(fid or ""))
     if not F or F["pages"] is None:
         raise ValueError("넣은 파일이 메모리에 없습니다.")
     f, n = int(f), int(n)

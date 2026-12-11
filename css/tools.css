@@ -456,3 +456,59 @@ table.vclist tr.vcrow.done .bkpill { opacity: .6; }
   table.vcrule td { display: block; border: 0; padding: 2px 0; }
   table.vcrule td[data-h]::before { content: attr(data-h) " · "; color: var(--muted); font-size: 12px; }
 }
+
+/* ⑲ 금융거래조회서 — 쪽 보기 · 판정 칩 · 계좌 표는 ⑱의 vc 칸 이름을 같이 쓴다 */
+#cfTab .heroart .main { background-image: url("bg/onboard-main.jpg"); }
+#cfTab .heroart .inset { background-image: url("bg/book-inset.jpg"); }
+.cfopts label { min-width: 150px; }
+.cfopts input[type="date"] { width: 100%; max-width: 170px; }
+.cfopts input#cfRemind, .cfopts input#cfGive { width: 100%; max-width: 120px; }
+.cfopts label.cfwide { flex: 1 1 320px; }
+.cfopts label.vccheck { display: inline-flex; align-items: center; gap: 8px; min-width: 0; padding-bottom: 8px; cursor: pointer; }
+.cfopts label.vccheck input { width: auto; margin: 0; }
+.cfdraftopts { margin: 4px 0 2px; }
+.cfdraftopts > summary { cursor: pointer; font-size: 13.5px; color: var(--ink); padding: 4px 0; }
+.cfdraftopts > .bkform { margin-top: 6px; }
+.cfbsum { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 2px 0 10px; font-size: 13px; }
+.cfbsum > span { white-space: nowrap; }
+table.cfbank td { vertical-align: top; }
+table.cfbank td small { display: block; color: var(--muted); font-size: 12px; white-space: normal; margin-top: 2px; }
+table.cfbank td.cfbname { min-width: 120px; max-width: 200px; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
+table.cfbank td.cfbn { white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.cfbank td.cfbd input { width: 136px; padding: 4px 6px; font-size: 12.5px; }
+table.cfbank td.cfbst { min-width: 120px; white-space: normal; }
+table.cfbank td.cfblook { min-width: 160px; max-width: 340px; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; font-size: 12.5px; }
+table.cfbank tr.cfbrow.edited td.cfbd input { border-color: var(--warn); }
+table.vclist td small.cfinl { display: inline; margin: 0 0 0 4px; }
+.cfh3 { margin: 6px 0 2px; font-size: 15px; }
+.cfh3 small { font-weight: 400; font-size: 12.5px; margin-left: 4px; }
+.cfsay { margin: 0 0 8px; font-size: 12.5px; max-width: 980px; }
+table.cfmore td { vertical-align: top; }
+table.cfmore td small { display: block; color: var(--muted); font-size: 12px; white-space: normal; margin-top: 2px; }
+table.cfmore td.cfmf { min-width: 130px; max-width: 220px; white-space: normal; overflow-wrap: anywhere; }
+table.cfmore td.cfmw { white-space: nowrap; }
+table.cfmore td.cfml { min-width: 200px; max-width: 520px; white-space: normal; overflow-wrap: anywhere; font-size: 12.5px; }
+table.cfmore tr.cfmrow { cursor: pointer; }
+table.cfmore tr.cfmrow.on > td { background: #F6F8EC; }
+table.cfmore tr.cfmrow.done > td { color: var(--muted); }
+/* 좁은 창: 진행표는 금융기관 · 상태 / 계좌 / 날짜 셋 / 살펴볼 것, 더 볼 것은 파일 · 확인 / 번호 / 그 줄 글 */
+.cfbankwrap, .cfmorewrap { container-type: inline-size; }
+@container (max-width: 860px) {
+  table.cfbank, table.cfbank > tbody { display: block; width: 100%; }
+  table.cfbank > tbody > tr:has(> th) { display: none; }
+  table.cfbank tr.cfbrow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 12px; padding: 12px 6px; border-bottom: 1px solid var(--line); }
+  table.cfbank tr.cfbrow > td { border: 0; padding: 0; text-align: left; white-space: normal; min-width: 0; max-width: none; }
+  table.cfbank tr.cfbrow > td:nth-child(1) { grid-column: 1 / 3; grid-row: 1; }
+  table.cfbank tr.cfbrow > td:nth-child(6) { grid-column: 3; grid-row: 1; justify-self: end; text-align: right; }
+  table.cfbank tr.cfbrow > td:nth-child(2), table.cfbank tr.cfbrow > td:nth-child(7) { grid-column: 1 / -1; }
+  table.cfbank td.cfbd input { width: 100%; max-width: 170px; }
+  table.cfbank tr.cfbrow > td[data-h]::before { content: attr(data-h); display: block; font: 600 11px var(--sans); color: var(--muted); }
+  table.cfmore, table.cfmore > tbody, table.cfmore tr.bkdetail, table.cfmore tr.bkdetail > td { display: block; width: 100%; }
+  table.cfmore > tbody > tr:has(> th) { display: none; }
+  table.cfmore tr.cfmrow { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 10px 6px; border-bottom: 1px solid var(--line); }
+  table.cfmore tr.cfmrow > td { border: 0; padding: 0; text-align: left; white-space: normal; min-width: 0; max-width: none; }
+  table.cfmore tr.cfmrow > td:nth-child(1) { grid-column: 1; grid-row: 1; }
+  table.cfmore tr.cfmrow > td:nth-child(4) { grid-column: 2; grid-row: 1; }
+  table.cfmore tr.cfmrow > td:nth-child(2), table.cfmore tr.cfmrow > td:nth-child(3) { grid-column: 1 / -1; }
+  table.cfmore tr.bkdetail > td { padding: 10px 6px 14px; }
+}
