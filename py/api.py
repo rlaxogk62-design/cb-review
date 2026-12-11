@@ -48,7 +48,11 @@ try:
     import disclose
 except ImportError:
     disclose = None
-TOOLS = {"footing": footing, "jet": jet, "acctmap": acctmap, "disclose": disclose}
+try:
+    import threeway
+except ImportError:
+    threeway = None
+TOOLS = {"footing": footing, "jet": jet, "acctmap": acctmap, "disclose": disclose, "threeway": threeway}
 
 try:
     import ras

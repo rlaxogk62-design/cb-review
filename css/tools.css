@@ -299,3 +299,69 @@ table.dctable tr.dcrow.done .bkpill { opacity: .6; }
   table.dcrule td { display: block; border: 0; padding: 2px 0; }
   table.dcrule td[data-h]::before { content: attr(data-h) " · "; color: var(--muted); font-size: 12px; }
 }
+
+/* ⑰ 매출 3-way 대사 */
+#twTab .heroart .main { background-image: url("bg/screen-main.jpg"); }
+#twTab .heroart .inset { background-image: url("bg/repay-inset.jpg"); }
+.twfiles .ghost { margin: 0; padding: 4px 12px; font-size: 12px; }
+.twopts label { min-width: 140px; }
+.twopts input { width: 100%; max-width: 180px; }
+.twsec { margin-top: 0; }
+table.twsum { max-width: 980px; }
+table.twsum tr.twjump { cursor: pointer; }
+table.twsum tr.twjump:hover > td { background: #F6F8EC; }
+table.twsum td.twsay, table.twpair td.twsay { white-space: normal; word-break: keep-all; min-width: 160px; }
+table.twpair td.twsay { max-width: 320px; }
+details.twacct { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+details.twacct > summary { cursor: pointer; font-size: 13.5px; color: var(--ink); }
+.twaccts { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0 4px; }
+.twaccts label { display: inline-flex; align-items: baseline; gap: 6px; font-size: 13px; color: var(--text); cursor: pointer; }
+.twaccts input { width: auto; margin: 0; }
+.twtot { display: flex; flex-wrap: wrap; gap: 10px 32px; margin: 2px 0 14px; }
+.twtot > div small { display: block; color: var(--muted); font-size: 12px; }
+.twtot > div b { font-size: 18px; font-variant-numeric: tabular-nums; color: var(--ink); }
+.twtot > div b.bad { color: var(--bad); }
+.twgrids { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 18px; }
+.twgrids > div { min-width: 0; }
+.twcusthead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--ink); }
+.twcusthead .ghost { margin: 0; padding: 3px 10px; font-size: 12px; font-weight: 400; }
+table.twnum td { font-variant-numeric: tabular-nums; }
+table.twnum td.l { white-space: normal; word-break: keep-all; }
+table.twnum tr.twbad > td { background: var(--bad-bg); }
+table.twpair td small, table.twar td small { display: block; color: var(--muted); font-size: 12px; white-space: normal; margin-top: 2px; }
+table.twpair td.twside { white-space: normal; min-width: 130px; max-width: 240px; }
+table.twpair td.twkey { white-space: normal; min-width: 110px; max-width: 200px; overflow-wrap: anywhere; }
+table.twpair tr.twrow { cursor: pointer; }
+table.twpair tr.twrow.on > td { background: #F6F8EC; }
+table.twpair tr.twrow.done > td, table.twar tr.done > td { color: var(--muted); }
+table.twpair tr.twrow.done .bkpill { opacity: .6; }
+.twfil { margin: 10px 0 0; }
+table.twrule td { white-space: normal; word-break: keep-all; }
+table.twrule td:first-child { min-width: 120px; }
+table.twrule td small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+/* 좁은 창: 짝짓기 · 줄 안 계산 한 줄을 카드처럼 — 판정 · 확인 / 번호 / 양쪽 / 차이, 기준표는 칸 이름을 붙여 늘어놓는다 (표가 옆으로 넘치지 않게) */
+.twlistwrap, .twrulewrap { container-type: inline-size; }
+@container (max-width: 860px) {
+  table.twpair, table.twpair > tbody, table.twpair tr.bkdetail, table.twpair tr.bkdetail > td,
+  table.twar, table.twar > tbody { display: block; width: 100%; }
+  table.twpair > tbody > tr:has(> th), table.twar > tbody > tr:has(> th) { display: none; }
+  table.twpair tr.twrow, table.twar > tbody > tr { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; padding: 12px 6px; border-bottom: 1px solid var(--line); }
+  table.twpair > tbody > tr.twrow > td, table.twar > tbody > tr > td { border: 0; padding: 0; text-align: left; white-space: normal; min-width: 0; max-width: none; }
+  table.twpair tr.twrow > td:nth-child(1), table.twar > tbody > tr > td:nth-child(1) { grid-column: 1; grid-row: 1; }
+  table.twpair tr.twrow > td:nth-child(6), table.twar > tbody > tr > td:nth-child(6) { grid-column: 2; grid-row: 1; }
+  table.twpair tr.twrow > td:nth-child(n+2):nth-child(-n+5), table.twar > tbody > tr > td:nth-child(n+2):nth-child(-n+5) { grid-column: 1 / -1; }
+  table.twpair tr.twrow { grid-template-columns: 1fr 1fr; }                     /* 양쪽은 나란히 */
+  table.twpair tr.twrow > td:nth-child(6) { justify-self: end; }
+  table.twpair tr.twrow > td.twside:nth-child(3) { grid-column: 1; }
+  table.twpair tr.twrow > td.twside:nth-child(4) { grid-column: 2; }
+  table.twpair tr.twrow > td[data-h]::before, table.twar > tbody > tr > td[data-h]::before { content: attr(data-h); display: block; font: 600 11px var(--sans); color: var(--muted); }
+  table.twpair tr.twrow.on > td { background: transparent; }
+  table.twpair tr.twrow.on, table.twpair tr.twrow:hover { background: #F6F8EC; }
+}
+@container (max-width: 700px) {
+  table.twrule { min-width: 0; }
+  table.twrule tr { display: block; padding: 8px 0; border-top: 1px solid var(--line); }
+  table.twrule tr.h { display: none; }
+  table.twrule td { display: block; border: 0; padding: 2px 0; }
+  table.twrule td[data-h]::before { content: attr(data-h) " · "; color: var(--muted); font-size: 12px; }
+}
