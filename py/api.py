@@ -33,6 +33,12 @@ except ImportError:
     musio = None
 
 try:
+    import footing
+except ImportError:
+    footing = None
+TOOLS = {"footing": footing}
+
+try:
     import ras
 except ImportError:
     ras = None
@@ -656,6 +662,9 @@ def route(method, path, query="", body=None):
         return contract_route(method, path, q, body)
     if path.startswith("/api/mus/") and musio is not None:
         return musio.route(method, path, body)
+    tool = re.match(r"/api/(\w+)/", path)
+    if tool and TOOLS.get(tool.group(1)) is not None:
+        return TOOLS[tool.group(1)].route(method, path, q, body)
     if method == "GET":
         if path == "/api/search":
             return 200, dart.search(q.get("q")), JSON, None

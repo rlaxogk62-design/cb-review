@@ -1,0 +1,80 @@
+/* ⑬~⑳ 감사 도구 탭 공용 — app.js의 toolInit이 첫 도구 탭을 열 때 한 번 붙인다 (웹은 build_web.py가 css/tools.css로 복사).
+   바탕·글꼴·카드·표·알약은 style.css를 그대로 쓰고, 여기에는 도구 탭에만 있는 것만 둔다. 사진은 이미 있는 bg/ 사진을 새로 짝지음 */
+
+/* 머리 패널 사진 */
+#footTab .heroart .main { background-image: url("bg/book-main.jpg"); }
+#footTab .heroart .inset { background-image: url("bg/paste-inset.jpg"); }
+
+/* 파일 고르기 — 꼭 넣을 것은 숯빛 알약(.ctpick), 넣어도 되는 것은 테두리 알약 */
+.ghostpick span { background: transparent; color: var(--ink); border-color: var(--line-2); }
+.ghostpick:hover span { background: transparent; border-color: var(--ink); }
+.picked { color: var(--ink) !important; font-weight: 600; }
+
+/* ⑬ 감사보고서 검산 */
+.ftmode { margin-top: 0; }
+.ftfiles { display: grid; gap: 10px; margin: 4px 0 14px; }
+.ftfiles > div { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ftfiles .ctpick span { display: inline-block; min-width: 104px; text-align: center; }
+.ftdocs { display: grid; gap: 6px; margin: 4px 0 14px; font-size: 13px; }
+.ftdocs small { display: block; color: var(--muted); font-size: 12px; }
+.ftdocs .link { margin-left: 6px; }
+table.ftsum { max-width: 860px; }
+table.ftsum td { white-space: normal !important; }
+table.ftsum .bkpill { margin: 2px 4px 2px 0; }
+.bkpill.line0 { background: transparent; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--muted); }
+.bkpill.info { background: var(--info-bg); color: var(--info); }
+.ftbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 16px; }
+.ftbar .chips { margin: 0; }
+.ftsmall { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); }
+.ftsmall input, .ftok input { width: auto; margin: 0; }
+table.fttable { margin-top: 10px; }
+table.fttable td small { white-space: normal; }
+table.fttable td.ftplace { white-space: normal; min-width: 150px; max-width: 280px; word-break: keep-all; }
+table.fttable td.ftrc { white-space: normal; min-width: 120px; max-width: 220px; word-break: keep-all; }
+table.fttable td small.u { display: inline; font-size: 11px; }
+table.fttable tr.ftrow { cursor: pointer; }
+table.fttable tr.ftrow.on > td { background: #F6F8EC; }
+table.fttable tr.ftrow.done > td { color: var(--muted); }
+table.fttable tr.ftrow.done .bkpill { opacity: .6; }
+.ftok { display: inline-flex; align-items: center; gap: 5px; font: 12px var(--sans); color: var(--text); cursor: pointer; white-space: nowrap; }
+.ftdet { display: grid; gap: 10px; }
+.ftwhy { color: var(--ink); font-weight: 600; }
+.ftgrids { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 14px; }
+.ftg { min-width: 0; }
+.ftghead { font-size: 13px; margin-bottom: 6px; color: var(--ink); }
+.ftghead small { display: block; color: var(--muted); font-size: 12px; }
+.ftgwrap { max-height: 380px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); position: relative; }
+table.ftgrid { border-collapse: collapse; font: 12px/1.45 var(--mono); }
+table.ftgrid td { padding: 4px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; text-align: right; }
+table.ftgrid td:first-child { text-align: left; font-family: var(--sans); white-space: normal; min-width: 140px; max-width: 260px; }
+table.ftgrid td:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); box-shadow: 1px 0 0 var(--line); }   /* 옆으로 밀어도 행 이름은 보이게 */
+table.ftgrid tr.h td { color: var(--ink); font: 600 12px var(--sans); text-align: center; background: var(--surface-2); }
+table.ftgrid td.hot { background: var(--info-bg); }
+table.ftgrid td.at { background: var(--warn-bg); outline: 2px solid var(--warn); outline-offset: -2px; font-weight: 700; color: var(--ink); }
+.ftlegend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
+.ftlegend span::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -2px; border-radius: 2px; }
+.ftlegend .at::before { background: var(--warn-bg); box-shadow: inset 0 0 0 2px var(--warn); }
+.ftlegend .hot::before { background: var(--info-bg); }
+.ftmemo { max-width: 620px; }
+.ftmemo input { width: 100%; margin-top: 4px; }
+/* 좁은 창: 목록 한 줄을 카드처럼 접는다 — 결과·확인 / 위치 / 행·열 / 값 셋 (표가 옆으로 넘치지 않게) */
+#ftList > .scroll { container-type: inline-size; }
+@container (max-width: 1000px) {
+  table.fttable, table.fttable > tbody, table.fttable tr.bkdetail, table.fttable tr.bkdetail > td { display: block; width: 100%; }
+  table.fttable > tbody > tr:has(> th) { display: none; }
+  table.fttable tr.ftrow { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 12px 6px; border-bottom: 1px solid var(--line); }
+  table.fttable > tbody > tr.ftrow > td { border: 0; padding: 0; text-align: left; white-space: normal; min-width: 0; max-width: none; }
+  table.fttable tr.ftrow > td:nth-child(1) { display: flex; align-items: center; gap: 8px; }
+  table.fttable tr.ftrow > td:nth-child(1) small { display: inline; }
+  table.fttable tr.ftrow > td:nth-child(7) { grid-column: 2; grid-row: 1; }
+  table.fttable tr.ftrow > td:nth-child(n+2):nth-child(-n+6) { grid-column: 1 / -1; }
+  table.fttable tr.ftrow > td:nth-child(3) small { display: inline; margin-left: 8px; }
+  table.fttable tr.ftrow > td:nth-child(n+4):nth-child(-n+6) small { display: inline; margin-left: 6px; }
+  table.fttable tr.ftrow > td:nth-child(n+4):nth-child(-n+6):empty { display: none; }
+  table.fttable tr.ftrow.on > td { background: transparent; }
+  table.fttable tr.ftrow.on, table.fttable tr.ftrow:hover { background: #F6F8EC; }
+  table.fttable tr.ftrow:hover > td { background: transparent; }
+}
+@media (max-width: 760px) {
+  table.ftgrid td:first-child { min-width: 100px; }
+}

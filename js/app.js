@@ -287,7 +287,8 @@ function showTab(name) {
   document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   const bar = $('#tabs'), on = bar.querySelector('.tab.on');             // 창이 좁아 탭 줄이 넘치면 고른 탭이 보이게 줄 안에서만 옆으로 민다 (넘치지 않으면 그대로)
   if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft += on.getBoundingClientRect().left - bar.getBoundingClientRect().left - (bar.clientWidth - on.offsetWidth) / 2;
-  document.querySelector('main:not(#screenTab):not(#bookTab):not(#listTab):not(#fundTab):not(#repayTab):not(#onboardTab):not(#pasteTab):not(#subseqTab):not(#musTab):not(#focusTab):not(#deadlineTab)').classList.toggle('hidden', name !== 'review');
+  document.querySelector('main:not(#screenTab):not(#bookTab):not(#listTab):not(#fundTab):not(#repayTab):not(#onboardTab):not(#pasteTab):not(#subseqTab):not(#musTab):not(#focusTab):not(#deadlineTab):not(.tooltab)').classList.toggle('hidden', name !== 'review');
+  document.querySelectorAll('main.tooltab').forEach((m) => m.classList.toggle('hidden', m.dataset.tab !== name));
   $('#screenTab').classList.toggle('hidden', name !== 'screen');
   $('#bookTab').classList.toggle('hidden', name !== 'book');
   $('#listTab').classList.toggle('hidden', name !== 'listing');
@@ -302,7 +303,8 @@ function showTab(name) {
   evClose();
   if (name !== 'review') {
     if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
-    ({ screen: scInit, book: bkInit, listing: lsInit, funds: fdInit, repay: rpInit, onboard: obInit, paste: ptInit, subseq: ssInit, mus: musInit, focus: fcInit, deadline: dlInit })[name]();
+    if (document.querySelector(`main.tooltab[data-tab="${name}"]`)) toolInit(name);
+    else ({ screen: scInit, book: bkInit, listing: lsInit, funds: fdInit, repay: rpInit, onboard: obInit, paste: ptInit, subseq: ssInit, mus: musInit, focus: fcInit, deadline: dlInit })[name]();
   } else if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   window.scrollTo(0, 0);
 }
@@ -314,6 +316,25 @@ function musInit() {
   const s = document.createElement('script');
   s.src = window.CBR_WEB ? 'js/mus.js?v=' + ((window.CBR_CONFIG || {}).version || '') : '/static/mus.js';
   s.onerror = () => { musInit.on = false; s.remove(); toast('표본감사 화면 파일을 불러오지 못했습니다 — 새로 고쳐 주세요.', true); };
+  document.head.appendChild(s);
+}
+
+/* ⑬~ 감사 도구 탭 — 화면은 static/<탭이름>.js, 공용 꾸밈은 static/tools.css. 탭을 처음 열 때 받는다 (웹은 build_web.py가 js/·css/로 복사).
+   index.html에 <main class="hidden tooltab" data-tab="탭이름">만 두면 된다 */
+function toolInit(name) {
+  const on = toolInit.on || (toolInit.on = {});
+  if (on[name]) return;
+  on[name] = true;
+  const v = window.CBR_WEB ? '?v=' + ((window.CBR_CONFIG || {}).version || '') : '';
+  if (!toolInit.css) {
+    toolInit.css = true;
+    const l = document.createElement('link');
+    l.rel = 'stylesheet'; l.href = (window.CBR_WEB ? 'css/tools.css' : '/static/tools.css') + v;
+    document.head.appendChild(l);
+  }
+  const s = document.createElement('script');
+  s.src = (window.CBR_WEB ? 'js/' : '/static/') + name + '.js' + v;
+  s.onerror = () => { on[name] = false; s.remove(); toast('화면 파일을 불러오지 못했습니다 — 새로 고쳐 주세요.', true); };
   document.head.appendChild(s);
 }
 
