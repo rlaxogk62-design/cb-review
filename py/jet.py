@@ -531,14 +531,9 @@ def read_je(name, data, cmap=None, o=None):
     return out
 
 
-def read_tb(name, data, tmap=None, o=None):
-    """시산표 → {계정 키: 값들}. 합계잔액시산표(차변 잔액·합계 | 계정과목 | 대변 합계·잔액)는 계정과목 열 왼쪽을 차변으로 읽는다."""
-    o = o or _opts({})
-    sheet, sheets, rows = _open(name, data, o.get("tbsheet") or None)
-    head = list(itertools.islice(rows, HEAD_SCAN))
-    hi, auto = _head(head, TB_SYN, 2)
-    if hi is None:
-        raise ValueError("시산표의 제목 줄을 찾지 못했습니다 — 첫 30줄 안에 '계정과목·차변·대변·잔액' 같은 제목이 있어야 합니다.")
+def tb_cols(head, hi, auto, tmap=None):
+    """시산표 제목 줄 → (열 지도, 본문 시작 줄 번호, 제목들, 양식). 합계잔액시산표(차변 잔액·합계 | 계정과목 | 대변 합계·잔액)는
+    계정과목 열 왼쪽을 차변으로 읽는다. tmap(사용자가 고른 열)이 있으면 그것을 쓴다. ⑮ acctmap도 쓴다."""
     heads = [_txt(v) for v in head[hi]]
     start = hi + 1
     layout = ""
@@ -562,6 +557,18 @@ def read_tb(name, data, tmap=None, o=None):
         m = auto
     else:
         m = {r: int(j) for r, j in tmap.items() if r in TB_ROLES and j not in (None, "", -1) and 0 <= int(j) < max(len(heads), 1)}
+    return m, start, heads, layout
+
+
+def read_tb(name, data, tmap=None, o=None):
+    """시산표 → {계정 키: 값들}. 합계잔액시산표(차변 잔액·합계 | 계정과목 | 대변 합계·잔액)는 계정과목 열 왼쪽을 차변으로 읽는다."""
+    o = o or _opts({})
+    sheet, sheets, rows = _open(name, data, o.get("tbsheet") or None)
+    head = list(itertools.islice(rows, HEAD_SCAN))
+    hi, auto = _head(head, TB_SYN, 2)
+    if hi is None:
+        raise ValueError("시산표의 제목 줄을 찾지 못했습니다 — 첫 30줄 안에 '계정과목·차변·대변·잔액' 같은 제목이 있어야 합니다.")
+    m, start, heads, layout = tb_cols(head, hi, auto, tmap)
     body = head[start:]
     out = dict(sheet=sheet, sheets=sheets, head_row=hi + 1, cols=_cols(heads, body), map=m, layout=layout, rows={}, bad=0)
     if m.get("acct") is None and m.get("name") is None:

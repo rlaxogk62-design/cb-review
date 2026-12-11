@@ -17,7 +17,7 @@ import math
 import re
 import zipfile
 
-STYLE = {"": 0, "b": 1, "date": 2, "title": 3, "num": 4, "hi": 5, "mid": 6, "low": 7, "pct": 8, "dec": 9, "dt": 10}
+STYLE = {"": 0, "b": 1, "date": 2, "title": 3, "num": 4, "hi": 5, "mid": 6, "low": 7, "pct": 8, "dec": 9, "dt": 10, "bnum": 11}
 _BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
 _E0 = dt.date(1899, 12, 30)
 _COLS = []
@@ -131,7 +131,7 @@ STYLES = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet 
           '<fill><patternFill patternType="solid"><fgColor rgb="FFEDE9E1"/><bgColor indexed="64"/></patternFill></fill></fills>'
           '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
           '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-          '<cellXfs count="11">'
+          '<cellXfs count="12">'
           '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
           '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
           '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
@@ -143,6 +143,7 @@ STYLES = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet 
           '<xf numFmtId="10" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
           '<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
           '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+          '<xf numFmtId="3" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/>'
           '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>')
 
 

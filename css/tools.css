@@ -175,3 +175,78 @@ table.jtln tr.jtsum td { font-weight: 700; color: var(--ink); background: var(--
   table.jtscn td:nth-child(2) { min-width: 160px; }
   .jtbasic > div { padding-right: 12px; margin-right: 12px; }
 }
+
+/* ⑮ 계정 매핑 */
+#acctTab .heroart .main { background-image: url("bg/review-main.jpg"); }
+#acctTab .heroart .inset { background-image: url("bg/listing-inset.jpg"); }
+.amopts select { max-width: 100%; }
+.amopts label small { margin-left: 2px; }
+#amMapBox, #amListCard, #amAskCard { scroll-margin-top: 130px; }
+ol.amorder { margin: 6px 0 12px; padding-left: 20px; font-size: 12.5px; line-height: 1.6; color: var(--text); max-width: 980px; }
+table.amrule td:first-child { white-space: normal; min-width: 150px; max-width: 260px; }
+.amrulewrap { max-height: 440px; overflow: auto; }
+#amRuleQ { max-width: 300px; margin: 8px 0 6px; }
+table.amck { max-width: 900px; }
+table.amck td.l { white-space: normal; }
+.ambulk { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+.ambulk button { margin: 0; }
+table.amask td.l { white-space: normal; }
+table.amask td:first-child { min-width: 140px; max-width: 240px; word-break: keep-all; }
+table.amask td.amwhy { min-width: 170px; max-width: 340px; font-size: 12.5px; line-height: 1.5; word-break: keep-all; }
+.amcands { margin: 0; }
+.amcands .chip { text-align: left; line-height: 1.35; }
+.amcands .chip small { display: block; margin-left: 0; font-family: var(--sans); font-size: 11px; }
+table.amask select { max-width: 280px; }
+.amfl .bkpill { margin: 0 4px 2px 0; white-space: nowrap; }
+td .amfl { margin-top: 3px; }
+.amlead { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 4px 24px; }
+.amlead .jth { margin-top: 4px; }
+table.amleadt td.l { white-space: normal; }
+table.amleadt tr.amln { cursor: pointer; }
+table.amleadt tr.amln:hover > td, table.amleadt tr.amln.on > td { background: #F6F8EC; }
+table.amleadt tr.amln.on > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+table.amleadt tr.amsub > td { font-weight: 700; color: var(--ink); background: var(--surface-2); }
+table.amleadt tr.amtot > td { font-weight: 700; color: var(--ink); background: var(--surface-2); border-bottom: 2px solid var(--line-2); }
+.amlead .note .mini { margin: 0 0 0 6px; }
+table.amarea { max-width: 1040px; }
+table.amarea tr.amar { cursor: pointer; }
+table.amarea tr.amar:hover > td, table.amarea tr.amar.on > td { background: #F6F8EC; }
+table.amarea tr.amar.on > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.ambar { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; margin: 4px 0 8px; }
+.ambar .chips { margin: 0; flex: 1 1 360px; }
+.ambar input { flex: 0 1 240px; min-width: 160px; }
+#amListCard .cardhead .mini { margin-left: auto; }
+table.amlist tr.amrow { cursor: pointer; }
+table.amlist tr.amrow.on > td { background: #F6F8EC; }
+table.amlist tr.amrow.pend > td:first-child { box-shadow: inset 3px 0 0 var(--info); }
+table.amlist td.l { white-space: normal; }
+table.amlist td:first-child { min-width: 140px; max-width: 260px; word-break: keep-all; }
+table.amlist td:nth-child(3) { min-width: 170px; max-width: 340px; word-break: keep-all; }
+.amdet { display: grid; gap: 10px; }
+.amdet .amwhy2 { font-size: 13px; color: var(--ink); line-height: 1.55; }
+.amdet .amwhy2 small { display: block; color: var(--muted); font-size: 12px; }
+.amedit select { width: 100%; margin-top: 3px; }
+.amedit button { margin: 0; }
+/* 좁은 창: 고르기·확인·매핑표 한 줄을 카드처럼 접고, 영역 표는 칸 이름을 붙여 늘어놓는다 (표가 옆으로 넘치지 않게) */
+.amlistwrap, .amaskwrap, .amareawrap { container-type: inline-size; }
+@container (max-width: 820px) {
+  table.amlist, table.amlist > tbody, table.amlist tr.bkdetail, table.amlist tr.bkdetail > td,
+  table.amask, table.amask > tbody { display: block; width: 100%; }
+  table.amlist > tbody > tr:has(> th), table.amask > tbody > tr:has(> th) { display: none; }
+  table.amlist tr.amrow, table.amask > tbody > tr { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 12px 6px; border-bottom: 1px solid var(--line); }
+  table.amlist > tbody > tr.amrow > td, table.amask > tbody > tr > td { border: 0; padding: 0; text-align: left; white-space: normal; min-width: 0; max-width: none; }
+  table.amlist tr.amrow > td:nth-child(2), table.amask > tbody > tr > td:nth-child(2) { text-align: right; }
+  table.amlist tr.amrow > td:nth-child(n+3), table.amask > tbody > tr > td:nth-child(n+3) { grid-column: 1 / -1; }
+  table.amlist tr.amrow > td:nth-child(6):empty { display: none; }
+  table.amlist tr.amrow.on > td { background: transparent; }
+  table.amlist tr.amrow.on, table.amlist tr.amrow:hover { background: #F6F8EC; }
+}
+@container (max-width: 700px) {
+  table.amarea, table.amarea > tbody { display: block; width: 100%; }
+  table.amarea > tbody > tr:has(> th) { display: none; }
+  table.amarea tr.amar { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 10px 6px; border-bottom: 1px solid var(--line); }
+  table.amarea tr.amar > td { border: 0; padding: 0; white-space: nowrap; }
+  table.amarea tr.amar > td:first-child { flex: 1 0 100%; font-weight: 600; color: var(--ink); }
+  table.amarea tr.amar > td:has(> .muted) { display: none; }
+  table.amarea tr.amar > td[data-h]::before { content: attr(data-h); margin-right: 6px; font: 600 11px var(--sans); color: var(--muted); }
+}

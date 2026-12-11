@@ -40,7 +40,11 @@ try:
     import jet
 except ImportError:
     jet = None
-TOOLS = {"footing": footing, "jet": jet}
+try:
+    import acctmap
+except ImportError:
+    acctmap = None
+TOOLS = {"footing": footing, "jet": jet, "acctmap": acctmap}
 
 try:
     import ras
