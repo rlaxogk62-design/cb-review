@@ -78,3 +78,100 @@ table.ftgrid td.at { background: var(--warn-bg); outline: 2px solid var(--warn);
 @media (max-width: 760px) {
   table.ftgrid td:first-child { min-width: 100px; }
 }
+
+/* ⑭ 분개 전수 분석 */
+#jetTab .heroart .main { background-image: url("bg/repay-main.jpg"); }
+#jetTab .heroart .inset { background-image: url("bg/screen-inset.jpg"); }
+.jtfiles { display: grid; gap: 10px; margin: 0 0 14px; }
+.jtfiles > div { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.jtfiles .ctpick span { display: inline-block; min-width: 104px; text-align: center; }
+.jtfiles .ghost { margin-top: 0; }
+.jtrange { align-self: center; font-size: 13px; }
+.jtrange .ghost { margin: 0 0 0 8px; padding: 2px 10px; font-size: 12px; }
+details.jtopts { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+details.jtopts > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink); }
+.jtoptgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 14px; margin-top: 12px; }
+.jtoptgrid label small { color: var(--muted); font-size: 11px; }
+.jtoptgrid input { width: 100%; margin-top: 3px; }
+.jtsrc .chips { margin: 6px 0 0; }
+.jtsrchead { margin-top: 14px; font-size: 13px; font-weight: 600; color: var(--ink); }
+.jtmapgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 14px; margin: 10px 0 4px; }
+.jtmapgrid select { width: 100%; margin-top: 3px; }
+.jtmap .alert { margin-bottom: 10px; }
+.jtdc { margin-bottom: 8px; }
+.jth { margin: 22px 0 8px; font-size: 15px; color: var(--ink); }
+#jtMapBox, #jtListCard { scroll-margin-top: 130px; }
+.jth small { font-weight: 400; font-size: 12px; margin-left: 6px; }
+/* 기본 점검 — 낱말과 숫자를 한 줄로 (카드 격자 아님) */
+.jtbasic { display: flex; flex-wrap: wrap; gap: 0; margin: 4px 0 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.jtbasic > div { padding: 9px 18px 9px 0; margin-right: 18px; border-right: 1px solid var(--line); }
+.jtbasic > div:last-child { border-right: 0; }
+.jtbasic small { display: block; font-size: 11.5px; color: var(--muted); }
+.jtbasic b { font: 600 15px var(--mono); color: var(--ink); }
+.jtbasic b small { display: inline; margin-left: 6px; font: 600 11.5px var(--sans); }
+.jtbasic .bad { color: var(--bad); }
+table.jtgrade { max-width: 560px; }
+table.jtgrade tr.jtgr { cursor: pointer; }
+table.jtgrade tr.jtgr:hover > td { background: #F6F8EC; }
+table.jtind td.l, table.jtscn td.l, table.jttb td.l { white-space: normal; }
+table.jtind td:first-child, table.jtscn td:first-child { min-width: 180px; max-width: 300px; word-break: keep-all; }
+table.jtind td:nth-child(2) { min-width: 120px; }
+table.jtind td:nth-child(2) small, table.jtscn td small { white-space: normal; }
+table.jtscn td:nth-child(2) { min-width: 220px; word-break: keep-all; line-height: 1.5; font-size: 13px; }
+table.jtscn tr.jtsc { cursor: pointer; }
+table.jtscn tr.jtsc.none { cursor: default; }
+table.jtscn tr.jtsc.none > td { color: var(--muted); }
+table.jtscn tr.jtsc:not(.none):hover > td, table.jtscn tr.jtsc.on > td { background: #F6F8EC; }
+table.jtscn tr.jtsc.on > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.jtpills .bkpill { margin: 2px 4px 2px 0; }
+table.jttb td.jtwhy { min-width: 160px; max-width: 360px; word-break: keep-all; font-size: 12.5px; }
+table.jttb td:first-child .bkpill, table.jtlist .bkpill, table.jtind .bkpill { white-space: nowrap; }
+table.jttb td:nth-child(2) { min-width: 96px; word-break: keep-all; }
+table.jttb th small, table.jtlist th small { display: block; font-weight: 400; color: var(--muted); }
+/* 벤포드 막대 — 진한 막대 실제 비율, 세로선 기대 비율 */
+.jtbar { position: relative; display: block; height: 12px; min-width: 120px; background: var(--surface-2); border-radius: 2px; }
+.jtbar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--char, #222320); border-radius: 2px; }
+.jtbar b { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--warn); }
+table.jtben { max-width: 760px; }
+table.jtben td:last-child { width: 45%; }
+.jtdays { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 8px; font: 12px var(--mono); color: var(--ink); max-width: 980px; }
+.jtdays small { font-family: var(--sans); color: var(--muted); }
+table.jtrule td:first-child small { display: block; color: var(--muted); }
+/* 전표 목록 */
+table.jtlist tr.jtrow { cursor: pointer; }
+table.jtlist tr.jtrow.on > td { background: #F6F8EC; }
+table.jtlist tr.jtrow.done > td { color: var(--muted); }
+table.jtlist tr.jtrow.done .bkpill { opacity: .6; }
+table.jtlist td.jtds { white-space: normal; min-width: 160px; max-width: 340px; word-break: keep-all; }
+.jtdots { display: inline-flex; gap: 3px; vertical-align: middle; }
+.jtdots i { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--line-2); }
+.jtdots i.on { background: var(--char, #222320); box-shadow: none; }
+.jtdots i.off { box-shadow: none; background: repeating-linear-gradient(45deg, var(--line) 0 2px, transparent 2px 4px); }
+.jtdet { display: grid; gap: 10px; }
+ul.jtwhylist { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.55; }
+ul.jtwhylist small { color: var(--muted); margin-left: 6px; }
+.jtmeta { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; color: var(--ink); }
+.jtmeta small { color: var(--muted); margin-right: 4px; }
+table.jtln { max-width: 900px; }
+table.jtln td.l { white-space: normal; }
+table.jtln tr.jtsum td { font-weight: 700; color: var(--ink); background: var(--surface-2); }
+/* 좁은 창: 전표 한 줄을 카드처럼 접는다 — 등급·확인 / 지표 / 전표·입력·금액 / 적요 */
+.jtlistwrap { container-type: inline-size; }
+@container (max-width: 900px) {
+  table.jtlist, table.jtlist > tbody, table.jtlist tr.bkdetail, table.jtlist tr.bkdetail > td { display: block; width: 100%; }
+  table.jtlist > tbody > tr:has(> th) { display: none; }
+  table.jtlist tr.jtrow { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 12px 6px; border-bottom: 1px solid var(--line); }
+  table.jtlist > tbody > tr.jtrow > td { border: 0; padding: 0; text-align: left; white-space: normal; min-width: 0; max-width: none; }
+  table.jtlist tr.jtrow > td small { display: inline; margin-left: 8px; }
+  table.jtlist tr.jtrow > td:nth-child(7) { grid-column: 2; grid-row: 1; }
+  table.jtlist tr.jtrow > td:nth-child(n+2):nth-child(-n+6) { grid-column: 1 / -1; }
+  table.jtlist tr.jtrow > td:nth-child(5) { font-weight: 600; }
+  table.jtlist tr.jtrow.on > td { background: transparent; }
+  table.jtlist tr.jtrow.on, table.jtlist tr.jtrow:hover { background: #F6F8EC; }
+  table.jtlist tr.jtrow:hover > td { background: transparent; }
+}
+@media (max-width: 760px) {
+  table.jtind td:first-child, table.jtscn td:first-child { min-width: 130px; }
+  table.jtscn td:nth-child(2) { min-width: 160px; }
+  .jtbasic > div { padding-right: 12px; margin-right: 12px; }
+}

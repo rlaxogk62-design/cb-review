@@ -36,7 +36,11 @@ try:
     import footing
 except ImportError:
     footing = None
-TOOLS = {"footing": footing}
+try:
+    import jet
+except ImportError:
+    jet = None
+TOOLS = {"footing": footing, "jet": jet}
 
 try:
     import ras
