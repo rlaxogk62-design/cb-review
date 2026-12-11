@@ -52,7 +52,11 @@ try:
     import threeway
 except ImportError:
     threeway = None
-TOOLS = {"footing": footing, "jet": jet, "acctmap": acctmap, "disclose": disclose, "threeway": threeway}
+try:
+    import vouch
+except ImportError:
+    vouch = None
+TOOLS = {"footing": footing, "jet": jet, "acctmap": acctmap, "disclose": disclose, "threeway": threeway, "vouch": vouch}
 
 try:
     import ras

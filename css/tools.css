@@ -365,3 +365,94 @@ table.twrule td small { display: block; color: var(--muted); font-size: 12px; ma
   table.twrule td { display: block; border: 0; padding: 2px 0; }
   table.twrule td[data-h]::before { content: attr(data-h) " · "; color: var(--muted); font-size: 12px; }
 }
+
+/* ⑱ 증빙 대사 */
+#vcTab .heroart .main { background-image: url("bg/paste-main.jpg"); }
+#vcTab .heroart .inset { background-image: url("bg/review-inset.jpg"); }
+.vcfiles .ghost { margin: 0; padding: 4px 12px; font-size: 12px; }
+.vcpdflist { display: block !important; font-size: 13px; }
+.vcpdflist.hidden { display: none !important; }
+.vcpdflist summary { cursor: pointer; color: var(--ink); }
+.vcpdflist ul { list-style: none; padding: 0; margin: 6px 0 0; max-height: 220px; overflow: auto; }
+.vcpdflist li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 3px 0; border-bottom: 1px dashed var(--line); }
+.vcpdflist li > span { overflow-wrap: anywhere; min-width: 0; }
+.vcpdflist .ghost { padding: 1px 10px; font-size: 11.5px; }
+.vcopts label { min-width: 140px; }
+.vcopts input#vcDays { width: 100%; max-width: 120px; }
+.vcopts label.vccheck { display: inline-flex; align-items: center; gap: 8px; min-width: 0; padding-bottom: 8px; cursor: pointer; }
+.vcopts label.vccheck input { width: auto; margin: 0; }
+ul.vcwhy { margin: 10px 0 6px; padding-left: 18px; }
+ul.vcwhy li { margin: 0 0 4px; }
+table.vcrule td { white-space: normal; word-break: keep-all; }
+table.vcrule td:first-child { min-width: 96px; }
+table.vclist td { vertical-align: top; }
+table.vclist td small { display: block; color: var(--muted); font-size: 12px; white-space: normal; margin-top: 2px; }
+table.vclist td.vcno { min-width: 90px; max-width: 160px; white-space: normal; overflow-wrap: anywhere; }
+table.vclist td.vccust { min-width: 100px; max-width: 200px; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
+table.vclist td.vcamt { font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.vclist td.vcwhere { min-width: 140px; max-width: 240px; white-space: normal; overflow-wrap: anywhere; }
+table.vclist td.vcsay { min-width: 160px; max-width: 320px; white-space: normal; word-break: keep-all; }
+table.vclist tr.vcrow { cursor: pointer; }
+table.vclist tr.vcrow.on > td { background: #F6F8EC; }
+table.vclist tr.vcrow.done > td { color: var(--muted); }
+table.vclist tr.vcrow.done .bkpill { opacity: .6; }
+.vcfil { margin: 4px 0 10px; }
+.vcdet { max-width: 100cqw; }
+.vchits { display: grid; gap: 6px; max-width: 980px; }
+.vchit { border-left: 3px solid var(--line-2); padding: 4px 10px; font-size: 13px; overflow-wrap: anywhere; }
+.vchit b { margin-right: 6px; color: var(--ink); }
+.vchit .vcsnip { display: block; color: var(--muted); font-size: 12px; }
+.vchit .vcwhy2 { color: var(--warn); }
+.vchit.amt { border-left-color: #C9A21B; }
+.vchit.date { border-left-color: var(--info); }
+.vchit.cust { border-left-color: var(--good); }
+.vchit.doc { border-left-color: var(--warn); }
+.vchit.miss { border-left-color: var(--bad); background: var(--bad-bg); }
+.vchit.miss > span { color: var(--bad); }
+.vcother { margin: 0; font-size: 12.5px; overflow-wrap: anywhere; }
+/* 쪽 보기 — 쪽 상자는 쪽 비율(aspect-ratio)을 따르고, 낱말 크기는 상자 높이에 맞춘다(cqh) */
+.vcview { min-width: 0; }
+.vcpagewrap { contain: inline-size; max-height: 520px; overflow: auto; border: 1px solid var(--line-2); border-radius: 10px; background: #E7E5DE; padding: 10px; }
+.vcpagewrap.big { max-height: 78vh; }
+.vcpage { position: relative; width: min(100%, 640px); margin: 0 auto; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .14); container-type: size; overflow: hidden; }
+.vcpagewrap.big .vcpage { width: 1180px; max-width: none; }
+.vcpage img { position: absolute; inset: 0; width: 100%; height: 100%; display: none; }
+.vcpage.loaded img { display: block; }
+.vcpage.loaded .vcwords { visibility: hidden; }
+.vcwords span { position: absolute; white-space: nowrap; line-height: 1; color: #2B2F36; font-family: var(--sans); }
+.vcbox { position: absolute; border-radius: 2px; mix-blend-mode: multiply; outline: 2px solid; outline-offset: 1px; }
+.vcbox.amt, .vclegend i.amt { background: rgba(240, 206, 60, .55); outline-color: #C9A21B; }
+.vcbox.date, .vclegend i.date { background: rgba(59, 110, 168, .22); outline-color: var(--info); }
+.vcbox.cust, .vclegend i.cust { background: rgba(46, 125, 91, .22); outline-color: var(--good); }
+.vcbox.doc, .vclegend i.doc { background: rgba(168, 107, 18, .22); outline-color: var(--warn); }
+.vcviewbar { margin-top: 6px; }
+.vcviewbar .ghost { margin: 0; padding: 4px 12px; font-size: 12px; }
+.vclegend { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); }
+.vclegend > span { white-space: nowrap; }
+.vclegend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: -2px; margin-right: 4px; outline: 1.5px solid; outline-offset: -1.5px; }
+.vcpagesay { display: block; margin-top: 4px; }
+/* 좁은 창: 한 건을 카드처럼 — 판정 · 확인 / 번호 / 거래처 · 금액 / 찾은 곳 / 까닭, 기준표는 칸 이름을 붙여 늘어놓는다 */
+.vclistwrap, .vcrulewrap { container-type: inline-size; }
+@container (max-width: 860px) {
+  table.vclist, table.vclist > tbody, table.vclist tr.bkdetail, table.vclist tr.bkdetail > td { display: block; width: 100%; }
+  table.vclist > tbody > tr:has(> th) { display: none; }
+  table.vclist tr.vcrow { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; padding: 12px 6px; border-bottom: 1px solid var(--line); }
+  table.vclist > tbody > tr.vcrow > td { border: 0; padding: 0; text-align: left; white-space: normal; min-width: 0; max-width: none; }
+  table.vclist tr.vcrow > td:nth-child(1) { grid-column: 1; grid-row: 1; }
+  table.vclist tr.vcrow > td:nth-child(7) { grid-column: 2; grid-row: 1; justify-self: end; }
+  table.vclist tr.vcrow > td:nth-child(2) { grid-column: 1 / -1; }
+  table.vclist tr.vcrow > td:nth-child(3) { grid-column: 1; }
+  table.vclist tr.vcrow > td:nth-child(4) { grid-column: 2; }
+  table.vclist tr.vcrow > td:nth-child(5), table.vclist tr.vcrow > td:nth-child(6) { grid-column: 1 / -1; }
+  table.vclist tr.vcrow > td[data-h]::before { content: attr(data-h); display: block; font: 600 11px var(--sans); color: var(--muted); }
+  table.vclist tr.vcrow.on > td { background: transparent; }
+  table.vclist tr.vcrow.on, table.vclist tr.vcrow:hover { background: #F6F8EC; }
+  table.vclist tr.bkdetail > td { padding: 10px 6px 14px; }
+}
+@container (max-width: 640px) {
+  table.vcrule { min-width: 0; }
+  table.vcrule tr { display: block; padding: 8px 0; border-top: 1px solid var(--line); }
+  table.vcrule tr.h { display: none; }
+  table.vcrule td { display: block; border: 0; padding: 2px 0; }
+  table.vcrule td[data-h]::before { content: attr(data-h) " · "; color: var(--muted); font-size: 12px; }
+}
