@@ -440,6 +440,8 @@ def build(R):
     if av and not put_end:
         R.note("warn", "AY", "Put말일(AY열)이 비어 있어 만기일까지로 보고 계산했습니다. Temp 결과와 다를 수 있습니다.")
     tbl = [R.num(c, "r") for c in PT_COLS]
+    if av and not any(tbl):
+        R.note("info", "BK", "Put_Table(BK~CN열)이 비어 있어 Temp처럼 Put 금액을 step 수 기준 (1+YTP)^(step÷연간step)으로 계산했습니다.")
     for c, v in zip(PT_COLS, tbl):
         if v is not None and v > 5:
             R.err(c, "Put_Table 값이 5를 넘습니다. 원금 대비 비율(예: 1.0824)이어야 합니다")

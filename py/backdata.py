@@ -9,7 +9,7 @@
   CB·S·X·HV·VB·VE  격자 노드 값 (2행 날짜, 3행 step, B열 하락 횟수)
 
 값은 대시보드 엔진(engine.lattice)이 낸 것이다. 이 화면(붙여넣기)에서 시세를 부르는 곳은 이 파일의 S_vol뿐이다.
-비워 두는 칸: 결과값 M14(행사자산) · N25~N28(변수 산출 방법 설명 글) — 행에 근거 값이 없다.
+비워 두는 칸: 결과값 M14(행사자산) · N18(Put 비고) · N25~N28(변수 산출 방법 설명 글) — 행에 근거 값이 없다.
 만들지 않는 건: Call이 있는 건(Temp가 어느 격자를 내려 주는지 확인하지 못했다) · 읽지 못한 칸이 있는 줄 · 주식선택권·옵션.
 """
 import datetime as dt
@@ -341,7 +341,7 @@ def _result(d, p, R, x, tr, rates):
     line(16, "", "행사종료일", p["conv_end"] or p["maturity"], X_M_DATE)
     line(17, "", "행사가격(원)", c["conv_price"], X_M_ACC, ", ".join(bits))
     line(18, "Put", "행사시작일", p["put_start"] if put_on else "N/A", X_M_DATE,
-         "배당가능이익 고려" if (put_on and "RCPS" in x["kind"].upper() and R.date("AW")) else "")
+         "")
     line(19, "", "행사종료일", (p["put_end"] or p["maturity"]) if put_on else "N/A", X_M_DATE)
     line(20, "", "YTP", p["ytp"] if put_on else "N/A", X_M_PCT)
     line(21, "Call", "행사시작일", "N/A", X_M_DATE)
@@ -524,7 +524,7 @@ def make(body, fetch=None):
     except Exception as ex:
         raise ValueError(f"Backdata 엑셀을 만들지 못했습니다 ({type(ex).__name__}).") from None
 
-    notes = ["결과값 시트의 M14(행사자산)와 N25~N28(변수 산출 방법 설명)은 행에 근거 값이 없어 비워 두었습니다."]
+    notes = ["결과값 시트의 M14(행사자산), N18(Put 비고), N25~N28(변수 산출 방법 설명)은 행에 근거 값이 없어 비워 두었습니다."]
     val = p["val_date"]
     peers, seen = [], set()
     c0, n0 = pasterow.col_no("FM") - 1, pasterow.col_no("FA") - 1

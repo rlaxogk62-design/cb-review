@@ -438,7 +438,7 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None, nodes=None)
 
     def temp_put_prices():
         """Temp 방식 Put: 행사 step은 temp_put_steps, 상환율은 표(공시 일정표 = Temp Put_Table p1~)의 순번.
-        표가 없으면 그 순번의 행사일(Put_start + 순번×12/연회수개월)까지 YTP로 계산 (Temp DW Put_Table과 같은 값)."""
+        표의 칸이 비어 있으면 Temp처럼 (1+YTP)^t − 표면r×t, t = (경과step + step)/연간step (step 수 기준)."""
         sched = p.get("put_schedule")
         tbl = [float(r) if r else None for _, r in sched] if sched else (p.get("put_table") or [])
         y = float(p.get("ytp") or 0)
@@ -457,10 +457,8 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None, nodes=None)
             if r:
                 out[s] = F * float(r) + coupon[s]
             else:
-                d = add_months(start, int(round(k * months_per(freq))))
-                tau = years_between(issue, d)
-                ratio = trunc6(ratio_for(y, comp, tau, 1))
-                out[s] = accreted(F, ratio, tau, c, cf, y, comp, 1) + coupon[s]
+                t = (K23 + s) / spy
+                out[s] = F * ((1 + y) ** t - c * t) + coupon[s]
         return out
 
     def exercise_prices(kind):
