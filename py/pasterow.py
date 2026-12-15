@@ -647,6 +647,184 @@ def run(body):
     return {"deals": deals, "header": header, "skipped": max(0, len(rows) - MAX_DEALS), "ms": round((time.perf_counter() - t0) * 1000)}
 
 
+SOLVE_TOL = 1e-11
+SOLVE_EXACT = 0.5
+SOLVE_MAX = 90
+_NO_DS = "비어 있거나 0입니다"
+
+
+class _Budget(Exception):
+    """엔진을 부르는 횟수 한도를 넘었다."""
+
+
+def _unit_total(p, x, S):
+    """주가 S에서의 권당·주당 전체가치 — 리뷰 표의 전체가치와 같은 값(Call 미차감이 Y면 Call을 뺀 값)."""
+    r = engine.value(dict(p, S=S))["result"]
+    return r["전체가치"] - r["Call"] if x["call_net"] == "Y" else r["전체가치"]
+
+
+def _brent(f, a, fa, b, fb, xtol, ftol):
+    """부호가 다른 두 점 사이에서 f = 0인 곳 (Brent 방법). → (주가, 그때 f). 계단이 있으면 계단 바로 옆(두 쪽 가운데 f가 0에 가까운 쪽)에서 멈춘다."""
+    if abs(fa) < abs(fb):
+        a, fa, b, fb = b, fb, a, fa
+    c, fc, d, bis = a, fa, a, True
+    while abs(fb) > ftol and abs(b - a) > xtol:
+        if fa != fc and fb != fc:
+            s = a * fb * fc / ((fa - fb) * (fa - fc)) + b * fa * fc / ((fb - fa) * (fb - fc)) + c * fa * fb / ((fc - fa) * (fc - fb))
+        else:
+            s = b - fb * (b - a) / (fb - fa)
+        lo, hi = sorted(((3 * a + b) / 4, b))
+        if (not lo < s < hi or abs(s - b) >= abs((b - c) if bis else (c - d)) / 2
+                or abs((b - c) if bis else (c - d)) < xtol):
+            s, bis = (a + b) / 2, True
+        else:
+            bis = False
+        fs = f(s)
+        d, c, fc = c, b, fb
+        if fa * fs < 0:
+            b, fb = s, fs
+        else:
+            a, fa = s, fs
+        if abs(fa) < abs(fb):
+            a, fa, b, fb = b, fb, a, fa
+    return b, fb
+
+
+def _search(f, s0, K, unit):
+    """f(주가) = 권당·주당 전체가치 − 발행액. s0에서 시작해 f = 0인 주가를 찾는다.
+    → {"S", "f", "f0"(s0에서의 f), "why"}. why: None 찾음 · "floor" 주가를 0 가까이 낮춰도 전체가치가 더 큼 · "high" 주가를 올려도 닿지 않음"""
+    ftol, xtol = SOLVE_TOL * unit, max(K * 1e-12, 1e-9)
+    f0 = f(s0)
+    if abs(f0) <= ftol:
+        return {"S": s0, "f": f0, "f0": f0, "why": None}
+    if f0 < 0:
+        a, fa, b = s0, f0, s0 * 2
+        for _ in range(40):
+            fb = f(b)
+            if fb >= 0:
+                break
+            a, fa, b = b, fb, b * 2
+        else:
+            return {"S": None, "f": fb, "f0": f0, "why": "high"}
+    else:
+        b, fb, a = s0, f0, s0 / 2
+        for _ in range(8):
+            fa = f(a)
+            if fa <= 0:
+                break
+            b, fb, a = a, fa, a / 2
+        else:
+            a = min(a, K * 1e-6)
+            fa = f(a)
+            if fa > 0:
+                return {"S": None, "f": fa, "f0": f0, "why": "floor"}
+    S, fS = _brent(f, a, fa, b, fb, xtol, ftol)
+    return {"S": S, "f": fS, "f0": f0, "why": None}
+
+
+def solve_deal(cells, paste_notes=()):
+    """한 줄의 주가 역산. 실패해도 예외를 던지지 않는다.
+    → {"ok", "name", "cond", "total", "unit", "pasted"(넣은 주가), "solved"(찾은 주가), "won"(원 단위로 반올림한 주가), "flags", …}
+    pasted·solved·won = {"S": 주가, "fv": 그 주가의 전체가치(원), "diff": 전체가치 − 발행총액(원)}"""
+    R = Row(cells)
+    out = {"ok": False, "name": "", "errors": R.errors, "notices": R.notes, "flags": []}
+    for n in paste_notes:
+        R.notes.append({"level": "info", "cell": None, "text": n})
+    try:
+        p, x = build(R)
+        out["name"] = x["name"]
+        had_s = bool(p.get("S") and p["S"] > 0)
+        if not had_s:
+            R.errors[:] = [e for e in R.errors if not (e["cell"] == "DS" and e["text"].endswith(_NO_DS))]
+        if R.errors:
+            return out
+        unit, K, tot = x["unit"], p["conv_price"], x["total"]
+        count = tot / unit
+        calls = [0]
+
+        def f(S):
+            if calls[0] >= SOLVE_MAX:
+                raise _Budget
+            calls[0] += 1
+            return _unit_total(p, x, S) - unit
+
+        def at(S, fS):
+            return {"S": S, "fv": (fS + unit) * count, "diff": fS * count}
+
+        t0 = time.perf_counter()
+        out.update(company=x["company"], kind=x["kind"], round=x["round"], cond=x["cond"], total=tot, unit=unit, count=count,
+                   unit_label="주당" if x["per_share"] else "권당")
+        try:
+            got = _search(f, p["S"] if had_s else K, K, unit)
+            out["pasted"] = at(p["S"], got["f0"]) if had_s else None
+            if got["why"]:
+                out["why"], out["limit"] = got["why"], at(None, got["f"])
+                R.errors.append({"cell": None, "head": None, "text": (
+                    "주가를 0에 가깝게 낮춰도 전체가치가 발행총액보다 큽니다. 이 행의 조건에서는 전체가치 = 발행총액이 되는 주가가 없습니다 — "
+                    "일반사채와 Put만으로 발행총액을 넘으니 Rd 곡선(EM~EZ열)·신용등급(DU열)·YTP(AZ열)·Put초일(AV열)을 확인해 주세요."
+                    if got["why"] == "floor" else
+                    "주가를 크게 올려도 전체가치가 발행총액에 닿지 않습니다. 현조정행사가격(AN열)과 발행총액 칸을 확인해 주세요.")})
+                return out
+            S, fS = got["S"], got["f"]
+            w = float(engine.round_half_up(S, 0))
+            fw = f(w) if w > 0 else None
+            par = abs(fS + unit - S * unit / K) <= 1e-9 * unit
+            if par and abs(S - K) <= 0.01:
+                fk = fw if w == K else f(K)
+                if abs(fk) <= SOLVE_TOL * unit:
+                    S, fS = K, fk
+        except _Budget:
+            R.errors.append({"cell": None, "head": None, "text": f"계산 {SOLVE_MAX}번 안에 주가를 찾지 못했습니다. 입력 칸 값을 확인해 주세요."})
+            return out
+        except ValueError as ex:
+            R.errors.append({"cell": None, "head": None, "text": str(ex)})
+            return out
+        solved = at(S, fS)
+        exact = abs(solved["diff"]) <= SOLVE_EXACT
+        out.update(ok=True, solved=solved, won=at(w, fw) if fw is not None else None, parity=par, exact=exact,
+                   calls=calls[0], ms=round((time.perf_counter() - t0) * 1000))
+        if not had_s:
+            out["flags"].append("넣은 주가 없음")
+            R.note("info", "DS", "주가(DS열)가 비어 있어 현조정행사가격(AN열)에서 찾기 시작했습니다. 찾은 주가는 시작한 값과 상관없습니다.")
+        if p["val_date"] != p["issue_date"]:
+            out["flags"].append("평가기준일 ≠ 발행일")
+            R.note("warn", "G", "평가기준일(G열)이 발행일(AF열)과 다릅니다. 역산은 이 행의 평가기준일에 전체가치 = 발행총액이 되는 주가를 찾은 것입니다. "
+                                "발행일의 주가를 찾으려면 평가기준일이 발행일인 행을 붙여 넣어 주세요.")
+        if par:
+            out["flags"].append("전체가치 = 전환가치")
+            R.note("info", "DS", "찾은 주가에서 전체가치가 전환가치(주가 ÷ 현조정행사가격 × 발행액)와 같습니다 — 바로 전환하는 것이 유리한 경우라 "
+                                 "주가가 현조정행사가격과 같게 나옵니다.")
+        if not exact:
+            out["flags"].append("정확히 같아지는 주가 없음")
+            R.note("info", "DS", "이 주가 둘레에서 전체가치가 작은 계단으로 바뀌어 발행총액과 정확히 같아지는 주가가 없습니다(이항격자 계산에서 생기는 모양). "
+                                 "계단 바로 옆의 주가를 적었고, 그 주가에서 남은 차이는 비고 칸에 있습니다.")
+    except Exception as ex:
+        R.errors.append({"cell": None, "head": None, "text": f"역산하지 못했습니다 ({type(ex).__name__}). 입력 칸 값을 확인해 주세요."})
+        out["ok"] = False
+    return out
+
+
+def solve(body):
+    """POST /api/paste/solve — {"rows": [[칸, …], …], "index": i} → {"n": 건수, "index": i, "deal": i번째 건의 역산 결과}.
+    화면은 한 건씩 불러 진행을 보여 준다(10년짜리 한 건에 계산 열 번 안팎). "index"가 없으면 {"deals": [모든 건]}."""
+    try:
+        rows, header, notes = split_rows((body or {}).get("rows"))
+    except Bad as ex:
+        return {"deals": [], "n": 0, "error": ex.why, "header": False, "skipped": 0}
+    rows, skipped = rows[:MAX_DEALS], max(0, len(rows) - MAX_DEALS)
+    base = {"n": len(rows), "header": header, "skipped": skipped}
+    idx = (body or {}).get("index")
+    if idx is None:
+        return dict(base, deals=[solve_deal(r, notes) for r in rows])
+    try:
+        i = int(idx)
+    except (TypeError, ValueError):
+        i = -1
+    if not 0 <= i < len(rows):
+        return dict(base, index=i, deal=None, error="역산할 건이 없습니다. 먼저 행을 붙여 넣어 주세요.")
+    return dict(base, index=i, deal=solve_deal(rows[i], notes))
+
+
 _FMT = {"n": '#,##0_);[Red](#,##0);"-"_)', "mil": '#,##0,,_);[Red](#,##0,,);"-"_)', "milw": '#,##0,,"백만"',
         "p1": '0.0%_);[Red](0.0%);"-"_)', "p2": "0.00%", "d": "yyyy-mm-dd"}
 _CAUTION = "* 하기 재계산 금액을 회사에 회람하는 것은 독립성 훼손위협이 되니 유의하시기 바랍니다."

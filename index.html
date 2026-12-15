@@ -6,8 +6,8 @@
 <meta name="description" content="DART 공시로 메자닌 평가 리뷰와 감사 계획 점검을 돕는 대시보드">
 <title>DART 복합금융상품 리뷰 대시보드</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-<link rel="stylesheet" href="css/style.css?v=202612112002">
-<link rel="stylesheet" href="css/web.css?v=202612112002">
+<link rel="stylesheet" href="css/style.css?v=202612151251">
+<link rel="stylesheet" href="css/web.css?v=202612151251">
 </head>
 <body>
 <header class="top">
@@ -377,10 +377,21 @@
     <div class="cardhead"><span class="kicker">1</span> Temp DW 행 붙여넣기</div>
     <textarea id="ptBox" rows="4" wrap="off" spellcheck="false" autocomplete="off"
       placeholder="Temp DW 시트에서 행을 복사해(행 번호를 눌러 행 전체를 고르면 됩니다) 여기에 붙여 넣으세요. 붙여 넣으면 바로 계산합니다."></textarea>
-    <div class="scbar"><button id="ptRun" class="primary alt">계산</button><button id="ptClear" class="ghost">지우기</button><span id="ptProg" class="muted"></span></div>
+    <div class="scbar"><button id="ptRun" class="primary alt">계산</button><button id="ptSolve">주가 역산</button><button id="ptClear" class="ghost">지우기</button><span id="ptProg" class="muted"></span></div>
     <div class="note">여러 행을 한꺼번에 붙이면 한 줄을 한 건으로 계산합니다(한 번에 20건까지). <b>6행(머리글 줄)을 같이 복사</b>하면 머리글 이름으로 칸을 맞추므로 선택이 A열에서 시작하지 않아도 됩니다.
       엑셀에서 바로 복사해 붙이면 화면에 보이는 반올림 값이 아니라 <b>칸의 실제 값</b>으로 계산합니다.<br>
       붙여 넣은 값과 결과는 이 화면에만 있습니다 — 저장하지 않고, DART·사내 서버를 부르지 않으며, 새로 고치면 사라집니다.</div>
+  </div>
+  <div class="card hidden" id="ptSolveCard">
+    <div class="cardhead"><span class="kicker">역산</span> 전체가치 = 발행총액이 되는 주가 (Backsolve) <span class="tag warn">참고 추정치 · 확정은 Temp</span></div>
+    <div class="scroll"><table class="res ptsolve" id="ptSolveTable"></table></div>
+    <ul class="ptnotes" id="ptSolveNotes"></ul>
+    <div class="scbar"><button id="ptSolveCopy" class="hidden">표 복사</button><span id="ptSolveProg" class="muted"></span></div>
+    <div class="note">붙여 넣은 행에서 <b>주가(DS열)만</b> 바꿔 가며 전체가치가 발행총액(잔여총액)과 같아지는 주가를 찾습니다. 변동성·신용등급·Rf·Rd·발행 조건은 행에 있는 값 그대로 쓰므로,
+      변동성을 고쳤으면 고친 뒤의 행을 붙여 넣어야 합니다. 전체가치는 아래 리뷰 표의 전체가치와 같은 값입니다(Call 미차감이 Y면 Call을 뺀 값). 주가 칸이 비어 있어도 됩니다.<br>
+      <b>원 단위 주가</b>는 역산 주가를 원 단위로 반올림한 값이고, 그 옆 두 칸은 그 주가를 넣었을 때의 전체가치와 발행총액과의 차이입니다.
+      그런 주가가 없으면(주가를 0 가까이 낮춰도 전체가치가 발행총액보다 큰 경우 등) 값을 내지 않고 까닭을 알립니다.
+      이 화면은 Temp와 백만 원 단위까지 맞춘 계산이라, 역산 주가를 Temp DS열에 넣어 전체가치가 발행총액과 맞는지 한 번 확인하세요.</div>
   </div>
   <div id="ptResult" class="hidden">
     <div class="card" id="ptBar">
@@ -511,8 +522,8 @@
   <iframe id="evDoc" sandbox="allow-same-origin" title="근거 공시 원문"></iframe>
 </aside>
 <div id="toast" class="toast hidden"></div>
-<script src="js/config.js?v=202612112002"></script>
-<script src="js/web.js?v=202612112002"></script>
-<script src="js/app.js?v=202612112002"></script>
+<script src="js/config.js?v=202612151251"></script>
+<script src="js/web.js?v=202612151251"></script>
+<script src="js/app.js?v=202612151251"></script>
 </body>
 </html>

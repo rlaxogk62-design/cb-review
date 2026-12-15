@@ -330,6 +330,9 @@ table.ptrev td.name2 { font: 700 13px var(--sans); color: var(--ink); }
 .ptdeal details { margin-top: 10px; } .ptdeal summary { cursor: pointer; font-weight: 600; color: var(--ink); font-size: 13px; }
 .ptins { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 8px; font-size: 12px; }
 .ptins span { background: var(--surface-2); border-radius: 6px; padding: 2px 7px; }
+table.ptsolve td, table.ptsolve th { white-space: nowrap; } table.ptsolve td.key { font-weight: 700; color: var(--ink); }
+table.ptsolve td.neg, table.ptsolve td.fail { color: var(--bad); } table.ptsolve td.fail { text-align: left; font-family: var(--sans); white-space: normal; }
+#ptSolveNotes li .muted { margin-left: 8px; font-size: 12px; }
 .ptins b { font-family: var(--mono); color: var(--accent); margin-right: 4px; } .ptins i { font-style: normal; font-family: var(--mono); color: var(--ink); margin-left: 4px; }
 
 /* ══ 숯빛 머리 패널 · 사진 두 장 겹친 콜라주 · 연두 한 색 ══════════════════════════════════

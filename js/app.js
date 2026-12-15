@@ -2301,7 +2301,7 @@ async function exportVol() {
 
 /* ------------------------------------------------------------ ⑧ Temp 행 붙여넣기 → 리뷰 표
    붙여 넣은 행과 결과는 아래 pt 변수에만 둔다 — localStorage에 쓰지 않고, 등급·곡선·시세·DART 조회를 부르지 않는다 (POST /api/paste 한 곳만 부른다). */
-const pt = { grid: null, rows: null, out: null, fmt: 'split', ready: false, seq: 0, took: 0, exact: false };
+const pt = { grid: null, rows: null, out: null, fmt: 'split', ready: false, seq: 0, took: 0, exact: false, solved: null, sseq: 0 };
 const PT_NUM = { mil: 1, milw: 1, n: 1, p1: 1, p2: 1 };
 const PT_SPAN = { t2: 2 };                                                  // 칸 종류 → 차지하는 칸 수
 const ptMil = (v) => Math.sign(v) * Math.round(Math.abs(v) / 1e6);          // 백만 단위 반올림 (엑셀 ROUND)
@@ -2343,6 +2343,8 @@ function ptInit() {
   });
   box.addEventListener('input', () => { pt.grid = null; });   // 손으로 고치면 상자에 보이는 글자로 계산한다
   $('#ptRun').onclick = ptRun;
+  $('#ptSolve').onclick = ptSolve;
+  $('#ptSolveCopy').onclick = ptSolveCopy;
   $('#ptClear').onclick = ptClear;
   document.querySelectorAll('#ptFmt button').forEach((b) => { b.onclick = () => { pt.fmt = b.dataset.fmt; ptRender(); }; });
   $('#ptCopyAll').onclick = () => ptCopy(null);
@@ -2360,6 +2362,8 @@ function ptClear() {
   $('#ptBox').value = ''; $('#ptDeals').innerHTML = ''; $('#ptProg').textContent = '';
   $('#ptResult').classList.add('hidden');
   $('#ptRun').disabled = false;
+  pt.sseq++; pt.solved = null; $('#ptSolve').disabled = false;
+  ptSolveRender();
   $('#ptBox').focus();
 }
 
@@ -2377,6 +2381,115 @@ async function ptRun() {
   } catch (e) {
     if (my === pt.seq) { $('#ptProg').textContent = ''; toast(e.message, true, 8000); }
   } finally { if (my === pt.seq) $('#ptRun').disabled = false; }
+}
+
+/* ---- ⑧ 주가 역산 (Backsolve): 붙여 넣은 행에서 주가(DS열)만 바꿔 가며 전체가치 = 발행총액이 되는 주가를 찾는다.
+   한 건씩 불러(POST /api/paste/solve) 진행을 보여 준다. 결과는 pt.solved에만 둔다 */
+const PT_SOLVE_HEAD = ['건', '평가기준일', '신용등급', '변동성', '현조정행사가격', '발행총액(원)', '넣은 주가', '넣은 주가의 전체가치(원)',
+  '역산 주가', '원 단위 주가', '원 단위 주가의 전체가치(원)', '발행총액과 차이(원)', '비고'];
+const PT_SOLVE_KEY = 8;                                                     // 굵게 보일 칸 (역산 주가)
+const ptPx = (v) => (v == null ? '' : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const ptWon = (v) => {
+  if (v == null) return '';
+  const m = Math.sign(v) * Math.round(Math.abs(v));
+  return m === 0 ? '-' : m < 0 ? `(${Math.abs(m).toLocaleString('en-US')})` : m.toLocaleString('en-US');
+};
+
+/** 역산 결과 한 건 → 표 한 줄의 글자들 (화면과 표 복사가 같은 글자를 쓴다) */
+function ptSolveRow(d) {
+  const c = d.cond || {}, p = d.pasted, s = d.solved, w = d.won;
+  return [d.name, c.val_date || '', c.grade || '', c.sigma == null ? '' : (c.sigma * 100).toFixed(2) + '%', ptWon(c.conv_price), ptWon(d.total),
+    p ? ptPx(p.S) : '', p ? ptWon(p.fv) : '', ptPx(s.S), w ? ptWon(w.S) : '', w ? ptWon(w.fv) : '', w ? ptWon(w.diff) : '',
+    (d.flags || []).map((f) => (f === '정확히 같아지는 주가 없음' ? `${f} (역산 주가에서 차이 ${ptWon(s.diff)}원)` : f)).join(' · ')];
+}
+
+async function ptSolve() {
+  let rows = pt.grid || ptTextGrid($('#ptBox').value);
+  if (!rows.length && pt.fromDocs && pt.rows) rows = pt.rows;              // 위 카드(계약서·평가보고서)의 칸으로 계산한 건
+  if (!rows.length) return toast('먼저 Temp DW 행을 붙여 넣어 주세요.', true);
+  const my = ++pt.sseq, btn = $('#ptSolve'), t0 = performance.now();
+  btn.disabled = true;
+  pt.solved = { deals: [], n: 0, skipped: 0, error: null, busy: true, took: 0 };
+  ptSolveRender();
+  try {
+    for (let i = 0; ; i++) {
+      const out = await api('/api/paste/solve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows, index: i }) });
+      if (my !== pt.sseq) return;
+      Object.assign(pt.solved, { n: out.n || 0, skipped: out.skipped || 0 });
+      if (out.error || !out.deal) { pt.solved.error = out.error || '역산할 건이 없습니다.'; break; }
+      pt.solved.deals.push(out.deal);
+      ptSolveRender();
+      if (i + 1 >= out.n) break;
+    }
+  } catch (e) {
+    if (my === pt.sseq) toast(e.message, true, 8000);
+  } finally {
+    if (my === pt.sseq) {
+      Object.assign(pt.solved, { busy: false, took: performance.now() - t0 });
+      btn.disabled = false;
+      ptSolveRender();
+    }
+  }
+}
+
+function ptSolveRender() {
+  const s = pt.solved;
+  $('#ptSolveCard').classList.toggle('hidden', !s);
+  if (!s) return;
+  const names = s.deals.map((d, i) => d.name || `${i + 1}번째 줄`);
+  const body = s.deals.map((d, i) => {
+    if (!d.ok) return `<tr><td>${esc(names[i])}</td><td class="fail" colspan="${PT_SOLVE_HEAD.length - 1}">역산하지 못했습니다 — 표 아래 알림에 적힌 칸을 확인해 주세요</td></tr>`;
+    return '<tr>' + ptSolveRow(d).map((v, k) => `<td class="${k === PT_SOLVE_KEY ? 'key' : ''}${String(v).startsWith('(') ? ' neg' : ''}">${esc(v)}</td>`).join('') + '</tr>';
+  }).join('');
+  $('#ptSolveTable').innerHTML = s.deals.length ? '<tr>' + PT_SOLVE_HEAD.map((h) => `<th>${h}</th>`).join('') + '</tr>' + body : '';
+  // 알림 — 같은 글은 한 줄로 묶고 어느 건인지 붙인다 (오류 → 경고 → 안내 순)
+  const seen = new Map();
+  s.deals.forEach((d, i) => {
+    (d.errors || []).map((e) => ['err', e.text]).concat((d.notices || []).map((n) => [n.level === 'warn' ? 'warn' : '', n.text])).forEach(([cls, text]) => {
+      const key = cls + '|' + text;
+      if (!seen.has(key)) seen.set(key, { cls, text, who: [] });
+      seen.get(key).who.push(names[i]);
+    });
+  });
+  const order = { err: 0, warn: 1, '': 2 };
+  const lines = [...seen.values()].sort((a, b) => order[a.cls] - order[b.cls]).map((x) =>
+    `<li class="${x.cls}">${esc(x.text)}<span class="muted">${x.who.length === s.deals.length && s.deals.length > 1 ? '모든 건' : esc(x.who.join(', '))}</span></li>`);
+  if (s.error) lines.unshift(`<li class="err">${esc(s.error)}</li>`);
+  $('#ptSolveNotes').innerHTML = lines.join('');
+  const okN = s.deals.filter((d) => d.ok).length;
+  $('#ptSolveCopy').classList.toggle('hidden', !okN);
+  $('#ptSolveProg').textContent = s.busy
+    ? `${s.n ? s.n + '건 가운데 ' : ''}${s.deals.length + 1}번째 건 역산 중…`
+    : `${s.deals.length}건 가운데 ${okN}건 역산 · ${(s.took / 1000).toFixed(1)}초` + (s.skipped ? ` · ${s.skipped}줄은 넘겼습니다 (한 번에 20건)` : '');
+}
+
+/** 표 모양(text/html)과 탭으로 나눈 글자(text/plain)를 함께 클립보드에 담는다 → 담았는지 */
+async function ptClip(html, text) {
+  try {
+    if (navigator.clipboard && window.ClipboardItem) {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]);
+      return true;
+    }
+  } catch (e) { /* 아래 방법으로 다시 */ }
+  const put = (e) => { e.clipboardData.setData('text/html', html); e.clipboardData.setData('text/plain', text); e.preventDefault(); };
+  document.addEventListener('copy', put, { once: true });
+  const done = document.execCommand('copy');
+  document.removeEventListener('copy', put);
+  return done;
+}
+
+async function ptSolveCopy() {
+  const deals = ((pt.solved || {}).deals || []).filter((d) => d.ok);
+  if (!deals.length) return toast('복사할 표가 없습니다.', true);
+  const grid = [PT_SOLVE_HEAD].concat(deals.map(ptSolveRow));
+  const box = 'border:1px solid #999;padding:3px 8px;';
+  const html = '<table style="border-collapse:collapse;font-size:10pt">' + grid.map((r, ri) => '<tr>' + r.map((v, k) => {
+    const st = box + (ri === 0 ? 'text-align:center;font-weight:bold;background:#D9D9D9;' : (k === 0 || k === 12 ? 'text-align:left;' : k < 3 ? 'text-align:center;' : 'text-align:right;')
+      + (k === PT_SOLVE_KEY ? 'font-weight:bold;' : '') + (String(v).startsWith('(') ? 'color:#FF0000;' : ''));
+    return `<td style="${st}">${esc(v)}</td>`;
+  }).join('') + '</tr>').join('') + '</table>';
+  const done = await ptClip(html, grid.map((r) => r.join(String.fromCharCode(9))).join(String.fromCharCode(10)));
+  toast(done ? `역산 표 ${deals.length}건을 복사했습니다 — 엑셀·한글·워드에 붙여 넣으세요.` : '표를 복사하지 못했습니다. 브라우저가 복사를 막았습니다.', !done, 4000);
 }
 
 /** 칸 값 → 화면·복사에 쓰는 글자 (리뷰 보고서 양식: 음수는 괄호, 0은 '-').
