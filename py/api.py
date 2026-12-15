@@ -9,6 +9,7 @@ import json
 import re
 from urllib.parse import parse_qs, quote
 
+import backdata
 import calcbook
 import dart
 import deadline
@@ -784,6 +785,10 @@ def route(method, path, query="", body=None):
         if path in ("/api/paste/xlsx", "/api/paste/calc"):
             data, name = (pasterow.calc if path.endswith("calc") else pasterow.xlsx)(st)
             return 200, data, XLSX, {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"}
+        if path == "/api/paste/backdata":
+            data, name, said = backdata.make(st)
+            return 200, data, XLSX, {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}",
+                                     "X-Notes": quote(json.dumps(said, ensure_ascii=False))}
         if path == "/api/value":
             if st["meta"].get("kind") == "SO":
                 return 200, value_so(st), JSON, None

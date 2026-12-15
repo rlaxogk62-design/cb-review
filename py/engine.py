@@ -374,8 +374,10 @@ def refix_on(p):
     return t not in ("일반", "") and "공모" not in t and fl > 0
 
 
-def lattice(p, use_put, use_conv, use_call, record=None, trace=None):
-    """trace(dict)를 주면 격자에 쓴 값(단계별 금리·쿠폰·행사가·전환 가능 여부·리픽싱 조정일 등)을 담아 준다 — 계산 과정 엑셀용."""
+def lattice(p, use_put, use_conv, use_call, record=None, trace=None, nodes=None):
+    """trace(dict)를 주면 격자에 쓴 값(단계별 금리·쿠폰·행사가·전환 가능 여부·리픽싱 조정일 등)을 담아 준다 — 계산 과정 엑셀용.
+    nodes(dict)를 주면 단계별 노드 값을 담아 준다 — Backdata 엑셀용. E 지분·D 부채(행사 판단 뒤)·H 보유가치(판단 전, 최종전환일·만기 열은 판단 뒤),
+    각각 {단계: [상승 횟수 0..단계]}, X = 전환가 격자(리픽싱이 없으면 None). 결과 값은 바뀌지 않는다."""
     val, mat, issue = _d(p["val_date"]), _d(p["maturity"]), _d(p["issue_date"])
     T = yf(val, mat)
     if T <= 0:
@@ -578,6 +580,14 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None):
     if record is not None and N in record:
         record[N] = [E[j] + D[j] for j in range(N + 1)]
 
+    def keep(i, H=None):
+        nodes["E"][i], nodes["D"][i] = E[:i + 1], D[:i + 1]
+        nodes["H"][i] = H if H is not None else [E[j] + D[j] for j in range(i + 1)]
+
+    if nodes is not None:
+        nodes.update(E={}, D={}, H={}, X=Xl)
+        keep(N)
+
     mode = p.get("call_mode") or "temp"
     s_fc = conv_to if (use_conv and temp_grid and conv_to is not None and 0 < conv_to < N) else None
     for i in range(N - 1, -1, -1):
@@ -596,7 +606,11 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None):
                 E[j], D[j] = (cv, 0.0) if cv > d_ else (0.0, d_)
             if record is not None and i in record:
                 record[i] = [E[j] + D[j] for j in range(i + 1)]
+            if nodes is not None:
+                keep(i)
             continue
+        H = ([dfr * (pu * E[j + 1] + pd * E[j]) + (dfd * (pu * D[j + 1] + pd * D[j]) + coupon[i]) for j in range(i + 1)]
+             if nodes is not None else None)
         for j in range(i + 1):
             e = dfr * (pu * E[j + 1] + pd * E[j])
             d_ = dfd * (pu * D[j + 1] + pd * D[j]) + coupon[i]
@@ -635,6 +649,8 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None):
             E[j], D[j] = e, d_
         if record is not None and i in record:
             record[i] = [E[j] + D[j] for j in range(i + 1)]
+        if nodes is not None:
+            keep(i, H)
     ctx = {"N": N, "dt": dtt, "rf": rf, "rd": rd, "u": u, "call_px": call_px, "put_px": put_px,
            "bond_pv": bond_pv, "put_first": put_first}
     info = {"N": N, "T": T, "rf_T": math.exp(zf(T)) - 1, "rd_T": math.exp(zd(T)) - 1,

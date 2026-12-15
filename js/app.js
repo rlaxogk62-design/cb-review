@@ -2350,9 +2350,10 @@ function ptInit() {
   $('#ptCopyAll').onclick = () => ptCopy(null);
   $('#ptXlsx').onclick = ptXlsx;
   $('#ptDeals').addEventListener('click', (e) => {
-    const b = e.target.closest('button[data-copy]'), c = e.target.closest('button[data-calc]');
+    const b = e.target.closest('button[data-copy]'), c = e.target.closest('button[data-calc]'), k = e.target.closest('button[data-bd]');
     if (b) ptCopy(Number(b.dataset.copy));
     if (c) ptCalc(Number(c.dataset.calc), c);
+    if (k) ptBackdata(Number(k.dataset.bd), k);
   });
 }
 
@@ -2554,11 +2555,35 @@ function ptDealHtml(d, i) {
   return `<div class="card ptdeal"><div class="cardhead">${title}<span class="muted">계산 ${(d.ms / 1000).toFixed(2)}초 · 격자 ${d.steps}단계</span></div>
     ${notes.length ? `<ul class="ptnotes">${notes.join('')}</ul>` : ''}
     <div class="scroll">${ptTable(d.tables[pt.fmt])}</div>
-    <div class="scbar"><button data-copy="${i}">표 복사</button><button data-calc="${i}">계산 과정 엑셀 받기</button>
-      <span class="muted">계산 과정 엑셀 = 이항격자를 엑셀 수식으로 다시 푼 파일(탭 ①과 같은 것) · 격자 ${d.steps}단계${d.steps > 300 ? ' — 만드는 데 수십 초, 파일이 큽니다' : ''}</span></div>
+    <div class="scbar"><button data-copy="${i}">표 복사</button><button data-calc="${i}">계산 과정 엑셀 받기</button><button data-bd="${i}">Backdata 엑셀 받기</button>
+      <span class="muted">계산 과정 엑셀 = 이항격자를 엑셀 수식으로 다시 푼 파일(탭 ①과 같은 것) · 격자 ${d.steps}단계${d.steps > 300 ? ' — 만드는 데 수십 초, 파일이 큽니다' : ''}
+        · Backdata 엑셀 = Temp가 내려 주는 Backdata 양식(결과값·S_vol·Bootstrap·격자 6장, 값만) — Call이 없는 건만</span></div>
+    <ul class="ptnotes hidden" data-bdnotes="${i}"></ul>
     ${cmp}
     <details><summary>이 행에서 읽은 값 ${d.inputs.length}칸 (DW 열 글자 · 머리글 · 값)</summary>
       <div class="ptins">${d.inputs.map((x) => `<span><b>${esc(x.cell)}</b>${esc(x.head)}<i>${esc(x.value)}</i></span>`).join('')}</div></details></div>`;
+}
+
+/** Backdata 엑셀 — Temp가 내려 주는 Backdata 파일과 같은 시트·같은 칸 자리에 값만 적은 파일. 붙여 넣은 행만 보낸다.
+ *  S_vol 주가표는 행의 유사기업 종목코드(FM~FX열)로 야후 수정종가를 받아 채운다 — 이 화면에서 시세를 부르는 곳은 여기뿐이다.
+ *  비워 둔 칸·다시 계산한 변동성 같은 알림은 응답 머리글(X-Notes)로 받아 그 건 카드에 적는다 */
+async function ptBackdata(i, btn) {
+  const d = ((pt.out || {}).deals || [])[i];
+  if (!pt.rows || !d || !d.ok) return toast('Backdata 엑셀을 만들 건이 없습니다.', true);
+  const label = btn.textContent, box = document.querySelector(`#ptDeals [data-bdnotes="${i}"]`);
+  btn.disabled = true; btn.textContent = '만드는 중…';
+  if (d.steps > 300) toast(`격자가 ${d.steps}단계라 파일이 큽니다. 유사기업 주가를 받아 만드는 데 수십 초 걸릴 수 있습니다.`, false, 6000);
+  try {
+    const r = await api('/api/paste/backdata', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: pt.rows, index: i }) });
+    let said = [];
+    try { said = JSON.parse(decodeURIComponent(r.headers.get('x-notes') || '[]')); } catch (e) { /* 알림 없이 파일만 받는다 */ }
+    await saveFile(r, 'backdata.xlsx');
+    if (box) {
+      box.innerHTML = said.map((t) => `<li class="${/받지 못했|읽지 못해|뿐입니다|비워 두었/.test(t) ? 'warn' : ''}"><b>Backdata</b>${esc(t)}</li>`).join('');
+      box.classList.toggle('hidden', !said.length);
+    }
+  } catch (e) { toast(e.message, true, 8000); }
+  btn.disabled = false; btn.textContent = label;
 }
 
 function ptRender() {
