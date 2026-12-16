@@ -55,6 +55,38 @@ table.ftgrid td.at { background: var(--warn-bg); outline: 2px solid var(--warn);
 .ftlegend span::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -2px; border-radius: 2px; }
 .ftlegend .at::before { background: var(--warn-bg); box-shadow: inset 0 0 0 2px var(--warn); }
 .ftlegend .hot::before { background: var(--info-bg); }
+/* 계산 과정 · 칸마다 근거 · 따라가기 (2026-12-16) */
+.ftcalc { border: 1px solid var(--line); border-radius: 6px; background: var(--surface); padding: 10px 12px; max-width: 760px; }
+.ftcalch { font-size: 13px; margin-bottom: 6px; color: var(--ink); }
+table.ftct { border-collapse: collapse; width: 100%; font: 12px/1.5 var(--mono); }
+table.ftct td { padding: 3px 6px; border-bottom: 1px dashed var(--line); text-align: right; white-space: nowrap; }
+table.ftct td.l { text-align: left; font-family: var(--sans); white-space: normal; word-break: keep-all; width: 100%; }
+table.ftct td.op { width: 1.6em; text-align: center; color: var(--muted); }
+table.ftct td small { color: var(--muted); font-size: 11px; }
+table.ftct tr.go { cursor: pointer; }
+table.ftct tr.go:hover td { background: var(--surface-2); }
+table.ftct tr.sum td { border-top: 1px solid var(--ink); border-bottom: 0; font-weight: 700; color: var(--ink); }
+table.ftct tr.d td { color: var(--bad); }
+table.ftgrid td.lk { cursor: pointer; text-decoration: underline dotted var(--muted); text-underline-offset: 3px; }
+table.ftgrid td.lk:hover { background: var(--surface-2); }
+table.ftgrid td.sel { box-shadow: inset 0 0 0 2px var(--ink); }
+table.ftgrid td.flash { animation: ftflash 1.6s ease-out; }
+@keyframes ftflash { 0%, 50% { background: var(--warn-bg); box-shadow: inset 0 0 0 2px var(--warn); } }
+.ftpick { margin-top: 8px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface); padding: 8px; display: grid; gap: 4px; }
+.ftpickh { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--ink); }
+.ftpickh .x { padding: 2px 10px; font-size: 12px; }
+button.ftpk { display: flex; align-items: flex-start; gap: 8px; text-align: left; width: 100%; padding: 6px 8px; border-radius: 6px; border-color: var(--line); }
+button.ftpk:hover { background: var(--surface-2); }
+.ftpks { display: grid; min-width: 0; font-size: 13px; }
+.ftpks small { color: var(--muted); font-size: 12px; word-break: keep-all; }
+.ftcrumb { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; }
+.ftcrumbs { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.ftcrumbs button.link { border: 0; background: none; padding: 0; color: var(--info); text-decoration: underline; font-size: 12px; }
+.ftrel { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; display: grid; gap: 8px; background: var(--surface-2); max-width: 760px; }
+.ftrel .ftcalc { background: var(--surface); }
+.ftrelh { font-size: 13px; color: var(--ink); }
+.ftlegend { flex-wrap: wrap; }
+.ftlegend .lk::before { background: none; border-bottom: 2px dotted var(--muted); border-radius: 0; height: 8px; }
 .ftmemo { max-width: 620px; }
 .ftmemo input { width: 100%; margin-top: 4px; }
 /* 좁은 창: 목록 한 줄을 카드처럼 접는다 — 결과·확인 / 위치 / 행·열 / 값 셋 (표가 옆으로 넘치지 않게) */

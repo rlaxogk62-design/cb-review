@@ -4,6 +4,10 @@
   전기대사  올해 보고서의 전기 숫자 = 작년 보고서의 당기 숫자 (재무제표는 행 이름, 주석은 주석 제목·행·열 이름으로 짝)
   주석대사  재무제표 '주석' 칸이 가리키는 주석의 표에 같은 금액이 있는가
   버전비교  같은 보고서의 두 판(초안·최종, 정정 전·후)을 칸마다 견준다
+  (합계검증 안의 '표 안 계산식' — 변동표·장부금액·주식 수 산정표·주당이익·유효세율, 기록 종류 F)
+
+근거 잇기: relations()가 검사마다 칸 목록과 계산 과정을 만들어 화면이 칸에서 칸으로 따라가게 한다
+  (더한 칸, 작년 보고서의 짝 칸, 같은 금액의 주석 칸, 주식 수 산정표 ↔ 주당이익 표, 중단영업 주석).
 
 읽는 것
   공시: 사업보고서에 붙은 감사보고서(…_00760.xml)·연결감사보고서(…_00761.xml). 사업보고서가 없는 회사는 감사보고서 공시 본문.
@@ -17,6 +21,7 @@ import difflib
 import html
 import io
 import json
+import math
 import os
 import re
 import time
@@ -54,6 +59,14 @@ SUBLIKE = re.compile(r"계$|계\s*\(|합|효과|순액|소계|총|잔액|차감�
 HEADRE = re.compile(r"(?:^|(?<=[^\d.][.。])|(?<=[^\d.][.。]\s))\s*(\d{1,2})\s*\.\s*([^\d\s.][^.]{0,40})")
 RUNHEAD = re.compile(r"^.{0,60}?(?:주\s*석|감사보고서|재\s*무\s*제\s*표)\s*[-–—]\s*계\s*속\s*,?\s*")
 SECNAME = {"BS": "재무상태표", "IS": "손익계산서", "CF": "현금흐름표", "SCE": "자본변동표"}
+_BAL = r"(?:금액|잔액|장부금액|장부가액|순장부금액|평가충당금|평가손실충당금|손실충당금|대손충당금|원가)?"
+BEG = re.compile(r"^(?:당기|전기)?기초" + _BAL + r"$|^(?:당기|전기)초(?:잔액|금액)?$")
+END = re.compile(r"^(?:당기|전기)?기말" + _BAL + r"$|^(?:당기|전기)말(?:잔액|금액)?$")
+DECR = re.compile(r"처분|감소|상각|손상|매각|폐기|제각|사용|상환|감가|환입|지급|회수|전출|대체출|차감|소멸|행사|취소|만료|매도|해지|정산|배당|감액")
+VALCH = re.compile(r"평가|손익|이익|손실|환산|환율|공정가치")
+COST = re.compile(r"^(?:취득원가|취득가액|총장부금액|장부금액\(총액\)|총액|원가|액면금액|채권금액|명목금액)$")
+DEDC = re.compile(r"누계액|충당금|정부보조금|국고보조금|평가손실|할인차금|손상|평가충당|대손|기대신용손실|현재가치할인|감액")
+NETC = re.compile(r"^(?:순)?장부금액(?:\(순액\))?$|^장부가액$|^순액$|^기말(?:순)?장부금액$")
 PNAME = ("당기", "전기")
 
 
@@ -182,9 +195,18 @@ def curs(lab):
     return frozenset(c for x in lab for c in CUR.findall(x)) | frozenset(x.strip() for x in lab if re.fullmatch(r"[A-Z]{3}", x.strip()))
 
 
-def ratecol(h):
-    """세로로 더하지 않는 열 (이자율·지분율·비율·주식 수·날짜)"""
-    if re.search(r"%|지분율|비율|만기|일자|단가|주가|주식\s*수|주식의\s*수|수량|\(단위\s*:\s*주\)|이자율\s*\(|연이자율|이자율$", h):
+NOADD = r"일\s*수|가중치|행사\s*가격|전환\s*가격|교환\s*가격|발행\s*가격|단위당|주당|내용\s*연수|기간\s*\(\s*(?:일|월|개월|년)\s*\)"
+
+
+def noadd(b):
+    """열 이름(맨 아래 칸)이 더하면 뜻이 없는 값인가 — 일수·가중치·주당 금액·행사가격. '30일 미만'처럼 기간 구간을 말하는 열은 금액이라 뺀다"""
+    b = re.sub(r"\(\s*단\s*위[^)]*\)", "", b or "")
+    return bool(re.search(NOADD, b)) and not re.search(r"\d+\s*(?:일|개월|월|년)", b)
+
+
+def ratecol(h, b=None):
+    """세로로 더하지 않는 열 (이자율·지분율·비율·주식 수·날짜 / 맨 아래 열 이름 b가 일수·가중치·주당 금액·행사가격·내용연수)"""
+    if re.search(r"%|지분율|비율|만기|일자|단가|주가|주식\s*수|주식의\s*수|수량|\(단위\s*:\s*주\)|이자율\s*\(|연이자율|이자율$", h) or noadd(h if b is None else b):
         return not re.search(r"상각|비용|수익", h)
     return False
 
@@ -256,9 +278,10 @@ def tol(n):
     return (n + 1) // 2
 
 
-def H(v, n, cells=(), why=""):
-    """합이 맞을 수 있는 묶음 하나 — (합, 더한 값 수, 설명, 더한 칸들 [(표, 행, 열)])"""
-    return (v, n, why, tuple(cells))
+def H(v, n, cells=(), why="", terms=None):
+    """합이 맞을 수 있는 묶음 하나 — (합, 더한 값 수, 설명, 더한 칸들 [(표, 행, 열)], 칸마다 쓴 값).
+    terms가 없으면 칸에 적힌 값을 그대로 더한 것. 칸에 없는 값(정부보조금 같은)은 끝에 (값, 이름)으로 붙인다."""
+    return (v, n, why, tuple(cells), tuple(terms) if terms is not None else None)
 
 
 def pv(r, g):
@@ -314,6 +337,7 @@ class Doc:
         self.sec, self.note, self.nno, self.unit = "앞부분", "", 0, "?"
         self.secname, self.kth, self.dates, self.nos = {}, {}, {}, []
         self.st = {"BS": [], "IS": [], "CF": [], "SCE": []}
+        self.ws, self.eps, self.rfs, self.links = [], [], [], []
         self.grants = []
         self.ntab = 0
         for m in TOK.finditer(xml):
@@ -324,6 +348,7 @@ class Doc:
                 self.para(tx(raw))
         self.period()
         self.statements()
+        self.crosslinks()
 
     def seen(self, t):
         for y, m, d in FYRE.findall(t):
@@ -427,6 +452,8 @@ class Doc:
             self.st[self.sec].append((T, w))
         self.vertical(T, w)
         self.horizontal(T, w)
+        if self.sec == "주석" and not RESTATE.search(f'{w.get("note") or ""} {w.get("cap") or ""}'):
+            self.formulas(T, w)
 
     def place(self, w):
         s = w["sec"]
@@ -519,14 +546,27 @@ class Doc:
                 groups.append((top, [j]))
         return [c for _, c in groups]
 
+    def cv(self, c):
+        """칸 (표, 행, 열) → 적힌 값"""
+        return self.tables[c[0]][0].v(c[1], c[2]) if c else None
+
     def rec(self, kind, w, row, col, written, hyps, n, at):
-        """hyps: 맞을 수 있는 합들. 하나라도 같으면 일치, 반올림 범위 안이면 단수차이, 아니면 불일치."""
+        """hyps: 맞을 수 있는 합들. 하나라도 같으면 일치, 반올림 범위 안이면 단수차이, 아니면 불일치.
+        고른 합의 항목별 값은 terms [(연산, 값, 칸, 이름)]으로 남겨 화면의 '계산 과정'에 쓴다."""
         best = min(hyps, key=lambda h: abs(written - h[0]))
         diff = written - best[0]
         lim = tol(best[1] if best[1] else n)
         res = "일치" if abs(diff) < 1e-6 else ("단수차이" if abs(diff) <= lim + 1e-9 else "불일치")
+        tv = best[4] if len(best) > 4 else None
+        terms = []
+        for k, c in enumerate(best[3]):
+            u = tv[k] if (tv is not None and k < len(tv) and not isinstance(tv[k], tuple)) else self.cv(c)
+            if c and u is not None:
+                terms.append(("+", u, c, None))
+        if tv is not None:
+            terms += [("+", x[0], None, x[1]) for x in tv[len(best[3]):] if isinstance(x, tuple)]
         self.checks.append(dict(kind=kind, w=w, row=row, col=col, a=written, b=best[0], diff=diff, n=best[1], tol=lim,
-                                res=res, why=best[2], cells=[c for c in best[3] if c], at=at))
+                                res=res, why=best[2], cells=[c for c in best[3] if c], at=at, terms=terms))
 
     def continued(self, T, w):
         """쪽이 넘어가며 나뉜 표인가 — 같은 주석 안 바로 앞 자료 표와 머리글이 같고, 그 표가 합계 줄로 끝나지 않음"""
@@ -543,6 +583,366 @@ class Doc:
             last = nl(" ".join(P.label(P.data[-1])))
             return not (last in TOTAL or last.endswith(("합계", "총계", "소계")) or subword(last, last))
         return False
+
+    def frec(self, w, at, written, got, terms, say, ok, mid=None, why="", unit=None):
+        """계산식 기록 하나 — |적힌 값 − 계산한 값|이 ok 이하면 일치, mid 이하면 단수차이, 넘으면 불일치.
+        terms: [(연산 ''·'+'·'×'·'÷', 값, 칸 (표, 행, 열) 또는 None, 이름 또는 None)]
+        unit: 표 단위와 다른 값일 때 (주당이익 원, 유효세율 %, 주식 수 주 — 적수처럼 단위를 말할 수 없으면 '')"""
+        T = self.tables[at[0]][0]
+        d = written - got
+        res = "일치" if abs(d) <= ok else ("단수차이" if mid is not None and abs(d) <= mid else "불일치")
+        self.checks.append(dict(kind="F", w=w, row=" / ".join(T.label(at[1])), col=" ".join(T.hl[at[2]]) or f"{at[2] + 1}열",
+                                a=written, b=got, diff=d, n=len(terms), tol=(mid if mid is not None else ok), res=res,
+                                why=why or say, cells=[x[2] for x in terms if x[2]], at=at, terms=terms, say=say, unit=unit))
+
+    def formulas(self, T, w):
+        """주석 표의 계산식 — 표 꼴을 읽고, 셈이 꼭 맞는 줄(열)이 하나라도 있을 때만 그 표에 쓴다 (맞는 곳이 없으면 다른 꼴의 표로 본다)"""
+        done = {c["at"] for c in self.checks if c["w"] is w}
+        self.f_rf(T, w)
+        self.f_ca(T, w, done)
+        self.f_ws(T, w, done)
+        self.f_eps(T, w)
+        self.f_etr(T, w)
+
+    def chain(self, T, w, inst, say, neg):
+        """inst: [(끝 칸 (행, 열), 처음 칸, [증감 칸들])] — 끝 = 처음 + Σ증감 (적힌 부호대로, 또는 neg(이름)인 증감은 빼서).
+        셈이 꼭 맞는 묶음(증감이 0이 아닌)이 하나도 없으면 이 꼴이 아닌 표로 보고 아무것도 적지 않는다 → 적은 수"""
+        tid, out, good = w["t"], [], False
+        for end, beg, moves in inst:
+            wv, bv = T.v(*end), T.v(*beg)
+            if wv is None or bv is None:
+                continue
+            mv = [(c, T.v(*c)) for c in moves if T.v(*c) is not None]
+            if not mv:
+                continue
+
+            def nm(c):
+                s = " ".join(T.hl[c[1]]) if c[0] == end[0] else " ".join(T.label(c[0]))
+                return nl(re.sub(r"\([^)]*\)", "", s))
+            tops = [(c, v) for c, v in mv if not (c[0] != end[0] and T.label(c[0]) and BULLET.match(T.label(c[0])[0]))]
+            hyps = []
+            for part in ([mv, tops] if 0 < len(tops) < len(mv) else [mv]):
+                b0 = [("", bv, beg)]
+                hyps.append(b0 + [("+", v, c) for c, v in part])
+                hyps.append(b0 + [("+", (-abs(v) if neg(nm(c)) else v), c) for c, v in part])
+                hyps.append(b0 + [("+", (-v if neg(nm(c)) else v), c) for c, v in part])
+                hyps.append(b0 + [("+", (-v if VALCH.search(nm(c)) else v), c) for c, v in part])
+            best = min(hyps, key=lambda h: abs(wv - sum(x[1] for x in h)))
+            got = sum(x[1] for x in best)
+            if abs(wv - got) < 1e-6 and any(x[1] for x in best[1:]):
+                good = True
+            out.append((end, wv, got, best))
+        if not good:
+            return 0
+        for end, wv, got, best in out:
+            terms = [(op, v, (tid,) + c, None) for op, v, c in best]
+            self.frec(w, (tid,) + end, wv, got, terms, say, 1e-6, tol(len(terms)))
+        return len(out)
+
+    def f_rf(self, T, w):
+        """변동표 — 기말 = 기초 + 증감 (행이 기초…기말인 세로 꼴, 열이 기초…기말인 가로 꼴)"""
+        labs = {i: nl(" ".join(T.label(i))) for i in T.data}
+        cols = [j for j in T.vcols if not ratecol(" ".join(T.hu[j]), T.hl[j][-1] if T.hl[j] else "")]
+        say = "변동표: 기말 = 기초 + 증감"
+        rows, k = T.data, 0
+        while k < len(rows):
+            if not BEG.match(labs[rows[k]]):
+                k += 1
+                continue
+            e = next((m for m in range(k + 1, len(rows)) if END.match(labs[rows[m]])), None)
+            if e is None:
+                break
+            mids = [rows[m] for m in range(k + 1, e) if labs[rows[m]] and not totword(labs[rows[m]]) and not BEG.match(labs[rows[m]])]
+            if mids and self.chain(T, w, [((rows[e], j), (rows[k], j), [(i, j) for i in mids]) for j in cols], say, DECR.search):
+                self.rfs.append(dict(t=w["t"], o="v", b=rows[k], e=rows[e]))
+            k = e + 1
+        heads = [(j, nl(" ".join(T.hl[j]))) for j in cols]
+        k = 0
+        while k < len(heads):
+            if not BEG.match(heads[k][1]):
+                k += 1
+                continue
+            e = next((m for m in range(k + 1, len(heads)) if END.match(heads[m][1])), None)
+            if e is None:
+                break
+            mids = [heads[m][0] for m in range(k + 1, e) if not totword(heads[m][1]) and not BEG.match(heads[m][1])]
+            if mids and self.chain(T, w, [((i, heads[e][0]), (i, heads[k][0]), [(i, j) for j in mids]) for i in T.data], say, DECR.search):
+                self.rfs.append(dict(t=w["t"], o="h", b=heads[k][0], e=heads[e][0]))
+            k = e + 1
+
+    def f_ca(self, T, w, done):
+        """장부금액 = 취득원가 − 차감 항목 (상각·손상누계액, 충당금, 정부보조금) — 가로(열)·세로(행) 꼴. 이미 합계로 본 칸은 빼고"""
+        say = "장부금액 = 취득원가 − 차감 항목"
+        tid, vc = w["t"], T.vcols
+        bot = {j: nl(T.hl[j][-1]) if T.hl[j] else "" for j in vc}
+        for p, r in enumerate(vc):
+            if not NETC.match(bot[r]):
+                continue
+            q, deds = p - 1, []
+            while q >= 0 and DEDC.search(bot[vc[q]]) and not COST.match(bot[vc[q]]):
+                deds.insert(0, vc[q])
+                q -= 1
+            if deds and q >= 0 and COST.match(bot[vc[q]]):
+                self.chain(T, w, [((i, r), (i, vc[q]), [(i, d) for d in deds]) for i in T.data if (tid, i, r) not in done], say, lambda n: True)
+        labs = {i: nl(re.sub(r"^\s*[-–—·ㆍ•∙]\s*", "", " ".join(T.label(i)))) for i in T.data}
+        cols = [j for j in vc if not ratecol(" ".join(T.hu[j]), T.hl[j][-1] if T.hl[j] else "")]
+        rows = T.data
+        for p, r in enumerate(rows):
+            if not NETC.match(labs[r]):
+                continue
+            got, aft = None, rows[p + 1:]
+            if aft and COST.match(labs[aft[0]]):
+                deds = []
+                for x in aft[1:]:
+                    if not (DEDC.search(labs[x]) and not COST.match(labs[x])):
+                        break
+                    deds.append(x)
+                if deds:
+                    got = (aft[0], deds)
+            if got is None:
+                q, deds = p - 1, []
+                while q >= 0 and DEDC.search(labs[rows[q]]) and not COST.match(labs[rows[q]]):
+                    deds.insert(0, rows[q])
+                    q -= 1
+                if deds and q >= 0 and COST.match(labs[rows[q]]):
+                    got = (rows[q], deds)
+            if got:
+                self.chain(T, w, [((r, j), (got[0], j), [(x, j) for x in got[1]]) for j in cols if (tid, r, j) not in done], say, lambda n: True)
+
+    def f_ws(self, T, w, done):
+        """가중평균유통보통주식수 산정표 (K-IFRS 1033 문단 19·20) — 적수 = 주식수 × 일수, 유통보통주식수 = 주식수 × 일수 ÷ 기간일수
+        (일수 대신 0~1 가중치면 주식수 × 가중치). 기간일수는 '환산일수' 열이 있으면 그 값, 없으면 표의 가장 긴 일수(기초 주식은 한 해 내내 유통)."""
+        hd = {j: nl(" ".join(T.hl[j])) for j in T.vcols}
+
+        def share(j):
+            return bool(re.search(r"주식수|주식의수", hd[j])) and not re.search(r"적수|가중평균|\*|×|일수", hd[j])
+
+        def days(j):
+            return bool(re.search(r"일수|가중치|유통기간", hd[j])) and not re.search(r"환산일수|총일수|기간일수", hd[j])
+        dl = [j for j in T.vcols if days(j)]
+        if not dl:
+            return
+        ss = [j for j in T.vcols if share(j)]
+        if len(ss) >= 2 and len(dl) >= 2:
+            for k, js in enumerate(ss):
+                hi = ss[k + 1] if k + 1 < len(ss) else 10 ** 9
+                self.ws_one(T, w, done, js, [j for j in T.vcols if js <= j < hi])
+        else:
+            self.ws_one(T, w, done, None, T.vcols)
+
+    def ws_one(self, T, w, done, js, cols):
+        """주식 수 산정표의 한 묶음 (cols 안의 주식수·일수·적수·유통보통주식수 열)"""
+        tid = w["t"]
+        hd = {j: nl(" ".join(T.hl[j])) for j in cols}
+        jd = next((j for j in cols if re.search(r"일수|가중치|유통기간", hd[j]) and not re.search(r"환산일수|총일수|기간일수", hd[j])), None)
+        if jd is None:
+            return
+
+        def share(j):
+            return bool(re.search(r"주식수|주식의수", hd[j])) and not re.search(r"적수|가중평균|\*|×|일수", hd[j])
+        if js is None:
+            js = next((j for j in reversed(cols) if j < jd and share(j)), None)
+            if js is None:
+                js = next((j for j in cols if j > jd and share(j)), None)
+        if js is None:
+            return
+        lo = max(js, jd)
+        jp = next((j for j in cols if j > lo and re.search(r"적수|\*|×", hd[j])), None)
+        jq = next((j for j in cols if re.search(r"환산일수|총일수|기간일수", hd[j])), None)
+        jr = next((j for j in reversed(cols) if j > lo and j not in (jp, jq) and re.search(r"유통보통주식수|유통주식수|가중평균", hd[j])), None)
+        if jp is None and jr is None:
+            return
+        labs = {i: nl(" ".join(T.label(i))) for i in T.data}
+        tots = [i for i in T.data if totword(labs[i]) or re.search(r"가중평균|보고기간말|^기말", labs[i])]
+        body = [i for i in T.data if i not in tots and T.v(i, js) is not None and T.v(i, jd) is not None]
+        if not body:
+            return
+        ds = [abs(T.v(i, jd)) for i in body]
+        frac = all(0 < x <= 1 for x in ds)
+        base = None if frac else (max(ds) if 28 <= max(ds) <= 366 else None)
+        brow = next((i for i in T.data if i not in body and jp is not None and re.fullmatch(r"(?:유통)?일수|기간일수|총일수|환산일수", labs[i])
+                     and T.v(i, jp) and 28 <= T.v(i, jp) <= 366), None)
+        bcell = (tid, brow, jp) if brow is not None else None
+        if bcell:
+            base = T.v(brow, jp)
+        K = "K-IFRS 1033 문단 19·20"
+        out = []
+        for i in body:
+            s, d = T.v(i, js), T.v(i, jd)
+            cs, cd = (tid, i, js), (tid, i, jd)
+            if jp is not None and T.v(i, jp) is not None:
+                out.append(((tid, i, jp), T.v(i, jp), s * d, [("", s, cs, None), ("×", d, cd, None)], "적수 = 주식수 × 일수", 0.5, 1))
+                q = T.v(i, jq) if (jq is not None and T.v(i, jq)) else base
+                if jr is not None and T.v(i, jr) is not None and q:
+                    out.append(((tid, i, jr), T.v(i, jr), T.v(i, jp) / q,
+                                [("", T.v(i, jp), (tid, i, jp), None), ("÷", q, (tid, i, jq) if (jq is not None and T.v(i, jq)) else bcell, "기간일수")],
+                                "유통주식수 = 적수 ÷ 기간일수", 0.999999, 2))
+            elif jr is not None and T.v(i, jr) is not None:
+                if frac:
+                    out.append(((tid, i, jr), T.v(i, jr), s * d, [("", s, cs, None), ("×", d, cd, None)], "유통보통주식수 = 주식수 × 가중치", 0.999999, 2))
+                elif base:
+                    out.append(((tid, i, jr), T.v(i, jr), s * d / base, [("", s, cs, None), ("×", d, cd, None), ("÷", base, bcell, "기간일수")],
+                                "유통보통주식수 = 주식수 × 일수 ÷ 기간일수", 0.999999, 2))
+        if jp is not None and base:
+            for t0 in tots:
+                tp = T.v(t0, jp)
+                for i in T.data:
+                    if i > t0 and re.search(r"가중평균", labs[i]) and tp and T.v(i, jp):
+                        out.append(((tid, i, jp), T.v(i, jp), tp / base, [("", tp, (tid, t0, jp), None), ("÷", base, bcell, "기간일수")],
+                                    "가중평균유통보통주식수 = 적수 합계 ÷ 기간일수", 0.999999, 2))
+        if not any(abs(a - b) <= ok for _, a, b, _, _, ok, _ in out):
+            return
+        for at, a, b, terms, say, ok, mid in out:
+            self.frec(w, at, a, b, terms, f"{say} ({K})", ok, mid, unit="" if say.startswith("적수") else "주")
+        for jx in (js, jp, jr):
+            done = done | {c["at"] for c in self.checks if c["w"] is w}
+            if jx is None:
+                continue
+            prev = -1
+            for t0 in tots:
+                wv = T.v(t0, jx)
+                part = [i for i in body if prev < i < t0 and T.v(i, jx) is not None]
+                prev = t0
+                if wv is None or len(part) < 1 or (tid, t0, jx) in done or (len(part) == 1 and wv == 0):
+                    continue
+                if jx == jp and re.search(r"가중평균", labs[t0]):
+                    continue
+                self.rec("V", w, " / ".join(T.label(t0)), " ".join(T.hl[jx]) or f"{jx + 1}열", wv,
+                         [H(sum(T.v(i, jx) for i in part), len(part), [(tid, i, jx) for i in part])], len(part), (tid, t0, jx))
+        self.ws.append(dict(t=tid, r=jr if jr is not None else jp, tots=tots, base=base))
+
+    def f_eps(self, T, w):
+        """주당이익 = 보통주 귀속 순이익 ÷ 가중평균유통보통주식수 (K-IFRS 1033 문단 10) — 행이 순이익·주식 수·주당이익인 표.
+        계속·중단영업, 기본·희석을 이름으로 맞춘다. 짝이 둘 이상이고 값이 다르면 그 칸은 보지 않는다."""
+        f = UF.get(w["unit"])
+        if not f:
+            return
+        tid = w["t"]
+        labs = {i: nl(" ".join(T.label(i))) for i in T.data}
+        per = re.compile(r"주당(?!기)")
+        E = [i for i in T.data if per.search(labs[i]) and re.search(r"이익|손익|손실", labs[i]) and not re.search(r"주식수|주식의수|계산에사용|사용된", labs[i])]
+        N = [i for i in T.data if re.search(r"주식수|주식의수", labs[i]) and re.search(r"가중평균|유통", labs[i]) and not re.search(r"기초|기말", labs[i])]
+        P = [i for i in T.data if re.search(r"순이익|순손익|순손실|당기이익|당기손익|당기손실", labs[i]) and not re.search(r"주당이익$|주당손익$|주당손실$|주당순이익$|주당순손실$|주식수|주식의수|조정|효과", labs[i])
+             and not (per.search(labs[i]) and not re.search(r"계산|사용", labs[i]))]
+        if not (E and N and P):
+            return
+
+        def qual(s):
+            return "계속" if "계속" in s else ("중단" if "중단" in s else "")
+
+        def pick(cands, e, same_q):
+            c = [i for i in cands if (not same_q or qual(labs[i]) == qual(labs[e]))]
+            dil = "희석" in labs[e]
+            return [i for i in c if ("희석" in labs[i]) == dil] or ([i for i in c if "희석" not in labs[i] and "기본" not in labs[i]] if dil else [])
+        out, good = [], False
+        for e in E:
+            ps, ns = pick(P, e, True), pick(N, e, False)
+            for j in T.vcols:
+                wv = T.v(e, j)
+                vp = {T.v(i, j) for i in ps if T.v(i, j) is not None}
+                vn = {T.v(i, j) for i in ns if T.v(i, j)}
+                if wv is None or len(vp) != 1 or len(vn) != 1:
+                    continue
+                ip = next(i for i in ps if T.v(i, j) is not None)
+                iN = next(i for i in ns if T.v(i, j))
+                p, n = vp.pop(), vn.pop()
+                raw = p * f / n
+                got = math.copysign(abs(raw), wv) if wv else raw
+                why = "주당이익 = 보통주 귀속 순이익 ÷ 가중평균유통보통주식수 (K-IFRS 1033 문단 10)" + (" — 부호 표시만 다름" if wv and raw and (wv > 0) != (raw > 0) else "")
+                terms = [("", p, (tid, ip, j), None)] + ([("×", f, None, f"단위 {w['unit']} → 원")] if f != 1 else []) + [("÷", n, (tid, iN, j), None)]
+                good = good or abs(wv - got) < 2
+                out.append(((tid, e, j), wv, got, terms, why))
+        if not good:
+            return
+        for at, a, b, terms, why in out:
+            self.frec(w, at, a, b, terms, "주당이익 = 순이익 ÷ 가중평균유통보통주식수", 0.999999, 1.999999, why, unit="원")
+        self.eps.append(dict(t=tid, N=N))
+
+    def f_etr(self, T, w):
+        """평균유효세율 = 법인세비용 ÷ 법인세비용차감전순이익 (K-IFRS 1012 문단 86) — 적힌 소수 자리까지"""
+        labs = {i: nl(" ".join(T.label(i))) for i in T.data}
+        R = [i for i in T.data if re.search(r"유효세율|유효법인세율", labs[i])]
+        if not R:
+            return
+        r, tid = R[0], w["t"]
+        pb = [i for i in T.data if i < r and "차감전" in labs[i] and re.search(r"이익|손익|손실", labs[i])]
+        tx = [i for i in T.data if i < r and re.match(r"^법인세(?:비용|수익|등)", labs[i]) and not re.search(r"적용|세율|에따른|차감전", labs[i])]
+        if not pb or not tx:
+            return
+        out, good = [], False
+        for j in T.vcols:
+            t = FOOT.sub("", T.G[r][j][0]).strip() if T.G[r][j][1] else ""
+            m = re.fullmatch(r"(\()?\s*([-−△])?\s*(\d+(?:\.(\d+))?)\s*%?\s*(\))?", t)
+            pbt, tax = T.v(pb[0], j), T.v(tx[-1], j)
+            if not m or not pbt or tax is None:
+                continue
+            x = float(m.group(3)) * (-1 if (m.group(1) or m.group(2)) else 1)
+            k = len(m.group(4) or "")
+            raw = tax / pbt * 100
+            got = math.copysign(abs(raw), x) if x else raw
+            why = "평균유효세율 = 법인세비용 ÷ 법인세비용차감전순이익 (K-IFRS 1012 문단 86)" + (" — 부호 표시만 다름" if x and raw and (x > 0) != (raw > 0) else "")
+            ok = 0.5 * 10 ** -k + 1e-9
+            good = good or abs(x - got) <= ok
+            out.append(((tid, r, j), x, got, [("", tax, (tid, tx[-1], j), None), ("÷", pbt, (tid, pb[0], j), None), ("×", 100, None, "퍼센트(%)로")], why, ok, 10 ** -k + 1e-9))
+        if not good:
+            return
+        for at, a, b, terms, why, ok, mid in out:
+            self.frec(w, at, a, b, terms, "유효세율 = 법인세비용 ÷ 법인세비용차감전순이익", ok, mid, why, unit="%")
+
+    def crosslinks(self):
+        """표 사이를 잇는 칸 (같은 값일 때만) — 주식 수 산정표 합계 ↔ 주당이익 표의 가중평균유통보통주식수, 당기 변동표 기초 ↔ 전기 변동표 기말"""
+        for ws in self.ws:
+            T, w = self.tables[ws["t"]]
+            if ws["r"] is None:
+                continue
+            for t0 in ws["tots"]:
+                v = T.v(t0, ws["r"])
+                if not v:
+                    continue
+                cand = []
+                for ep in self.eps:
+                    E, we = self.tables[ep["t"]]
+                    if we["note"] != w["note"]:
+                        continue
+                    ns = [i for i in ep["N"] if "희석" not in nl(" ".join(E.label(i)))] or ep["N"]
+                    cand += [(ep["t"], i, j) for i in ns for j in E.vcols if E.v(i, j) == v]
+                tags = {self.coltag(self.tables[c[0]][0], c[2]) for c in cand}
+                if len({eff(t) if t else None for t in tags}) > 1:
+                    tg = self.tag(w["cap"])
+                    cand = [c for c in cand if tg is not None and self.coltag(self.tables[c[0]][0], c[2]) is not None
+                            and eff(self.coltag(self.tables[c[0]][0], c[2])) == eff(tg)]
+                if cand and len({(c[0], c[2]) for c in cand}) == len({c[0] for c in cand}):
+                    self.links.append(dict(s="가중평균유통보통주식수 = 산정표 합계", x=[(ws["t"], t0, ws["r"])] + cand))
+        pt = self.pairtags()
+        by = {}
+        for rf in self.rfs:
+            by.setdefault(self.tables[rf["t"]][1]["note"], []).append(rf)
+        for note, lst in by.items():
+            tg = {}
+            for rf in lst:
+                w = self.tables[rf["t"]][1]
+                t = pt.get(rf["t"]) or self.tag(w["cap"])
+                if t is not None:
+                    tg[rf["t"]] = eff(t) if t[1] == "말" else t[0]
+            cur = [rf for rf in lst if tg.get(rf["t"]) == self.fy[0]]
+            old = [rf for rf in lst if tg.get(rf["t"]) == self.fy[0] - 1]
+            for a in cur:
+                for b in old:
+                    if a["o"] != b["o"]:
+                        continue
+                    A, B = self.tables[a["t"]][0], self.tables[b["t"]][0]
+                    if a["o"] == "v":
+                        hb = {"/".join(kn(x) for x in B.hl[j]): j for j in B.vcols}
+                        pairs = [((a["t"], a["b"], j), (b["t"], b["e"], hb.get("/".join(kn(x) for x in A.hl[j])))) for j in A.vcols]
+                    else:
+                        lb = {kn(" ".join(B.label(i))): i for i in B.data}
+                        pairs = [((a["t"], i, a["b"]), (b["t"], lb.get(kn(" ".join(A.label(i)))), b["e"])) for i in A.data]
+                    for ca, cb in pairs:
+                        if None in cb:
+                            continue
+                        va, vb = A.v(ca[1], ca[2]), B.v(cb[1], cb[2])
+                        if va is not None and vb is not None and va and abs(va - vb) < 1e-6:
+                            self.links.append(dict(s="당기 기초 = 전기 기말 (같은 보고서의 두 변동표)", x=[ca, cb]))
 
     def vertical(self, T, w):
         tid = w["t"]
@@ -565,7 +965,7 @@ class Doc:
             else:
                 kind_of.append("")
         mixed = len({curs(lab) for _, lab in rows} - {frozenset()}) >= 2
-        for j in [c for c in T.vcols if not ratecol(" ".join(T.hu[c]))]:
+        for j in [c for c in T.vcols if not ratecol(" ".join(T.hu[c]), T.hl[c][-1] if T.hl[c] else "")]:
             fxcol = mixed and bool(re.search(r"외화", " ".join(T.hl[j]))) and not re.search(r"환산|원화", " ".join(T.hl[j]))
 
             def S(h):
@@ -613,15 +1013,18 @@ class Doc:
                     run = [(T.v(rows[q][0], j), rows[q][1], rows[q][0])] + vals(blk, lambda x: kind_of[x] == "")
                     if len(run) >= 2:
                         cells = [(tid, x[2], j) for x in run]
+                        t2 = [run[0][0]] + [-v for v, _, _ in run[1:]]
+                        t3 = [run[0][0]] + [(-abs(v) if any(DEDUCT.search(nl(x)) for x in lb) else v) for v, lb, _ in run[1:]]
                         hyps.append(H(sum(v for v, _, _ in run), len(run), cells))
-                        hyps.append(H(run[0][0] - sum(v for v, _, _ in run[1:]), len(run), cells))
-                        hyps.append(H(run[0][0] + sum((-abs(v) if any(DEDUCT.search(nl(x)) for x in lb) else v) for v, lb, _ in run[1:]), len(run), cells))
+                        hyps.append(H(sum(t2), len(run), cells, terms=t2))
+                        hyps.append(H(sum(t3), len(run), cells, terms=t3))
                 if last_s is not None and T.v(rows[last_s][0], j) is not None and not cur:
                     tail = [(T.v(rows[x][0], j), rows[x][1], rows[x][0]) for x in blk if x > last_s and kind_of[x] == "" and T.v(rows[x][0], j) is not None]
                     if tail:
                         s0 = T.v(rows[last_s][0], j)
                         cells = [(tid, rows[last_s][0], j)] + [(tid, x[2], j) for x in tail]
-                        hyps += [H(s0 + sum(v for v, _, _ in tail), len(tail) + 1, cells), H(s0 - sum(v for v, _, _ in tail), len(tail) + 1, cells)]
+                        t2 = [s0] + [-v for v, _, _ in tail]
+                        hyps += [H(s0 + sum(v for v, _, _ in tail), len(tail) + 1, cells), H(sum(t2), len(tail) + 1, cells, terms=t2)]
                 tl = nl(" ".join(lab))
                 if ("채권" in tl) != ("채무" in tl):
                     lo = max([x for x in range(p) if kind_of[x] == "T"], default=-1)
@@ -637,21 +1040,21 @@ class Doc:
                     hyps.append(S(h1))
                 if len(h1) >= 2:
                     two = [(tid, h1[-2][2], j), (tid, h1[-1][2], j)]
-                    hyps.append(H(h1[-2][0] - h1[-1][0], 2, two))
-                    hyps.append(H(h1[-2][0] - abs(h1[-1][0]), 2, two))
-                    hyps.append(H(sum((-abs(v) if any(re.search(r"비용|손실|차손", nl(x)) for x in lb) else v) for v, lb, _ in h1), len(h1),
-                                  [(tid, i2, j) for _, _, i2 in h1]))
+                    hyps.append(H(h1[-2][0] - h1[-1][0], 2, two, terms=[h1[-2][0], -h1[-1][0]]))
+                    hyps.append(H(h1[-2][0] - abs(h1[-1][0]), 2, two, terms=[h1[-2][0], -abs(h1[-1][0])]))
+                    t2 = [(-abs(v) if any(re.search(r"비용|손실|차손", nl(x)) for x in lb) else v) for v, lb, _ in h1]
+                    hyps.append(H(sum(t2), len(h1), [(tid, i2, j) for _, _, i2 in h1], terms=t2))
                     num = [x for x in h1 if x[1] and (re.match(r"^\s*\d{1,2}\s*\.", x[1][0]) or SECNUM.match(x[1][0]))]
                     if len(num) >= 2:
                         hyps.append(S(num))
                     hc = collapse(h1)
                     if hc is not None:
-                        hyps.append(H(sum(v for v, _ in hc), len(hc), [(tid, i2, j) for _, i2 in hc]))
+                        hyps.append(H(sum(v for v, _ in hc), len(hc), [(tid, i2, j) for _, i2 in hc], terms=[v for v, _ in hc]))
                 for h in (h1, h2, h3, h5, hg, h1b, h3b, h1c, h1d, hs):
                     if len(h) >= 2:
                         hyps.append(S(h))
                         d = [(-abs(v) if (v > 0 and any(DEDUCT.search(nl(x)) for x in lb)) else v) for v, lb, _ in h]
-                        hyps.append(H(sum(d), len(h), [(tid, i2, j) for _, _, i2 in h]))
+                        hyps.append(H(sum(d), len(h), [(tid, i2, j) for _, _, i2 in h], terms=d))
                 me = nl(" ".join(lab))
                 qt = p - 1
                 while qt >= 0 and kind_of[qt] != "T" and not (kind_of[qt] == "S" and nl(" ".join(rows[qt][1])) == me):
@@ -661,7 +1064,7 @@ class Doc:
                 ss = [x for x in wide if kind_of[pos[x[2]]] == "S"]
                 if len(ss) == 2:
                     two = [(tid, x[2], j) for x in ss]
-                    hyps += [H(ss[0][0] + ss[1][0], 2, two), H(ss[0][0] - ss[1][0], 2, two)]
+                    hyps += [H(ss[0][0] + ss[1][0], 2, two), H(ss[0][0] - ss[1][0], 2, two, terms=[ss[0][0], -ss[1][0]])]
                 if grp:
                     hd = max([x for x in range(p) if all(T.v(rows[x][0], jj) is None for jj in T.vcols) and rows[x][1] and nl(rows[x][1][0]) == grp], default=None)
                     if hd is not None:
@@ -671,19 +1074,19 @@ class Doc:
                             hyps.append(S(hb1))
                         hc = collapse(hb, False) if len(hb) >= 2 else None
                         if hc:
-                            hyps.append(H(sum(v for v, _ in hc), len(hc), [(tid, i2, j) for _, i2 in hc]))
+                            hyps.append(H(sum(v for v, _ in hc), len(hc), [(tid, i2, j) for _, i2 in hc], terms=[v for v, _ in hc]))
                 for hh, loose in ((wide, False), (wide, True), (h1, True)):
                     hc = collapse(hh, loose) if len(hh) >= 2 else None
                     if hc is not None and len(hc) >= 2:
-                        hyps.append(H(sum(v for v, _ in hc), len(hc), [(tid, i2, j) for _, i2 in hc]))
+                        hyps.append(H(sum(v for v, _ in hc), len(hc), [(tid, i2, j) for _, i2 in hc], terms=[v for v, _ in hc]))
                         if len(hc) == 2:
-                            hyps.append(H(hc[0][0] - hc[1][0], 2, [(tid, i2, j) for _, i2 in hc]))
+                            hyps.append(H(hc[0][0] - hc[1][0], 2, [(tid, i2, j) for _, i2 in hc], terms=[hc[0][0], -hc[1][0]]))
                 if len(hs) == 1:
                     hyps.append(S(hs))
                 for hh in (h1, wide):
                     hc = collapse(hh, False, True) if len(hh) >= 2 else None
                     if hc is not None and len(hc) >= 2:
-                        hyps.append(H(sum(v for v, _ in hc), len(hc), [(tid, i2, j) for _, i2 in hc]))
+                        hyps.append(H(sum(v for v, _ in hc), len(hc), [(tid, i2, j) for _, i2 in hc], terms=[v for v, _ in hc]))
                 sg, acc, flip = 1, [], set()
                 for x in blk:
                     i2 = rows[x][0]
@@ -698,13 +1101,14 @@ class Doc:
                     elif kind_of[x] == "" and T.v(i2, j) is not None:
                         acc.append((sg * T.v(i2, j), (tid, i2, j)))
                 if flip == {1, -1} and acc:
-                    hyps.append(H(sum(v for v, _ in acc), len(acc), [c for _, c in acc]))
+                    hyps.append(H(sum(v for v, _ in acc), len(acc), [c for _, c in acc], terms=[v for v, _ in acc]))
                 if "순자산" in me:
                     an = [x for x in blk if T.v(rows[x][0], j) is not None and "자산" in nl(" ".join(rows[x][1])) and "순자산" not in nl(" ".join(rows[x][1]))]
                     ln = [x for x in blk if T.v(rows[x][0], j) is not None and "부채" in nl(" ".join(rows[x][1]))]
                     for a2 in an[:6]:
                         for b2 in [y for y in ln if y > a2][:6]:
-                            hyps.append(H(T.v(rows[a2][0], j) - T.v(rows[b2][0], j), 2, [(tid, rows[a2][0], j), (tid, rows[b2][0], j)]))
+                            hyps.append(H(T.v(rows[a2][0], j) - T.v(rows[b2][0], j), 2, [(tid, rows[a2][0], j), (tid, rows[b2][0], j)],
+                                          terms=[T.v(rows[a2][0], j), -T.v(rows[b2][0], j)]))
                 if len(lab) >= 2:
                     key = nl(lab[-1])
                     hk = vals([x for x in range(qt + 1, p) if kind_of[x] == "" and len(rows[x][1]) >= 2 and nl(rows[x][1][-1]) == key], lambda x: True)
@@ -722,7 +1126,8 @@ class Doc:
         bottom = [nl(h[-1]) if h else "" for h in T.hl]
         tot = [j for j in T.vcols if bottom[j] in TOTAL or bottom[j].endswith("합계") or bottom[j].endswith("총계")]
         sub = {j for j in T.vcols if bottom[j].endswith("소계") or ctrlname(bottom[j])}
-        skip = {j for j in T.vcols if re.search(r"율|%|만기|일자|기간|단가|주가|이자|주식\s*수|주식의\s*수|수량|\(단위\s*:\s*주\)", "".join(T.hu[j]))}
+        skip = {j for j in T.vcols if re.search(r"율|%|만기|일자|기간|단가|주가|이자|주식\s*수|주식의\s*수|수량|\(단위\s*:\s*주\)", "".join(T.hu[j]))
+                or noadd(T.hl[j][-1] if T.hl[j] else "")}
 
         def istot(x):
             return x in TOTAL or x.endswith(("합계", "소계", "총계")) or ctrlname(x)
@@ -828,7 +1233,8 @@ class Doc:
                 if len(rom) > len(vs):
                     hyps.append(H(sum(pv(rows[k], g) for k in rom), len(rom), [pc(rows[k], g) for k in rom]))
             if sign_free and len(vs) == 2:
-                hyps += [H(vs[0] - vs[1], 2, cells), H(abs(vs[0]) - abs(vs[1]), 2, cells), H(vs[0] + abs(vs[1]), 2, cells)]
+                hyps += [H(vs[0] - vs[1], 2, cells, terms=[vs[0], -vs[1]]), H(abs(vs[0]) - abs(vs[1]), 2, cells, terms=[abs(vs[0]), -abs(vs[1])]),
+                         H(vs[0] + abs(vs[1]), 2, cells, terms=[vs[0], abs(vs[1])])]
             self.rec(kind, rows[kt][3], rows[kt][1], PNAME[g], wv, hyps, len(vs), pc(rows[kt], g))
 
     def statements(self):
@@ -977,9 +1383,10 @@ class Doc:
                     return
                 A, B = v(a), v(b)
                 cells = [c(a), c(b)]
-                hy = [H(A - B, 2, cells), H(A + B, 2, cells), H(abs(A) - abs(B), 2, cells), H(A - abs(B), 2, cells)]
+                hy = [H(A - B, 2, cells, terms=[A, -B]), H(A + B, 2, cells), H(abs(A) - abs(B), 2, cells, terms=[abs(A), -abs(B)]),
+                      H(A - abs(B), 2, cells, terms=[A, -abs(B)])]
                 if "손실" in rows[tk][0] or "손실" in rows[a][0]:
-                    hy += [H(abs(v(tk)), 2, cells) for h in list(hy) if abs(abs(h[0]) - abs(v(tk))) < 0.5]
+                    hy += [H(abs(v(tk)), 2, cells, "손실 줄 — 부호 표시만 다름", h[4] if h[4] is not None else [A, B]) for h in list(hy) if abs(abs(h[0]) - abs(v(tk))) < 0.5]
                 self.rec("IS", rows[tk][3], rows[tk][1], PNAME[g], v(tk), hy, 2, c(tk))
             if rev is not None and cogs is not None and gp is not None and rev < cogs < gp:
                 chk(gp, rev, cogs)
@@ -992,9 +1399,10 @@ class Doc:
             if ni is not None and oci is not None and tci is not None and ni < oci < tci and v(oci) is not None:
                 if v(tci) is not None and v(ni) is not None:
                     cells = [c(ni), c(oci)]
-                    hy = [H(v(ni) + v(oci), 2, cells), H(v(ni) - v(oci), 2, cells)]
+                    hy = [H(v(ni) + v(oci), 2, cells), H(v(ni) - v(oci), 2, cells, terms=[v(ni), -v(oci)])]
                     if "손실" in rows[tci][0] or "손실" in rows[ni][0]:
-                        hy += [H(abs(v(tci)), 2, cells) for h in list(hy) if abs(abs(h[0]) - abs(v(tci))) < 0.5]
+                        hy += [H(abs(v(tci)), 2, cells, "손실 줄 — 부호 표시만 다름", h[4] if h[4] is not None else [v(ni), v(oci)])
+                               for h in list(hy) if abs(abs(h[0]) - abs(v(tci))) < 0.5]
                     self.rec("IS", rows[tci][3], rows[tci][1], PNAME[g], v(tci), hy, 2, c(tci))
 
     def cf_checks(self, rows, bs):
@@ -1041,8 +1449,8 @@ class Doc:
                 self.rec("CF", rows[end][3], rows[end][1], PNAME[g], v(end), hyps, 2, c(end))
             if end is not None and v(end) is not None and cash is not None and g < len(cash) and cash[g][0] is not None:
                 f = UF.get(rows[end][3]["unit"], 0)
-                hy = [H(cash[g][0], 1, [cash[g][3]])] + [H(cash[g][0] + gv / f, 1, [cash[g][3]], "재무상태표 현금이 정부보조금을 뺀 금액")
-                                                          for gv in (self.grants if f else [])]
+                hy = [H(cash[g][0], 1, [cash[g][3]])] + [H(cash[g][0] + gv / f, 1, [cash[g][3]], "재무상태표 현금이 정부보조금을 뺀 금액",
+                                                            [cash[g][0], (gv / f, "정부보조금")]) for gv in (self.grants if f else [])]
                 self.rec("CF-BS", rows[end][3], rows[end][1] + " ↔ 재무상태표 현금및현금성자산", PNAME[g], v(end), hy, 1, c(end))
 
     def sce_checks(self, bs):
@@ -1112,6 +1520,14 @@ class Doc:
                 out[wa["t"]], out[wb["t"]] = (y, ""), (y - 1, "")
             elif agree(B, lb, A, la, jb, je):
                 out[wa["t"]], out[wb["t"]] = (y - 1, ""), (y, "")
+        for (A, wa), (B, wb) in zip(data, data[1:]):
+            if wa["note"] != wb["note"] or A.hl != B.hl or wa["t"] in out:
+                continue
+            if self.tag(wa["cap"]) is not None or not re.search(r"당\s*기", wa["cap"] or ""):
+                continue
+            tb = self.tag(wb["cap"])
+            if tb is not None and tb[0] == self.fy[0] - 1 and self.periodonly(wb["cap"]):
+                out[wa["t"]] = (self.fy[0], tb[1])
         return out
 
     def cellkeys(self, want):
@@ -1331,30 +1747,66 @@ def lookup(ix, v, u, ok):
     return None
 
 
+FIXED = (
+    ("IS", r"주당(?!기)", r"주당"),
+    ("IS", r"^법인세(?:비용|수익|등)", r"법인세"),
+    ("BS", r"^유형자산$", r"유형자산"),
+    ("BS", r"^무형자산$|^영업권및무형자산$|^무형자산및영업권$", r"무형자산"),
+    ("BS", r"^투자부동산$", r"투자부동산"),
+    ("BS", r"^사용권자산$", r"사용권자산|리스"),
+    ("BS", r"^(?:유동|비유동)?리스부채$", r"리스"),
+    ("BS", r"^(?:유동|비유동)?(?:충당부채|장기충당부채|단기충당부채)$", r"충당부채"),
+    ("BS", r"^재고자산$", r"재고자산"),
+    ("BS", r"^(?:유동|비유동)?(?:매출채권|매출채권및기타채권|매출채권및기타수취채권)$", r"매출채권"),
+    ("BS", r"^(?:유동|비유동)?(?:단기차입금|장기차입금|차입금)$", r"차입금"),
+    ("BS", r"^(?:유동|비유동)?전환사채$", r"사채"),
+    ("BS", r"^현금및현금성자산$", r"현금"),
+    ("IS", r"^매출원가$", r"비용의성격|성격별|매출원가"),
+    ("IS", r"^판매비와관리비$|^판매비및관리비$", r"판매비|비용의성격|성격별"),
+)
+
+
 def notecheck(doc):
-    """재무제표 '주석' 칸 번호 → 그 주석 표에 같은 금액이 있는가 → 기록들"""
+    """재무제표 '주석' 칸 번호 → 그 주석 표에 같은 금액이 있는가 → 기록들.
+    번호가 없는 줄은 FIXED의 제목으로 찾은 주석에서 같은 금액을 찾았을 때만 '일치'로 적는다 (어느 주석인지 단정할 수 없어 못 찾음은 적지 않음)."""
     out = []
     nos = {doc.note_no(w) for _, w in doc.tables if w["sec"] == "주석"} - {None}
     if not nos:
         return out
+    titles = {}
+    for _, w in doc.tables:
+        no = doc.note_no(w)
+        if w["sec"] == "주석" and no is not None and no not in titles:
+            titles[no] = kn(w["note"].split(".", 1)[-1])
     ix = cindex(doc.notecells())
     for sec in ("BS", "IS", "CF"):
         for T, w in doc.st[sec]:
             jn = T.notecol()
-            if jn is None:
-                continue
             groups = doc.period_groups(T)
             for i in T.data:
-                txt, orig = T.G[i][jn]
+                txt, orig = T.G[i][jn] if jn is not None else ("", False)
                 rf = refs(txt) if orig else []
+                fixed = None
                 if not rf:
-                    continue
+                    name = nl(" ".join(T.label(i)))
+                    rx = next((t for s, r, t in FIXED if s == sec and re.search(r, name)), None)
+                    fixed = [no for no, t in titles.items() if rx and re.search(rx, t)]
+                    if not fixed:
+                        continue
                 for g, cols in enumerate(groups[:2]):
                     got = [(T.v(i, j), j) for j in cols if T.v(i, j)]
                     if not got:
                         continue
                     v, j = got[-1]
-                    unit = "원" if re.search(r"주당", " ".join(T.label(i))) else w["unit"]
+                    unit = "원" if re.search(r"주당(?!기)", " ".join(T.label(i))) else w["unit"]
+                    if fixed:
+                        hit = lookup(ix, v, unit, lambda no: no in fixed)
+                        if hit:
+                            f = hit[1]
+                            out.append(dict(cat="notes", res="일치", w=w, row=" ".join(T.label(i)), col=PNAME[g], a=v, b=f[0], diff=None, tol=None,
+                                            why=f"재무제표에 주석 번호가 없어 제목으로 찾은 주석 {f[3]}({titles.get(f[3], '')})에 같은 금액", unit=unit, ub=f[1],
+                                            note="", fw=doc.tables[f[2][0]][1], refs=[("cur", (w["t"], i, j), []), ("cur", f[2], [])]))
+                        continue
                     hit = lookup(ix, v, unit, lambda no: no in rf)
                     why, found = "", None
                     if hit:
@@ -1376,6 +1828,192 @@ def notecheck(doc):
                                     fw=(doc.tables[found[2][0]][1] if found else None),
                                     refs=[("cur", (w["t"], i, j), [])] + ([("cur", found[2], [])] if found else [])))
     return out
+
+
+def lookall(ix, v, u, cap=8):
+    """금액 v(단위 u)와 같은 주석 칸 모두 (lookup과 같은 견줌) — cap개를 넘으면 흔한 숫자로 보고 []"""
+    v, out, seen = abs(v), [], set()
+    f = UF.get(u)
+
+    def put(c):
+        if c[2] not in seen:
+            seen.add(c[2])
+            out.append(c)
+    for c in ix["raw"].get((v, u), []):
+        put(c)
+    if f:
+        A = v * f
+        for c in ix[1].get(round(A), []):
+            if abs(abs(c[0]) * UF[c[1]] - A) < 0.5:
+                put(c)
+        for g in (1000, 1000000):
+            k = round(A / g)
+            for kk in (k - 1, k, k + 1):
+                for c in ix[g].get(kk, []):
+                    fc = UF[c[1]]
+                    if fc != f and abs(abs(c[0]) * fc - A) < max(fc, f):
+                        put(c)
+    return out if len(out) <= cap else []
+
+
+def discont(d):
+    """'중단영업' 제목 주석의 자료 표들 → (주석 제목, [(T, w)]) 또는 None"""
+    tabs = [(T, w) for T, w in d.tables if w["sec"] == "주석" and w["data"] and "중단영업" in (w["note"] or "")]
+    return (tabs[0][1]["note"], tabs) if tabs else None
+
+
+def disc_cells(d, tabs, row):
+    """중단영업 주석의 전기 표에서 손익계산서 줄과 이름이 같은 줄 → (칸들, 합, 단위) 또는 None. 합계 열이 있으면 그 열만"""
+    key = kn(row)
+    for T, w in tabs:
+        tg = d.tag(w["cap"])
+        if tg is None or eff(tg) != d.fy[0] - 1:
+            continue
+        for i in T.data:
+            if kn(" ".join(T.label(i))) != key:
+                continue
+            tot = [j for j in T.vcols if totword(nl(T.hl[j][-1] if T.hl[j] else ""))]
+            cols = tot[-1:] or [j for j in T.vcols if not ratecol(" ".join(T.hu[j]))]
+            cells = [(w["t"], i, j) for j in cols if T.v(i, j) is not None]
+            if cells:
+                return cells, sum(T.v(c[1], c[2]) for c in cells), w["unit"]
+    return None
+
+
+SAYK = {"V": "합계 = 항목의 합", "H": "합계 열 = 칸들의 합", "BS": "재무상태표 구분 합계", "IS": "손익계산서 셈", "CF": "현금흐름표 셈",
+        "CF-BS": "현금흐름표 기말 현금 = 재무상태표 현금및현금성자산", "SCE-BS": "재무상태표 자본총계 = 자본변동표 기말 총계"}
+
+
+def calc_of(r, role="cur"):
+    """기록 → 계산 과정 {t: [[연산, 값, 칸 (문서, 표, 행, 열) | None, 이름 | '']], g: 계산한 값, w: 적힌 값, d: 차이, tol, u: 단위, s: 식, n: 덧붙임}.
+    칸 이름은 화면이 표에서 읽는다 — 이름은 칸이 없는 상수(기간일수·%)와 전기대사의 두 쪽에만 적는다."""
+    cat = r["cat"]
+    if cat == "foot":
+        out = []
+        for k, (op, v, c, lb) in enumerate(r.get("terms") or []):
+            if k == 0:
+                o, vv = "", v
+            elif op in ("+", ""):
+                o, vv = ("−", abs(v)) if v < 0 else ("+", v)
+            else:
+                o, vv = op, v
+            out.append([o, vv, [role] + list(c) if c else None, lb or ""])
+        return {"t": out, "g": r["b"], "w": r["a"], "d": r["diff"], "tol": r["tol"], "u": r["w"]["unit"] if r.get("unit") is None else r["unit"],
+                "s": r.get("say") or SAYK.get(r.get("kind"), "합계 = 항목의 합"), "n": r["why"] if r["why"] and r["why"] != r.get("say") else ""}
+    if cat == "prior":
+        cur, prev = r["refs"][0][1], r["refs"][1][1]
+        u, ub = r["unit"], r["ub"]
+        if u != ub and u in UF and ub in UF:
+            t = [["", r["a"] * UF[u], f"올해 보고서의 전기 ({u} → 원)", ["cur"] + list(cur)], ["−", r["b"] * UF[ub], f"작년 보고서의 당기 ({ub} → 원)", ["prev"] + list(prev)]]
+            U = "원"
+        else:
+            t = [["", r["a"], "올해 보고서의 전기", ["cur"] + list(cur)], ["−", r["b"], "작년 보고서의 당기", ["prev"] + list(prev)]]
+            U = u
+        return {"t": [[o, v, c, lb] for o, v, lb, c in t], "g": t[0][1] - t[1][1], "w": None, "d": r["diff"], "tol": r["tol"], "u": U,
+                "s": "올해 보고서의 전기 − 작년 보고서의 당기", "n": r["why"]}
+    if cat == "notes":
+        t = [["", r["a"], ["cur"] + list(r["refs"][0][1]), f"재무제표 ({r['unit']})"]]
+        if r["b"] is not None:
+            t.append(["=", r["b"], ["cur"] + list(r["refs"][1][1]), f"주석 표 ({r['ub']})"])
+        return {"t": t, "g": None, "w": None, "d": None, "tol": None, "u": r["unit"], "s": "같은 금액이 주석 표에 있는가 (부호는 보지 않음)", "n": r["why"]}
+    return None
+
+
+def relations(docs, recs, dc=None):
+    """기록과 칸을 잇는 근거 목록 → (목록, 중단영업 주석을 이은 전기대사 수).
+    한 근거: {c: 검사, r: 결과, k: 기록 열쇠, s: 무엇, x: [[문서, 표, 행, 열, 구실]], f: 계산 과정 {t: [[연산, 값, x 번호, 이름?]], g, w, d, tol, u, n}}.
+    구실: a = 맞춰 본 칸, h = 더한 칸·계산에 쓴 칸, p = 짝지은 칸, t = 표만 (행·열 −1). 작년 보고서·견줄 판 안의 검산과 표 사이 같은 값도 길잡이로 싣는다 (기록 열쇠 없음)."""
+    rel, pairs = [], set()
+
+    def pack(c, r, k, s, x, f=None):
+        if f:
+            t = []
+            for op, v, cell, lb in f["t"]:
+                xi = -1
+                if cell:
+                    xi = next((n for n, y in enumerate(x) if y[:4] == cell), -1)
+                    if xi < 0:
+                        x.append(cell + ["h"])
+                        xi = len(x) - 1
+                t.append([op, v, xi] + ([lb] if lb else []))
+            f = {a: b for a, b in dict(f, t=t).items() if b is not None and b != ""}
+            if f.get("s") == s:
+                f.pop("s")
+        e = {"c": c, "r": r, "s": s, "x": x}
+        if k:
+            e["k"] = k
+        if f:
+            e["f"] = f
+        rel.append(e)
+        return len(rel) - 1
+
+    def x_of(r):
+        x = []
+        for n, (role, at, hot) in enumerate(r["refs"]):
+            if at:
+                x.append([role, at[0], at[1], at[2], "a" if n == 0 else "p"])
+            x += [[role, c[0], c[1], c[2], "h"] for c in hot if c]
+        return x
+    SAY = {"prior": "올해 보고서의 전기 = 작년 보고서의 당기", "notes": "재무제표 금액 = 주석 표 금액", "ver": "두 판의 같은 칸"}
+    for r in recs:
+        x = x_of(r)
+        if not x:
+            continue
+        s = r.get("say") or SAYK.get(r.get("kind"), "") if r["cat"] == "foot" else SAY.get(r["cat"], "")
+        r["ri"] = pack(r["cat"], r["res"], r["key"], s, x, calc_of(r))
+        if r["cat"] == "notes" and len(r["refs"]) > 1:
+            pairs.add((r["refs"][0][1], r["refs"][1][1]))
+    for role in ("prev", "other"):
+        d = docs.get(role)
+        if d is None:
+            continue
+        for c in d.checks:
+            if not c["at"]:
+                continue
+            x = [[role, c["at"][0], c["at"][1], c["at"][2], "a"]] + [[role, y[0], y[1], y[2], "h"] for y in c["cells"] if y]
+            pack("foot", c["res"], "", c.get("say") or SAYK.get(c["kind"], ""), x, calc_of(dict(c, cat="foot"), role))
+    for role, d in docs.items():
+        if d is None:
+            continue
+        for L in d.links:
+            pack("link", "같은 값", "", L["s"], [[role, c[0], c[1], c[2], "a" if n == 0 else "p"] for n, c in enumerate(L["x"])])
+    d = docs["cur"]
+    ix = cindex(d.notecells())
+    for sec in ("BS", "IS", "CF"):
+        for T, w in d.st[sec]:
+            if w["unit"] not in UF:
+                continue
+            for i in T.data:
+                for j in T.vcols:
+                    v = T.v(i, j)
+                    if not v or abs(v) * UF[w["unit"]] < 1e6:
+                        continue
+                    me = (w["t"], i, j)
+                    hits = [c for c in lookall(ix, v, w["unit"]) if (me, c[2]) not in pairs]
+                    if hits:
+                        pack("link", "같은 금액", "", "재무제표 금액과 같은 금액이 있는 주석 칸 (번호·제목과 상관없이 금액으로 찾음)",
+                             [["cur", w["t"], i, j, "a"]] + [["cur", c[2][0], c[2][1], c[2][2], "p"] for c in hits])
+    n = 0
+    if dc:
+        for r in recs:
+            if r["cat"] != "prior" or r["res"] != "불일치" or r["w"].get("sec") != "IS":
+                continue
+            got = disc_cells(d, dc[1], r["row"])
+            x = [["cur"] + list(r["refs"][0][1]) + ["a"], ["prev"] + list(r["refs"][1][1]) + ["p"]]
+            f = None
+            if got:
+                cells, sm, u = got
+                dw = abs(r["diff"]) * (1 if r["unit"] != r["ub"] else UF.get(r["unit"], 1))
+                sw = abs(sm) * UF.get(u, 1)
+                f = {"t": [["+" if k else "", d.cv(c), ["cur"] + list(c), ""] for k, c in enumerate(cells)], "g": sm, "u": u,
+                     "s": f"중단영업 주석 전기 표의 '{r['row'][:20]}' 합",
+                     "n": ("전기대사 차이와 같은 금액" if abs(dw - sw) < max(UF.get(u, 1), UF.get(r["unit"], 1)) else
+                           f"전기대사 차이 {abs(r['diff']):,.0f}{'원' if r['unit'] != r['ub'] else r['unit']}과 다름 — 차이의 일부만 설명하거나 다른 까닭이 있을 수 있음")}
+            else:
+                x.append(["cur", dc[1][0][1]["t"], -1, -1, "t"])
+            r.setdefault("rx", []).append(pack("re", "주석", "", f"올해 보고서의 중단영업 주석 ({dc[0][:30]}) — 중단영업으로 나눈 사업의 전기 손익", x, f))
+            n += 1
+    return rel, n
 
 
 def vsig(T, w):
@@ -1462,7 +2100,8 @@ def foot_records(d):
         for x in c["cells"]:
             rf.setdefault(x[0], ["cur", None, []])[2].append(x)
         out.append(dict(cat="foot", res=c["res"], w=c["w"], row=c["row"], col=c["col"], a=c["a"], b=c["b"], diff=c["diff"], tol=c["tol"],
-                        why=c["why"], unit=c["w"]["unit"], n=c["n"], kind=c["kind"], refs=[tuple(v) for v in rf.values()]))
+                        why=c["why"], unit=(c["w"]["unit"] if c.get("unit") is None else c["unit"]), n=c["n"], kind=c["kind"], refs=[tuple(v) for v in rf.values()],
+                        at=c["at"], terms=c.get("terms") or [], say=c.get("say", "")))
     return out
 
 
@@ -1523,6 +2162,11 @@ def assemble(pairs, head):
         for k, r in enumerate(recs):
             r["key"] = f"{gi}.{k}"
             r["g"] = gi
+        dc = discont(cur) if prev is not None else None
+        rel, n = relations(docs, recs, dc)
+        if n:
+            say.append(f"올해 보고서에 중단영업 주석({dc[0][:30]})이 있습니다 — 중단영업으로 분류한 사업의 손익은 비교 표시하는 전기 손익계산서에서도 "
+                       f"따로 떼어 다시 적습니다(K-IFRS 1105 문단 34). 손익계산서 전기대사 불일치 {n}곳에 그 주석 표를 이어 두었습니다.")
         count = {c: {} for c, _ in CATS}
         for r in recs:
             count[r["cat"]][r["res"]] = count[r["cat"]].get(r["res"], 0) + 1
@@ -1530,16 +2174,27 @@ def assemble(pairs, head):
             count["prior"].update({k: v for k, v in pst.items() if v})
         shown = sorted([r for r in recs if r["res"] != "일치"], key=lambda r: (RANK.get(r["res"], 8), [c for c, _ in CATS].index(r["cat"])))
         items, grids = [], {}
+
+        def grid(role, t):
+            gk = f"{role}:{t}"
+            if gk not in grids:
+                T, w = docs[role].tables[t]
+                grids[gk] = dict(T.view(), title=docs[role].place(w), cap=w["cap"], unit=w["unit"], k=w["k"], lc=min(T.vcols) if T.vcols else 1)
+        for role, d in docs.items():
+            if d is not None:
+                for T, w in d.tables:
+                    if w["data"]:
+                        grid(role, w["t"])
+        for e in rel:
+            for x in e["x"]:
+                grid(x[0], x[1])
         for r in shown[:SHOW]:
             it = item(r, docs)
             for x in it["refs"]:
-                gk = f"{x['doc']}:{x['t']}"
-                if gk not in grids:
-                    T, w = docs[x["doc"]].tables[x["t"]]
-                    grids[gk] = dict(T.view(), title=docs[x["doc"]].place(w), cap=w["cap"], unit=w["unit"], k=w["k"])
+                grid(x["doc"], x["t"])
             items.append(it)
         info = [docinfo(d, role, *(p.get("src", {}).get(role) or ("", ""))) for role, d in docs.items() if d is not None]
-        groups.append(dict(kind=p["kind"], docs=info, count=count, items=items, grids=grids, more=max(0, len(shown) - SHOW), say=say,
+        groups.append(dict(kind=p["kind"], docs=info, count=count, items=items, grids=grids, rel=rel, more=max(0, len(shown) - SHOW), say=say,
                            has={"prior": prev is not None, "other": other is not None}))
         full.append(dict(kind=p["kind"], docs=info, count=count, say=say, recs=[flat(r, docs) for r in recs]))
     out = dict(head, id=rid, made=dt.datetime.now().strftime("%Y-%m-%d %H:%M"), groups=groups)
@@ -1567,6 +2222,7 @@ def item(r, docs):
                 rf.append({"doc": role, "t": c[0], "at": None, "hot": [[y[1], y[2]] for y in hot if y and y[0] == c[0]]})
     w = r["w"] or {}
     return dict(key=r["key"], cat=r["cat"], res=r["res"], place=place_of(docs, "cur", w), cap=w.get("cap", ""), row=r["row"], col=r["col"],
+                ri=r.get("ri"), rx=r.get("rx", []), kind=r.get("kind", ""),
                 a=r["a"], b=r["b"], diff=r["diff"], tol=r["tol"], why=r["why"], unit=r.get("unit"), ub=r.get("ub"),
                 note=r.get("note"), refs=rf, other=(place_of(docs, "prev", r.get("pw")) if r["cat"] == "prior" else
                                                     place_of(docs, "cur", r.get("fw")) if r["cat"] == "notes" else ""))
@@ -1921,6 +2577,14 @@ def criteria():
                                             "차감 항목(대손충당금·감가상각누계액·현재가치할인차금 등) 빼기, 순자산 표의 자산 − 부채, 매출원가 표의 기말재고·타계정대체 빼기, "
                                             "열 머리글 묶음(예: 지배기업 소유주지분 소계 + 비지배지분), 통화별 줄은 같은 통화끼리.",
              "ok": "묶음 하나라도 합이 같음", "mid": "가장 가까운 묶음과의 차이가 단수차이 기준 안", "bad": "어느 묶음과도 기준을 넘게 다름"},
+            {"name": "합계검증 — 표 안 계산식", "what": "주석 표의 꼴을 읽어 셈을 맞춰 봅니다 — 변동표: 기말 = 기초 + 증감(가로·세로 — 적힌 부호대로, 처분·상각처럼 줄이는 이름은 빼기, 평가손익 열은 빼기(부채 변동표) 가운데 맞는 꼴), "
+                                            "장부금액 = 취득원가(총액·액면금액) − 누계액·충당금·정부보조금·할인차금·기대신용손실, "
+                                            "주식 수 산정표: 적수 = 주식수 × 일수, 유통보통주식수 = 주식수 × 일수 ÷ 기간일수, 가중평균유통보통주식수 = 적수 합계 ÷ 기간일수(K-IFRS 1033 문단 19·20), "
+                                            "주당이익 = 보통주 이익 ÷ 가중평균유통보통주식수(K-IFRS 1033 문단 10), 유효세율 = 법인세비용 ÷ 법인세비용차감전순이익(K-IFRS 1012 문단 86). "
+                                            "셈이 꼭 맞는 줄(열)이 하나라도 있는 표에만 씁니다 — 맞는 곳이 하나도 없으면 다른 꼴의 표로 보고 건너뜁니다. "
+                                            "일수·가중치·주당 금액·행사가격·내용연수 열은 세로로 더하지 않습니다.",
+             "ok": "같음 — 나눗셈은 반올림해 적힌 값과 1 미만, 주당이익은 1원 미만, 유효세율은 적힌 소수 자리의 반 단위 안",
+             "mid": "변동표·장부금액은 단수차이 기준 안, 나눗셈은 2 미만, 주당이익은 2원 미만, 유효세율은 적힌 자리 한 단위 안", "bad": "기준을 넘게 다름"},
             {"name": "합계검증 — 재무제표 사이", "what": "재무상태표: 자산총계 = 유동 + 비유동(로마 숫자 구분이 셋 이상이면 그 합), 부채총계 = 유동 + 비유동, 부채와자본총계 = 부채 + 자본, 자산총계 = 부채와자본총계, 자본총계 = 지배기업 소유주지분 + 비지배지분, 구분 합계. "
                                                 "손익계산서: 매출총이익 = 매출 − 매출원가, 영업이익 = 매출총이익 − 판관비(사이에 한 줄일 때), 당기순이익 = 법인세차감전 − 법인세비용, 총포괄이익 = 당기순이익 + 기타포괄손익. "
                                                 "현금흐름표: 순증감 = 영업 + 투자 + 재무(+환율변동), 기말 = 기초 + 순증감, 기말 현금 = 재무상태표 현금및현금성자산. 자본변동표 기말 총계 = 재무상태표 자본총계.",
@@ -1928,11 +2592,14 @@ def criteria():
             {"name": "전기대사", "what": "올해 보고서의 전기 숫자 ↔ 작년 보고서의 당기 숫자. 재무상태표·손익계산서·현금흐름표는 행 이름(같은 이름은 나온 순서)으로, "
                                      "주석은 주석 제목(번호는 뺌)·표 설명·행 이름·열 이름이 같은 칸끼리 짝짓습니다. 표 설명이 해마다 다르면 행 이름이 6할 넘게 같은 표끼리만 짝짓습니다. "
                                      "칸의 기간은 열 머리의 당기·전기·제N기·날짜, 기간만 적힌 행('전기말'), 표 위 기간 줄, 표 설명 순으로 읽습니다. "
-                                     "'당기와 전기 중 …' 설명 아래 머리글이 같은 표 둘은 한 표의 기초가 다른 표의 기말과 같을 때만 기초 쪽을 당기로 봅니다.",
+                                     "'당기와 전기 중 …' 설명 아래 머리글이 같은 표 둘은 한 표의 기초가 다른 표의 기말과 같을 때만 기초 쪽을 당기로 봅니다. "
+                                     "설명 바로 아래 표 다음에 '전기'만 적힌 같은 머리글의 표가 오면(DART 공시 양식) 설명 아래 표를 당기로 봅니다.",
              "ok": "같음 (단위가 다르면 큰 단위로 견줘 반올림·끝자리 버림 차이까지, 부호 표시만 다르면 일치로 적고 설명에 남김)", "mid": "단수차이: 같은 단위에서 끝자리 1 차이 (반올림을 다시 함)",
              "bad": "짝은 맞는데 숫자가 다름 — 재작성·재분류라면 주석에 사유가 있어야 함"},
             {"name": "주석대사", "what": "재무제표 '주석' 칸에 번호가 적힌 줄의 당기·전기 금액을 그 번호 주석의 표들에서 찾습니다 (부호는 보지 않고, 단위는 바꿔서). "
-                                     "주당이익 줄은 표 단위와 상관없이 원으로, 칸 안에 단위가 붙은 금액('4,018,032천원')도 찾습니다.",
+                                     "주당이익 줄은 표 단위와 상관없이 원으로, 칸 안에 단위가 붙은 금액('4,018,032천원')도 찾습니다. "
+                                     "번호가 없는 줄 가운데 주당이익·법인세·유형자산·무형자산·투자부동산·사용권자산·리스부채·충당부채·재고자산·매출채권·차입금·전환사채·현금·매출원가·판관비는 "
+                                     "그 제목의 주석 표에서 같은 금액을 찾았을 때만 일치로 적습니다 (찾지 못해도 '못 찾음'으로 적지 않음 — 어느 주석인지 단정할 수 없어서).",
              "ok": "적힌 번호의 주석 표에 같은 금액 (단위가 다르면 큰 단위로 견줌)",
              "mid": "다른 주석에서 찾음: 적힌 번호가 아닌 주석에만 있음(번호가 밀렸을 수 있음, 100만 원 이상만 찾음) / "
                     "못 찾음: 어느 주석 표에도 없음(나눠 적었거나 합계 줄이 없을 수 있음 — 눈으로 확인)", "bad": "—"},
@@ -1945,7 +2612,7 @@ def criteria():
                 "PC 파일: DART XML·HTML·ZIP(DART 원문 묶음)·DSD — 이 화면 안에서만 읽고 저장하지 않으며 바깥으로 보내지 않습니다.",
         "skip": ["문단 글 속의 숫자 (예: '당기 중 ○○원을 차입하였습니다')",
                  "그림으로 넣은 표, PDF·한글·워드 파일",
-                 "계산이 필요한 대사 — 주당이익, 법인세 계산, 이연법인세 변동",
+                 "세율을 곱하는 법인세 계산 (법인세비용 조정표의 '적용세율로 계산한 법인세' 등) — 주당이익·주식 수·유효세율·변동표·장부금액은 '표 안 계산식'으로 봄",
                  "주석끼리의 대사 (예: 금융상품 범주별 표 ↔ 각 계정 주석)",
                  "재작성·오류수정 주석 표의 세로 합계 — 바뀐 줄만 적는 표라서 (가로 '수정 전 + 수정 = 수정 후'는 봄)",
                  "쪽이 넘어가며 나뉜 표의 첫 합계 — 앞 쪽 표의 줄이 함께 더해져 있어서",
@@ -1953,7 +2620,14 @@ def criteria():
                  "사업보고서 본문의 '재무에 관한 사항' (감사보고서 원문만 읽음)",
                  "자본변동표 줄마다의 전기대사 (재무상태표 자본 항목 대사로 갈음)"],
         "tested": "규칙은 2026년 3월에 공시된 코스닥 상장사 감사보고서로 두 번 시험해 고쳤습니다 — 37건(합계검증 12,105곳), "
-                  "그리고 다른 19개 회사의 올해 감사보고서 32건과 작년 것(합계검증 11,219곳, 전기대사 14,539칸).",
+                  "그리고 다른 19개 회사의 올해 감사보고서 32건과 작년 것(합계검증 11,219곳, 전기대사 14,539칸). "
+                  "표 안 계산식과 근거 잇기는 2026-12-16에 받아 둔 21개 회사 보고서 69건으로 다시 시험했습니다 — 계산식 8,749곳 가운데 불일치 23곳은 표를 눈으로 대조해 "
+                  "모두 표에 적힌 숫자끼리 맞지 않는 곳이었고, 작년 보고서와 짝지은 칸이 1,672곳 늘었습니다.",
+        "links": "펼친 표의 밑줄 칸을 누르면 그 칸의 근거가 나옵니다 — 그 칸을 맞춰 본 검사, 그 칸을 더한 합계·계산, 작년 보고서의 짝 칸(양쪽으로), "
+                 "같은 금액이 있는 주석 칸(재무제표 금액 100만 원 이상, 같은 금액이 여덟 곳 넘으면 흔한 숫자로 보고 잇지 않음), 주식 수 산정표 합계 ↔ 주당이익 표, "
+                 "당기 기초 ↔ 전기 기말. 고르면 그 표·칸으로 건너가고 '← 돌아가기'로 되돌아옵니다. 작년 보고서 안의 검산도 따라갈 수 있습니다. "
+                 "올해 보고서에 중단영업 주석이 있으면 손익계산서 전기대사 불일치에 그 주석의 전기 표를 이어 둡니다 — 중단영업 손익은 비교 표시하는 전기에도 떼어 다시 적기 때문입니다(K-IFRS 1105 문단 34). "
+                 "주석 표의 같은 이름 줄 합이 차이와 같은지는 적어 두지만, 그것이 차이의 원인이라고 단정하지는 않습니다.",
     }
 
 

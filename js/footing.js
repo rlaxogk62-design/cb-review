@@ -21,7 +21,7 @@
   const ROLE = { cur: '올해 보고서', prev: '작년 보고서', other: '견줄 판' };
   const STEP = 200;
   const ft = { mode: 'dart', res: null, g: 0, cat: '', hideSmall: false, open: new Set(), marks: {}, files: {}, running: false, shown: STEP,
-    rulesTouched: false, rulesSig: '', timer: null };
+    rulesTouched: false, rulesSig: '', timer: null, trail: {} };      // trail: 펼친 줄마다 따라간 근거 번호들 (돌아가기용)
 
   const cut = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
   const num = (v) => (v == null || v === '' ? '' : typeof v === 'number' ? fmt(v, Math.abs(v % 1) > 1e-9 ? 2 : 0) : String(v));
@@ -81,6 +81,7 @@
     $('#ftRulesBody').innerHTML = `<div class="scroll"><table class="lsrule ftrule"><tr class="h"><th>검사</th>${o.cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr>${rows}</table></div>
       <p class="lsrules-say"><b>단수차이</b>: ${esc(o.tol)}</p>
       <p class="lsrules-say"><b>짝짓기</b>: ${esc(o.pairs)}</p>
+      ${o.links ? `<p class="lsrules-say"><b>근거 따라가기</b>: ${esc(o.links)}</p>` : ''}
       <p class="lsrules-say"><b>읽는 것</b>: ${esc(o.read)}</p>
       <p class="lsrules-say">${esc(o.tested)}</p>
       <details><summary>이 화면이 보지 않는 것 ${o.skip.length}가지</summary><ul>${o.skip.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>`;
@@ -152,7 +153,7 @@
         tick(Date.now(), '검산하는 중… (보고서가 크면 1분까지)');
       }
       const r = await post(path, body);
-      ft.res = r; ft.g = 0; ft.cat = ''; ft.open = new Set(); ft.marks = {}; ft.shown = STEP;
+      ft.res = r; ft.g = 0; ft.cat = ''; ft.open = new Set(); ft.marks = {}; ft.shown = STEP; ft.trail = {};
       clearInterval(ft.timer);
       const n = r.groups.reduce((s, g) => s + g.items.length + (g.more || 0), 0);
       $('#ftProg').textContent = `${r.made} · 확인할 곳 ${fmt(n)}곳`;
@@ -230,12 +231,12 @@
   }
   function rowHtml(it) {
     const m = ft.marks[it.key] || {};
-    const [la, lb] = SIDE[it.cat] || ['', ''];
+    const [la, lb] = it.kind === 'F' ? ['적힌 값', '계산한 값'] : SIDE[it.cat] || ['', ''];     // 표 안 계산식은 합계가 아니라 셈
     const dU = it.cat === 'prior' && it.ub && it.unit !== it.ub ? '원' : it.unit;
     const open = ft.open.has(it.key);
     return `<tr class="bkrow ftrow${open ? ' on' : ''}${m.ok ? ' done' : ''}" data-k="${esc(it.key)}">
       <td class="l"><span class="bkpill ${TONE[it.res] || ''}">${esc(it.res)}</span><small>${esc(CAT[it.cat] || '')}</small></td>
-      <td class="l ftplace">${esc(it.place)}${it.cap ? `<small>${esc(cut(it.cap, 70))}</small>` : ''}</td>
+      <td class="l ftplace">${esc(tt(it.place))}${it.cap ? `<small>${esc(cut(it.cap, 70))}</small>` : ''}</td>
       <td class="l ftrc">${esc(it.row)}<small>${esc(it.col)}</small></td>
       <td>${val(it.a, it.cat === 'ver' ? '' : it.unit)}<small>${la}</small></td>
       <td>${val(it.b, it.cat === 'ver' ? '' : it.ub || it.unit)}<small>${lb}</small></td>
@@ -244,29 +245,193 @@
       ${open ? detail(it) : ''}`;
   }
   function detail(it) {
-    const g = grp(), m = ft.marks[it.key] || {};
-    const where = it.other && it.cat !== 'foot' && it.other !== it.place
-      ? `<div class="muted">${it.cat === 'notes' ? '찾은 곳' : it.cat === 'prior' ? '작년 보고서에서' : '위치'}: ${esc(it.other)}</div>` : '';
-    const note = it.cat === 'notes' && it.note ? `<div class="muted">재무제표 '주석' 칸에 적힌 번호: ${esc(it.note)}</div>` : '';
-    return `<tr class="bkdetail"><td colspan="7"><div class="ftdet">
-      ${it.why ? `<div class="ftwhy">${esc(it.why)}</div>` : ''}${where}${note}
-      <div class="ftgrids">${(it.refs || []).map((r) => gridHtml(g, r)).join('') || '<span class="muted">표를 그릴 수 없습니다.</span>'}</div>
-      <div class="ftlegend"><span class="at">맞춰 본 칸</span><span class="hot">더한 칸 · 짝지은 칸</span></div>
+    const m = ft.marks[it.key] || {}, trail = ft.trail[it.key] || [];
+    return `<tr class="bkdetail" data-k="${esc(it.key)}"><td colspan="7"><div class="ftdet">
+      ${trail.length ? followHtml(grp(), it, trail) : baseHtml(grp(), it)}
       <label class="ftmemo">메모 (조서 엑셀에 들어감)<input data-memo="${esc(it.key)}" value="${esc(m.memo || '')}" placeholder="확인한 내용 · 회사 답변" autocomplete="off"></label>
     </div></td></tr>`;
   }
-  function gridHtml(g, r) {
+  function baseHtml(g, it) {                 // 처음 펼친 모습 — 왜 · 계산 과정 · 같이 볼 근거(중단영업 주석 등) · 표
+    const where = it.other && it.cat !== 'foot' && it.other !== it.place
+      ? `<div class="muted">${it.cat === 'notes' ? '찾은 곳' : it.cat === 'prior' ? '작년 보고서에서' : '위치'}: ${esc(it.other)}</div>` : '';
+    const note = it.cat === 'notes' && it.note ? `<div class="muted">재무제표 '주석' 칸에 적힌 번호: ${esc(it.note)}</div>` : '';
+    const e = it.ri != null ? g.rel[it.ri] : null;
+    const extra = (it.rx || []).map((n) => {
+      const r = g.rel[n];
+      return `<div class="ftrel" data-rel="${n}"><div class="ftrelh"><span class="bkpill info">같이 볼 근거</span> <b>${esc(r.s)}</b></div>
+        ${calcHtml(g, r) || `<div class="muted">이 주석 표에서 같은 이름의 줄을 찾지 못했습니다 — 표 전체를 엽니다.</div>`}
+        <div><button class="ghost" data-ri="${n}">이 근거 따라가기 →</button></div></div>`;
+    }).join('');
+    return `${it.why ? `<div class="ftwhy">${esc(it.why)}</div>` : ''}${where}${note}
+      ${e ? calcHtml(g, e, it.why) : ''}${extra}
+      <div class="ftgrids">${(it.refs || []).map((r) => gridHtml(g, r, it.ri)).join('') || '<span class="muted">표를 그릴 수 없습니다.</span>'}</div>
+      ${legend()}`;
+  }
+  function followHtml(g, it, trail) {        // 근거를 따라간 모습 — 지나온 길 · 그 근거의 계산 과정 · 그 근거의 표들
+    const n = trail[trail.length - 1], e = g.rel[n];
+    const name = (m) => {                    // 지나온 길 이름 — 근거 종류 + 줄 이름 (작년 보고서·견줄 판 안이면 앞에 붙임)
+      const r = g.rel[m];
+      if (r.c === 're') return '중단영업 주석';
+      const a = r.x.find((y) => y[4] === 'a') || r.x[0], G = g.grids[`${a[0]}:${a[1]}`];
+      const rn = G && a[2] >= 0 ? rowName(G, a[2]) : '';
+      const kind = [a[0] !== 'cur' ? SHORT[a[0]] : '', r.c === 'link' ? r.r : KN[r.c] || ''].filter(Boolean).join(' ');
+      return rn ? `${kind} · ${cut(rn, 16)}` : cut(r.s, 22);
+    };
+    const crumbs = [`<button class="link" data-back="0">처음 · ${esc(cut(it.row, 16))}</button>`]
+      .concat(trail.map((m, k) => (k === trail.length - 1 ? `<b>${esc(name(m))}</b>` : `<button class="link" data-back="${k + 1}">${esc(name(m))}</button>`)))
+      .join(' <span class="muted">›</span> ');
+    const a = e.x.find((y) => y[4] === 'a') || e.x[0];
+    return `<div class="ftcrumb"><button class="ghost" data-back="-1">← 돌아가기</button><span class="ftcrumbs">${crumbs}</span></div>
+      <div class="ftrelh"><span class="bkpill ${TONE[e.r] || 'info'}">${esc(e.r)}</span> <b>${esc(e.s)}</b>
+        <div class="muted">${esc(where(g, a))}</div></div>
+      ${calcHtml(g, e)}
+      <div class="ftgrids">${relRefs(e).map((r) => gridHtml(g, r, n)).join('')}</div>
+      ${legend()}`;
+  }
+  const legend = () => `<div class="ftlegend"><span class="at">맞춰 본 칸</span><span class="hot">더한 칸 · 짝지은 칸</span>
+    <span class="lk">밑줄 칸 — 누르면 그 칸의 근거 (합계·전기·주석·같은 값)</span></div>`;
+  function gridHtml(g, r, cur) {
     const G = g.grids[`${r.doc}:${r.t}`];
     if (!G) return '';
+    const ix = rix(g);
     const hot = new Set((r.hot || []).map(([a, b]) => `${a},${b}`));
     const at = r.at ? `${r.at[0]},${r.at[1]}` : '';
     const hs = new Set(G.h || []);
     const body = G.rows.map((row, i) => `<tr${hs.has(i) ? ' class="h"' : ''}>${row.map((c, j) => {
-      const k = `${i},${j}`, cls = k === at ? 'at' : hot.has(k) ? 'hot' : '';
-      return `<td${cls ? ` class="${cls}"` : ''}>${c == null ? '' : esc(c)}</td>`;
+      const k = `${i},${j}`, l = ix.get(CK(r.doc, r.t, i, j)), lk = !!l && l.some(([n]) => n !== cur);
+      const cls = [k === at ? 'at' : hot.has(k) ? 'hot' : '', lk ? 'lk' : ''].filter(Boolean).join(' ');
+      return `<td${cls ? ` class="${cls}"` : ''}${lk ? ` data-c="${k}"` : ''}>${c == null ? '' : esc(c)}</td>`;
     }).join('')}</tr>`).join('');
-    return `<div class="ftg"><div class="ftghead"><b>${esc(ROLE[r.doc] || '')}</b> ${esc(G.title)}${G.unit ? ` <span class="muted">· 단위 ${esc(G.unit)}</span>` : ''}
+    return `<div class="ftg" data-d="${esc(r.doc)}" data-t="${r.t}"><div class="ftghead"><b>${esc(ROLE[r.doc] || '')}</b> ${esc(tt(G.title))}${G.unit ? ` <span class="muted">· 단위 ${esc(G.unit)}</span>` : ''}
       ${G.cap ? `<small>${esc(cut(G.cap, 120))}</small>` : ''}</div><div class="ftgwrap"><table class="ftgrid">${body}</table></div></div>`;
+  }
+
+  /* ---------------------------------------------------------------- 근거 (footing.relations — 칸과 칸을 잇는 목록) */
+  const CK = (d, t, i, j) => `${d}:${t}:${i}:${j}`;
+  const RO = { a: '이 칸을 맞춰 본 검사', h: '이 칸을 계산에 쓴 검사', p: '이 칸과 짝지은 곳' };
+  const KN = { foot: '검산', prior: '전기대사', notes: '주석대사', ver: '버전비교' };
+  const SHORT = { prev: '작년', other: '견줄 판' };
+  function rix(g) {                          // 칸 → [[근거 번호, 구실]]
+    if (g._ix) return g._ix;
+    const m = new Map();
+    (g.rel || []).forEach((e, n) => e.x.forEach(([d, t, i, j, ro]) => {
+      if (ro === 't' || i < 0) return;
+      const k = CK(d, t, i, j), a = m.get(k);
+      if (!a) m.set(k, [[n, ro]]); else if (!a.some((y) => y[0] === n)) a.push([n, ro]);
+    }));
+    g._ix = m;
+    return m;
+  }
+  const tt = (s) => (/^(?:[가-힣] ){2,}[가-힣]$/.test(s || '') ? s.replace(/ /g, '') : s || '');     // '연 결 재 무 상 태 표' → '연결재무상태표'
+  function rowName(G, i) {
+    const r = G.rows[i] || [], lc = Math.max(1, G.lc || 1);
+    let s = r.slice(0, lc).filter((x) => x && /[^\d\s,.()~\-]/.test(x)).join(' / ');      // '주석' 칸의 번호(5,32,39)는 빼고
+    for (let k = i - 1; !s && k >= 0; k--) s = (G.rows[k] || [])[0] || '';      // 병합으로 위 줄 이름을 이어 쓰는 칸
+    return s || `${i + 1}행`;
+  }
+  function colName(G, j) {
+    const out = [], lc = Math.max(1, G.lc || 1);
+    (G.h || []).forEach((h) => {
+      const r = G.rows[h] || [];
+      let k = j;
+      while (k >= lc && r[k] == null) k--;                                       // 옆으로 병합한 머리글
+      const x = k >= lc || j < lc ? r[k] : null;
+      if (x && !/^\(?\s*단\s*위/.test(x) && !out.includes(x)) out.push(x);
+    });
+    return out.join(' ') || `${j + 1}열`;
+  }
+  function where(g, c) {
+    const [d, t, i, j] = c, G = g.grids[`${d}:${t}`];
+    if (!G) return '';
+    const p = d === 'cur' ? '' : `${ROLE[d]} · `;
+    return i < 0 ? `${p}${tt(G.title)} · 표 ${G.k}` : `${p}${tt(G.title)} · ${rowName(G, i)} · ${colName(G, j)}`;
+  }
+  function relRefs(e) {                      // 근거의 칸들 → 표마다 하나 (맞춰 본 칸·짝지은 칸 = 테두리, 계산에 쓴 칸 = 칠함)
+    const by = new Map();
+    e.x.forEach(([d, t, i, j, ro]) => {
+      const k = `${d}:${t}`;
+      let o = by.get(k);
+      if (!o) { o = { doc: d, t, at: null, hot: [] }; by.set(k, o); }
+      if (ro === 't' || i < 0) return;
+      if (!o.at && (ro === 'a' || ro === 'p')) o.at = [i, j]; else o.hot.push([i, j]);
+    });
+    return [...by.values()];
+  }
+  function calcHtml(g, e, skip) {            // 계산 과정 — 줄을 누르면 표에서 그 칸을 보여 준다
+    const f = e.f;
+    if (!f || !f.t || !f.t.length) return '';
+    const a = e.x.find((y) => y[4] === 'a');
+    const cs = f.t.filter((q) => q[2] >= 0).map((q) => e.x[q[2]]);
+    const row1 = cs.length > 1 && cs.every((y) => y[0] === cs[0][0] && y[1] === cs[0][1] && y[2] === cs[0][2]);
+    const name = (c) => {
+      const G = g.grids[`${c[0]}:${c[1]}`];
+      if (!G || c[2] < 0) return '';
+      return row1 || (a && a[0] === c[0] && a[1] === c[1] && a[2] === c[2]) ? colName(G, c[3]) : rowName(G, c[2]);
+    };
+    const rows = f.t.map(([op, v, xi, lb]) => {
+      const c = xi >= 0 ? e.x[xi] : null;
+      const other = c && c[0] !== 'cur' && !(lb || '').includes(ROLE[c[0]]) ? ` <small>${esc(ROLE[c[0]])}</small>` : '';   // 이름에 이미 '작년 보고서'가 있으면 겹쳐 적지 않음
+      return `<tr${c ? ` class="go" data-go="${esc(c.slice(0, 4).join(':'))}" title="표에서 이 칸 보기"` : ''}><td class="op">${esc(op || '')}</td>`
+        + `<td class="l">${esc(cut(lb || (c ? name(c) : ''), 70))}${other}</td><td>${esc(num(v))}</td></tr>`;
+    }).join('');
+    const tail = [];
+    if (f.g != null) tail.push(`<tr class="sum"><td class="op">=</td><td class="l">${e.c === 'prior' ? '차이' : e.c === 're' ? '합' : '계산한 값'}</td><td>${esc(num(f.g))}</td></tr>`);
+    if (f.w != null) tail.push(`<tr><td class="op"></td><td class="l">적힌 값</td><td>${esc(num(f.w))}</td></tr>`);
+    if (f.w != null && f.d != null && Math.abs(f.d) > 1e-9) {
+      tail.push(`<tr class="d"><td class="op"></td><td class="l">차이 (적힌 값 − 계산한 값)${f.tol ? ` · 허용 ${esc(num(f.tol))}` : ''}</td><td>${esc(num(f.d))}</td></tr>`);
+    } else if (e.c === 'prior' && f.tol) tail.push(`<tr><td class="op"></td><td class="l">허용 차이 (단위가 달라 큰 단위로 견줌)</td><td>${esc(num(f.tol))}</td></tr>`);
+    const n = f.n && f.n !== skip ? `<div class="muted">${esc(f.n)}</div>` : '';
+    return `<div class="ftcalc"><div class="ftcalch"><b>계산 과정</b> <span class="muted">${esc(f.s || e.s || '')}${f.u ? ` · 단위 ${esc(f.u)}` : ''}</span></div>
+      <table class="ftct">${rows}${tail.join('')}</table>${n}</div>`;
+  }
+  function pickHtml(g, d, t, i, j, cur) {    // 누른 칸의 근거 목록
+    const lst = (rix(g).get(CK(d, t, i, j)) || []).filter(([n]) => n !== cur);
+    if (!lst.length) return '';
+    const rows = lst.slice(0, 40).map(([n, ro]) => {
+      const e = g.rel[n];
+      const o = ro === 'a' ? (e.x.find((y) => y[4] === 'p') || e.x.find((y) => y[4] === 'h')) : e.x.find((y) => y[4] === 'a');
+      const cnt = ro === 'a' && e.c === 'foot' ? ` · 계산에 쓴 칸 ${e.x.filter((y) => y[4] === 'h').length}개` : '';
+      return `<button class="ftpk" data-ri="${n}"><span class="bkpill ${TONE[e.r] || 'info'}">${esc(e.r)}</span>`
+        + `<span class="ftpks"><b>${esc(e.s)}</b><small>${esc(RO[ro] || '')}${o ? ` · ${esc(where(g, o))}` : ''}${esc(cnt)}</small></span></button>`;
+    }).join('');
+    return `<div class="ftpick"><div class="ftpickh"><b>이 칸의 근거 ${fmt(lst.length)}개</b><button class="ghost x">닫기</button></div>${rows}`
+      + `${lst.length > 40 ? '<div class="muted">앞의 40개만 보입니다.</div>' : ''}</div>`;
+  }
+  function openPick(det, td, k) {
+    const g = grp(), w = td.closest('.ftg'), trail = ft.trail[k] || [];
+    det.querySelectorAll('.ftpick').forEach((x) => x.remove());
+    det.querySelectorAll('td.sel').forEach((x) => x.classList.remove('sel'));
+    const [i, j] = td.dataset.c.split(',').map(Number);
+    const cur = trail.length ? trail[trail.length - 1] : (g.items.find((x) => x.key === k) || {}).ri;
+    const h = pickHtml(g, w.dataset.d, +w.dataset.t, i, j, cur);
+    if (!h) return;
+    td.classList.add('sel');
+    w.insertAdjacentHTML('beforeend', h);
+    w.lastElementChild.scrollIntoView({ block: 'nearest' });
+  }
+  function flash(det, key) {                 // 계산 과정의 줄 → 표에서 그 칸을 가운데로 보내고 잠깐 칠한다
+    const [d, t, i, j] = key.split(':');
+    const w = det && det.querySelector(`.ftg[data-d="${d}"][data-t="${t}"]`);
+    const tr = w ? w.querySelectorAll('table.ftgrid tr')[+i] : null;
+    const td = tr ? tr.children[+j] : null;
+    if (!td) return false;
+    const wrap = w.querySelector('.ftgwrap');
+    wrap.scrollTop = Math.max(0, td.offsetTop - wrap.clientHeight / 2 + td.offsetHeight / 2);
+    wrap.scrollLeft = Math.max(0, td.offsetLeft - wrap.clientWidth / 2 + td.offsetWidth / 2);
+    td.classList.remove('flash'); void td.offsetWidth; td.classList.add('flash');
+    w.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
+  function redraw(k) {                       // 펼친 줄 하나만 다시 그린다 (따라가기·돌아가기)
+    const g = grp(), it = g.items.find((x) => x.key === k);
+    const old = $('#ftList').querySelector(`tr.bkdetail[data-k="${k}"]`);
+    if (!it || !old) return null;
+    old.insertAdjacentHTML('afterend', detail(it));
+    const nw = old.nextElementSibling;
+    old.remove();
+    nw.querySelectorAll('.ftgwrap').forEach(focusCell);
+    if (nw.getBoundingClientRect().top < 0) nw.scrollIntoView({ block: 'start' });
+    return nw;
   }
   function focusCell(w) {                // 맞춰 본 칸(없으면 첫 칠한 칸)이 표 상자 가운데쯤 오게 — 페이지는 움직이지 않는다
     const c = w.querySelector('td.at') || w.querySelector('td.hot');
@@ -277,7 +442,7 @@
 
   $('#ftResult').addEventListener('click', (e) => {
     const gb = e.target.closest('.ftgrp .chip');
-    if (gb) { ft.g = +gb.dataset.g; ft.cat = ''; ft.shown = STEP; ft.open = new Set(); draw(); return; }
+    if (gb) { ft.g = +gb.dataset.g; ft.cat = ''; ft.shown = STEP; ft.open = new Set(); ft.trail = {}; draw(); return; }
     const cb = e.target.closest('.ftcats .chip');
     if (cb) {
       ft.cat = cb.dataset.c; ft.shown = STEP;
@@ -285,11 +450,39 @@
       list(); return;
     }
     if (e.target.id === 'ftMore') { ft.shown += STEP; list(); return; }
+    const det = e.target.closest('tr.bkdetail');
+    if (det) {
+      const k = det.dataset.k;
+      const bk = e.target.closest('[data-back]');
+      if (bk) {
+        const t = ft.trail[k] || [], v = +bk.dataset.back;
+        ft.trail[k] = v < 0 ? t.slice(0, -1) : t.slice(0, v);
+        redraw(k); return;
+      }
+      const ri = e.target.closest('[data-ri]');
+      if (ri) { (ft.trail[k] = ft.trail[k] || []).push(+ri.dataset.ri); redraw(k); return; }
+      const go = e.target.closest('[data-go]');
+      if (go) {
+        if (!flash(det, go.dataset.go)) {    // 이 모습에 없는 표의 칸 — 그 근거를 따라가서 보여 준다
+          const rel = go.closest('[data-rel]');
+          if (rel) { (ft.trail[k] = ft.trail[k] || []).push(+rel.dataset.rel); flash(redraw(k), go.dataset.go); }
+        }
+        return;
+      }
+      if (e.target.closest('.ftpick .x')) {
+        det.querySelectorAll('.ftpick').forEach((x) => x.remove());
+        det.querySelectorAll('td.sel').forEach((x) => x.classList.remove('sel'));
+        return;
+      }
+      const td = e.target.closest('td.lk');
+      if (td) openPick(det, td, k);
+      return;
+    }
     if (e.target.closest('label.ftok, .ftmemo, a')) return;
     const tr = e.target.closest('tr.ftrow');
     if (!tr) return;
     const k = tr.dataset.k;
-    if (ft.open.has(k)) ft.open.delete(k); else ft.open.add(k);
+    if (ft.open.has(k)) { ft.open.delete(k); delete ft.trail[k]; } else ft.open.add(k);
     const g = grp(), it = g.items.find((x) => x.key === k);
     const nx = tr.nextElementSibling;
     if (nx && nx.classList.contains('bkdetail')) nx.remove();
