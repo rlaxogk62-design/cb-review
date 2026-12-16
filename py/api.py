@@ -309,15 +309,24 @@ def load_issue(corp_code, rcept_no, val_date=None, kind=None, key=None):
     fields = dart.parse_cb(it["raw"], it["kind"])
     items = dart.disclosures(corp_code)
     warnings = []
+    stop, missed = [], []
+    if fields.get("_doc_error"):
+        stop.append(f"{it['kind']} 발행결정 원문을 읽지 못해 Put·YTP·Call·리픽싱·상환 조건을 채우지 못했습니다 "
+                    f"({fields['_doc_error']['value']})")
     try:
-        hist = dart.history(corp_code, it["bd_tm"], it["kind"], items, val_date)
+        hist = dart.history(corp_code, it["bd_tm"], it["kind"], items, val_date, missed=missed)
     except Exception as ex:
         hist, _ = [], warnings.append(f"조정·잔액 이력을 읽지 못했습니다: {ex}")
+        stop.append(f"전환가 조정·잔액 이력을 읽지 못했습니다 ({ex})")
     dart.apply_history(fields, hist, val_date)
     try:
-        acts = dart.corporate_actions(corp_code, items)
+        acts = dart.corporate_actions(corp_code, items, missed=missed)
     except Exception as ex:
         acts, _ = [], warnings.append(f"주식병합·분할 공시를 읽지 못했습니다: {ex}")
+        stop.append(f"주식병합·분할·무상증자 공시를 읽지 못했습니다 ({ex})")
+    if missed:
+        stop.append(f"원문을 읽지 못한 공시 {len(missed)}건 — 이 회차의 전환가 조정·잔액·주식 수 변동이 빠졌을 수 있습니다: "
+                    + ", ".join(f"{m['date']} {m['report_nm']}" for m in missed[:5]) + (" 외" if len(missed) > 5 else ""))
     other = dart.exchange_other(it)
     applied, term_warns = dart.reconcile_terms(fields, hist, [] if other else acts, dart.price_set_date(it), val_date)
     if other:
@@ -354,6 +363,12 @@ def load_issue(corp_code, rcept_no, val_date=None, kind=None, key=None):
             al.insert(0, {"level": "warn", "cat": "회차", "title": f"{txt} — 평가기준일 이후",
                           "why": f"야후·RAS 주가는 이 사건으로 소급조정돼 있어 평가기준일 주가를 {a['factor']:g}로 나눠 당시 실제 주가로 바꿉니다 (Temp 메모: KRX 수정전 주가). 변동성은 영향 없습니다.",
                           "items": [{"rcept_no": a["rcept_no"], "date": a["board"], "report_nm": a["report_nm"]}]})
+    if stop:
+        fields["_stop"] = {"value": stop}
+        al.insert(0, {"level": "bad", "cat": "회차", "title": "원문을 읽지 못해 계산을 멈췄습니다",
+                      "why": " / ".join(stop) + ". [다시 불러오기]를 누르세요. 원문을 직접 확인해 빈 칸을 채웠다면 "
+                             "[평가 계산] 위의 '원문을 직접 확인함'에 표시해야 계산합니다.",
+                      "items": [{"rcept_no": m["rcept_no"], "date": m["date"], "report_nm": m["report_nm"]} for m in missed[:20]]})
     _check_evidence(fields)
     return {"issue": {k: v for k, v in it.items() if k != "raw"}, "fields": fields, "alerts": al, "summary": summary,
             "history": hist, "warnings": warnings, "actions": acts, "related": notes.related(items, it["kind"]),
@@ -431,6 +446,10 @@ def value_so(st):
 
 
 def engine_params(st):
+    halt = st["fields"].get("_stop") or {}
+    if halt.get("value") and not halt.get("ok"):
+        raise ValueError("계산을 멈췄습니다 — " + " / ".join(halt["value"]) + ". [다시 불러오기]를 누르거나, 원문을 직접 확인해 "
+                         "빈 칸을 채운 뒤 [평가 계산] 위의 '원문을 직접 확인함'에 표시하세요.")
     f = {k: (v or {}).get("value") for k, v in st["fields"].items()}
     m = st["meta"]
     st = dict(st, curves={"rf": _flat(st["curves"]["rf"]), "rd": _flat(st["curves"]["rd"])})
@@ -718,7 +737,11 @@ def route(method, path, query="", body=None):
             r = market.stock(q["stock_code"], q["val_date"], q.get("market"), q.get("period") or "1년",
                              q.get("maturity") or None, int(q.get("window", 180)), ras=ras, q4=True)
             if q.get("corp_code"):
-                acts = dart.corporate_actions(q["corp_code"])
+                missed = []
+                acts = dart.corporate_actions(q["corp_code"], missed=missed)
+                if missed:
+                    raise ValueError("주식병합·분할·무상증자 공시 " + ", ".join(f"{x['date']} {x['report_nm']}" for x in missed[:3])
+                                     + (" 외" if len(missed) > 3 else "") + "의 원문을 읽지 못해 평가기준일 주가를 정하지 못했습니다. 잠시 뒤 다시 받으세요.")
                 div, after = dart.price_divisor_after(acts, r["price_date"])
                 if abs(div - 1) > 1e-9:
                     r["adjusted_price"] = r["price"]

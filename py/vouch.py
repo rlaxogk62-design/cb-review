@@ -425,9 +425,11 @@ def match(samples, pages, files, o):
         cand = pages
         if s["file"]:
             k = _fkey(s["file"])
-            fs = [i for i, fk in fkeys if fk and k and (fk == k or (len(k) >= 3 and (k in fk or fk in k)))]
+            fs = [i for i, fk in fkeys if fk and k and fk == k]
             if not fs:
-                r["say"].append(f"넣지 않은 증빙 파일: {s['file']}")
+                near = [files[i]["name"] for i, fk in fkeys if fk and k and (k in fk or fk in k)]
+                r["say"].append(f"파일을 찾지 못함 — 이름 확인: {s['file']} (비슷한 이름 {', '.join(near[:3])}{' 외' if len(near) > 3 else ''})"
+                                if near else f"넣지 않은 증빙 파일: {s['file']}")
                 continue
             cand = [pg for i in fs for pg in byfile[i]]
         seen = [pg for pg in cand if pg["src"] != "none"]
@@ -641,7 +643,8 @@ def criteria():
                  diff="같은 쪽에 없으면 '일부'. 약칭·영문 이름처럼 다르게 적힌 것은 잇지 않음"),
             dict(name="증빙 번호", how="표본 목록에 증빙 번호(송장·승인번호 등) 열이 있으면 같은 글(띄어쓰기·하이픈 뺌)이 쪽 글 안에 있는지 — 세 글자 이상일 때만",
                  diff="같은 쪽에 없으면 '일부'"),
-            dict(name="쪽 고르기", how="건마다 증빙 파일 열의 파일에서(없으면 넣은 모든 파일에서) 쪽마다 점수를 매겨 가장 높은 쪽 — 금액 4 · 부가세 금액 3 · 날짜 2 · "
+            dict(name="쪽 고르기", how="건마다 증빙 파일 열의 이름과 같은 파일에서(확장자 · 띄어쓰기 · 기호는 빼고 견줌 — 매출_1과 매출_10은 다른 파일. "
+                                    "열이 비었으면 넣은 모든 파일에서) 쪽마다 점수를 매겨 가장 높은 쪽 — 금액 4 · 부가세 금액 3 · 날짜 2 · "
                                     "날짜 폭 안 1 · 거래처 2 · 증빙 번호 2. 같으면 앞 파일 · 앞 쪽",
                  diff="모두 찾으면 '일치'. 같은 금액이 다른 쪽에도 있으면 쪽 수를 적음"),
             dict(name="같은 증빙을 두 건이 씀", how="두 건 이상이 같은 파일 · 같은 쪽 · 같은 금액 자리를 골랐는지",
@@ -650,7 +653,7 @@ def criteria():
         verdicts=[dict(k="ok", name="일치", say="금액과 표본 목록에 있는 날짜 · 거래처 · 증빙 번호를 한 쪽에서 모두 찾음"),
                   dict(k="part", name="일부", say="금액은 찾았으나 날짜 · 거래처 · 증빙 번호 가운데 못 찾은 것이 있거나, 부가세 금액으로 찾았거나, 같은 증빙을 다른 건도 씀"),
                   dict(k="miss", name="못 찾음", say="글자가 있는 쪽 어디에도 그 금액이 없음 — 거래처 · 날짜가 있는 쪽이 있으면 그 쪽을 보여 줌"),
-                  dict(k="unseen", name="못 봄", say="표본 금액이 없음 · 증빙 파일을 넣지 않음 · 찾아볼 쪽에 글자가 없음(스캔인데 글자 인식을 못 함)")],
+                  dict(k="unseen", name="못 봄", say="표본 금액이 없음 · 증빙 파일을 넣지 않았거나 이름이 같은 파일이 없음(비슷한 이름은 알려 줌) · 찾아볼 쪽에 글자가 없음(스캔인데 글자 인식을 못 함)")],
         why=[dict(p="ISA 530 문단 9", say="표본으로 고른 건마다 목적에 맞는 감사절차를 수행해야 함"),
              dict(p="ISA 530 문단 11", say="고른 건에 설계한 절차나 알맞은 대체 절차를 적용할 수 없으면(예: 증빙을 잃어버림) 세부테스트에서는 왜곡표시로 봄"),
              dict(p="ISA 500 문단 11", say="한 출처의 증거가 다른 출처와 맞지 않으면 절차를 어떻게 바꾸거나 더할지 정하고 다른 부분에 미칠 영향을 생각해야 함")],

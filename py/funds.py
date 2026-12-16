@@ -37,7 +37,8 @@ TONE = {"good": 0, "na": 1, "info": 2, "warn": 3, "bad": 4}
 STATE = {"diff": ("bad", "계획과 다르게 사용"), "stale": ("warn", "1년 넘게 미사용"), "unused": ("info", "미사용"), "part": ("info", "일부 미사용"),
          "ok": ("good", "계획대로 사용"), "future": ("info", "납입 전"), "nopay": ("info", "납입일 미정"), "cancel": ("na", "철회"),
          "after": ("info", "보고서 기준일 뒤 납입"), "missing": ("warn", "사용내역 표에 없음"), "old": ("na", "표에 없음 (오래된 조달)"),
-         "notable": ("na", "사용내역 표 없음"), "unread": ("na", "표를 읽지 못함")}
+         "notable": ("na", "사용내역 표 없음"), "unread": ("na", "표를 읽지 못함"),
+         "noplan": ("warn", "계획금액을 읽지 못함")}
 _CAT = (("ocsa", r"타\s*법인|증권\s*취득|지분\s*(?:취득|인수|투자)|출자|(?<!자기)(?<!자기\s)주식\s*(?:취득|인수)|인수\s*자금|M\s*&\s*A"),
         ("bsninh", r"영업\s*양수"),
         ("dtrp", r"채무|상환|차입금|대출금"),
@@ -637,6 +638,8 @@ def table_state(g, base):
                 diff.append("목적별 금액이 계획과 다릅니다: " + " · ".join(f"{PNAME[k]} {_amt(pa.get(k, 0.0))} → {_amt(pb.get(k, 0.0))}" for k in more + less))
     if diff:
         return "diff", left, diff
+    if not plan or any(r["plan"] is None and not r.get("merged") for r in g["rows"]):
+        return "noplan", None, []
     if left and g["pay"] and base and _days(g["pay"], base) > STALE_DAYS:
         return "stale", left, []
     return ("unused" if not used else "part") if left else "ok", left, []
@@ -781,16 +784,22 @@ def outflows(items, since, memo, read=None):
         if cat and d["rcept_dt"] >= floor:
             cands.append((d, cat, nm, bare))
     cands.sort(key=lambda c: c[1] == "사채 만기 전 취득")
+    first_days = {}
+    for d, cat, nm, bare in cands:
+        if not nm.startswith("["):
+            first_days.setdefault((cat, not dart.own(nm)), []).append(dart._iso(d["rcept_dt"]))
     out, later, n, unread = [], {}, 0, 0
     for d, cat, nm, bare in cands:
         fixed, sub, filed = nm.startswith("["), not dart.own(nm), dart._iso(d["rcept_dt"])
+        days = first_days.get((cat, sub), [])
+        alone = days.count(filed) == 1
         chain = later.get((cat, sub, filed)) or []
-        if len(chain) == 1 and not fixed:
+        if len(chain) == 1 and not fixed and alone:
             chain[0]["fixes"] += 1
             continue
         if fixed:
             span = [p for p in out if p["cat"] == cat and p["sub"] == sub and p.get("orig") and p["orig"] <= filed <= p["filed"]]
-            if len(span) == 1:
+            if len(span) == 1 and days.count(span[0]["orig"]) <= 1 and not any(span[0]["orig"] < x <= filed for x in days):
                 span[0]["fixes"] += 1
                 continue
         o = {"cat": cat, "title": bare, "rc": d["rcept_no"], "filed": filed, "date": filed, "sub": sub, "fixed": fixed, "fixes": 0, "read": False, "cash": True}
@@ -802,7 +811,7 @@ def outflows(items, since, memo, read=None):
                 pass
         else:
             unread += 1
-        newer = next((p for p in chain if _same_party(p, o)), None)
+        newer = next((p for p in chain if _same_party(p, o)), None) if o["read"] or alone or fixed else None
         if newer is None and o.get("orig"):
             lst = later.setdefault((cat, sub, o["orig"]), [])
             newer = next((p for p in lst if _same_party(p, o)), None)
@@ -1053,12 +1062,15 @@ def build(raises, table, rep, outs, items, today, since, read=None, memo=None):
                         and not (r.get("short") and abs(g["plan"] - r["short"]) <= max(r["short"] * 0.02, 1.5e6)):
                     _line(r, f"보고서 표의 조달금액 {_amt(g['plan'])}이 발행결정 금액 {_amt(r['amount'])}과 다릅니다 — 일부만 납입됐는지, 발행비용을 뺀 금액인지 확인하세요.")
             r["state"] = max(states, key=lambda s: TONE[STATE[s][0]] * 10 + (s == "diff"))
-            r["left"] = sum(x[2] for x in r["groups"])
+            known = [x[2] for x in r["groups"] if x[2] is not None]
+            r["left"] = sum(known) if len(known) == len(r["groups"]) else None
             r["used"] = sum(x[0]["used"] for x in r["groups"])
             if r["state"] == "diff":
                 r["flags"].append(("bad", "회사가 밝힌 실제 사용이 조달 때 계획과 다릅니다 — 바뀐 사유와 이사회 승인, 실제 지출 증빙을 확인하세요."))
+            elif r["state"] == "noplan":
+                r["flags"].append(("warn", "사용내역 표의 계획(조달) 금액 칸을 읽지 못해 계획대로 썼는지, 남은 돈이 있는지 판단하지 못했습니다 — 보고서 원문의 표를 확인하세요."))
             elif r["state"] == "stale":
-                r["flags"].append(("warn", f"납입 뒤 1년이 넘도록 {_amt(r['left'])}이 남아 있습니다 — 예치 계좌의 잔액(은행조회)과 담보·사용 제한 여부를 확인하세요."))
+                r["flags"].append(("warn", f"납입 뒤 1년이 넘도록 {_amt(sum(known))}이 남아 있습니다 — 예치 계좌의 잔액(은행조회)과 담보·사용 제한 여부를 확인하세요."))
         elif r["rc"] and (r["fixes"] or r.get("fixed")) and not r.get("paid") and _cancelled(r, read):
             r["state"] = "cancel"
             _line(r, "가장 최근 정정 공시에 철회·취소가 적혀 있습니다 — 돈이 들어오지 않은 조달로 봅니다.")

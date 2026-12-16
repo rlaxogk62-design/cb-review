@@ -80,6 +80,10 @@ label.check input { width: auto; }
 .alert .h input { width: auto; margin-left: auto; }
 .alert ul { margin: 4px 0 0; padding-left: 18px; color: var(--muted); font-size: 12px; }
 .alert a { color: var(--info); cursor: pointer; text-decoration: underline; }
+.stopbox { margin: 10px 0 0; display: grid; gap: 4px; }
+.stopbox .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 4px; }
+.stopbox label { display: flex; gap: 6px; align-items: center; font-weight: 600; }
+.stopbox input { width: auto; }
 .tag { font-size: 11px; padding: 2px 8px; border-radius: 99px; font-weight: 600; }
 .tag.warn { background: var(--warn-bg); color: var(--warn); }
 table.res { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 13px; }

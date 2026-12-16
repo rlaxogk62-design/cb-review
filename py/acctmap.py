@@ -688,7 +688,7 @@ def _decide(a, how, cands, o, rule=None, why="", force=None):
     lines = list(OrderedDict.fromkeys(line for line, _ in cands))
     if len(lines) == 1:
         items = [it for _, it in cands if it is not None]
-        item = items[0] if len(cands) == 1 else None
+        item = items[0] if len(cands) == 1 and items else None
         return _res(a, "ok", lines[0], item, how, why, flags, rule=rule, opts=items if len(items) > 1 else ())
     if not why:
         why = {"cn": "묶음 제목이 없어 유동·비유동을 가릴 수 없음", "fin": _WHY_FIN}.get(grp, "후보 줄이 여럿")

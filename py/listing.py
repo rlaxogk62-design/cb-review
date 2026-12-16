@@ -828,9 +828,36 @@ def _due(y, m, days):
     return d
 
 
+def _missing(first, items, today):
+    """기한이 지났는데 아직 내지 않은 정기보고서 [(종류, 연, 월, 기한)] — 결산월을 모르면 None.
+    결산월 = 가장 최근 사업보고서의 보고기간 월. 결산월에서 3·6·9·12개월 뒤가 분기·반기·분기·사업보고서 기간 말이다.
+    처음 낸 정기보고서 뒤 기간만 본다 (상장 전 기간을 미제출로 세지 않게). 공시 목록이 잘려 앞이 없으면 목록 첫날 뒤만 본다."""
+    annual = sorted(((y, m) for k, y, m in first if k == "사업"), reverse=True)
+    if not annual:
+        return None
+    fy = annual[0][1]
+    y, m = min((y, m) for _, y, m in first)
+    oldest = dart._iso(min(d["rcept_dt"] for d in items))
+    out = []
+    while True:
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+        gap = (m - fy) % 12
+        if gap % 3:
+            continue
+        kind = "사업" if gap == 0 else "반기" if gap == 6 else "분기"
+        due = _due(y, m, 90 if kind == "사업" else 45)
+        if due.isoformat() >= today:
+            break
+        end = market.edate(dt.date(y, m, 1), 1) - dt.timedelta(days=1)
+        if (kind, y, m) not in first and end.isoformat() >= oldest:
+            out.append((kind, y, m, due))
+    return out
+
+
 def row_filing(items, today):
-    """정기보고서를 법정 기한(사업 90일, 분기·반기 45일) 뒤에 냈는지. 분기·반기를 45일 뒤 60일 안에 낸 것은 따로 센다
-    (연결재무제표를 처음 만드는 회사는 처음 2개 사업연도 동안 60일까지 낼 수 있다)."""
+    """정기보고서를 법정 기한(사업 90일, 분기·반기 45일) 뒤에 냈는지, 기한이 지났는데 아직 내지 않은 것이 있는지.
+    분기·반기를 45일 뒤 60일 안에 낸 것은 따로 센다 (연결재무제표를 처음 만드는 회사는 처음 2개 사업연도 동안 60일까지 낼 수 있다).
+    사업보고서를 기한 뒤 10일이 지나도록 내지 않았으면 상장폐지 사유(hit), 10일 안이면 이대로면 해당(risk)."""
     since = _add_year(today, -2).replace("-", "")
     first = {}
     for d in items:
@@ -857,14 +884,30 @@ def row_filing(items, today):
         else:
             late += 1
             lines.append(head + f" — {(day - due).days}일 늦음" + (" (기한일이 공휴일이었는지 확인)" if (day - due).days <= 3 else ""))
+    miss = _missing(first, items, today)
+    unpaid, dead = [], False
+    for kind, y, mth, due in sorted(miss or [], key=lambda x: x[3], reverse=True):
+        if due.isoformat() < dart._iso(since):
+            continue
+        over = (dt.date.fromisoformat(today) - due).days
+        dead = dead or (kind == "사업" and over > 10)
+        unpaid.append(f"{kind}보고서 ({y}.{mth:02d}): 기한 {due.isoformat()} — 아직 내지 않음 ({over}일 지남)"
+                      + (" — 기한 뒤 10일 안에 내지 않아 상장폐지 사유" if kind == "사업" and over > 10 else
+                         " — 기한 뒤 10일 안에 내지 않으면 상장폐지 사유" if kind == "사업" else " — 관리종목 지정 사유"))
+    lines[:0] = unpaid
     ext = sum(1 for d in items if d["rcept_dt"] >= since and re.search(r"제출\s*기한\s*연장", d.get("report_nm") or ""))
     if ext:
         lines.append(f"제출기한 연장 신고 {ext}건 — 연장된 기한 안에 냈으면 늦은 것이 아닙니다")
-    st = "hit" if late >= 3 else "near" if late or grace or ext else "ok"
-    lines.append("기한 뒤 제출은 관리종목 지정 사유, 2년간 3회이거나 사업보고서를 기한 뒤 10일 안에 내지 않으면 상장폐지 사유" if st != "ok"
-                 else "최근 2년 정기보고서를 모두 법정 기한 안에 냈습니다 (공휴일 미반영).")
-    value = f"늦게 낸 것 {late}건" if late else f"60일 안 제출 {grace}건" if grace else "모두 기한 안"
-    return _row("filing", "정기보고서 제출", "최근 2년", st, value, "기한 안 제출", f"3회면 상장폐지 사유 (지금 {late}회)" if late else "-", lines, refs[:4])
+    if miss is None:
+        lines.append("사업보고서가 공시 목록에 없어 결산월을 정하지 못했습니다 — 내지 않은 보고서가 있는지는 확인하지 못했습니다.")
+    n = late + len(unpaid)
+    st = ("hit" if dead or n >= 3 else "risk" if unpaid else "near" if late or grace or ext else
+          "na" if miss is None else "ok")
+    lines.append("최근 2년 정기보고서를 모두 법정 기한 안에 냈습니다 (공휴일 미반영)." if st == "ok" else
+                 "기한 안에 내지 않으면(늦게 내거나 안 냄) 관리종목 지정 사유, 2년간 3회이거나 사업보고서를 기한 뒤 10일 안에 내지 않으면 상장폐지 사유")
+    value = " · ".join(x for x in (f"아직 안 낸 것 {len(unpaid)}건" if unpaid else "", f"늦게 낸 것 {late}건" if late else "") if x) \
+        or (f"60일 안 제출 {grace}건" if grace else "결산월 모름" if miss is None else "모두 기한 안")
+    return _row("filing", "정기보고서 제출", "최근 2년", st, value, "기한 안 제출", f"3회면 상장폐지 사유 (지금 {n}회)" if n else "-", lines, refs[:4])
 
 
 _HALT_WHY = re.compile(r"상장폐지|실질심사|투자자보호|풍문|영업정지|관리종목|회생|파산|부도|불성실|개선기간|감사의견|횡령|배임|미제출")
@@ -1210,7 +1253,9 @@ def criteria(today=None):
         {"key": "filing", "name": "정기보고서 제출", "basis": "분기·반기·사업보고서",
          "watch": ["법정 기한 안에 내지 않음"], "next": "",
          "review": [], "delist": ["[[2년 동안 3번 이상]] 미제출", "사업보고서를 기한 뒤 10일 안에도 미제출", "미제출로 지정된 상태에서 또 미제출"],
-         "notes": ["법정 기한: 사업보고서는 결산 뒤 90일, 분기·반기보고서는 45일"]},
+         "notes": ["법정 기한: 사업보고서는 결산 뒤 90일, 분기·반기보고서는 45일",
+                   "공시 목록에 없는 보고서: 가장 최근 사업보고서의 결산월로 분기·반기·사업보고서의 기한을 정해, 기한이 지났는데 목록에 없으면 "
+                   "'아직 내지 않음'으로 셈 (최근 2년 · 첫 정기보고서 뒤만)"]},
     ]
     return {"asof": today, "url": RULE_URL, "checked": RULE_CHECKED, "status_url": STATUS_URL,
             "cols": ["관리종목 지정", "상장적격성 실질심사", "형식적 상장폐지"], "rows": rows,

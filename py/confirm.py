@@ -181,8 +181,32 @@ def _cfix(pg):
         ks = vouch._numkeys(mm.group(0), loose)
         if ks:
             nums.append((ks, a, b, mm.group(0)))
-    c = pg["_cf"] = dict(ix=ix, ls=ls, toks=toks, nums=nums)
+    ws, row = ix["words"], {}
+    good = [i for i, w in enumerate(ws) if len(w) >= 5 and isinstance(w[2], (int, float)) and isinstance(w[4], (int, float))]
+    rid, anchor = -1, None
+    for i in sorted(good, key=lambda i: ws[i][2] + ws[i][4] / 2):
+        cy, hh = ws[i][2] + ws[i][4] / 2, max(ws[i][4], 0.1)
+        if anchor is None or abs(cy - anchor[0]) > 0.5 * max(hh, anchor[1]):
+            rid, anchor = rid + 1, (cy, hh)
+        row[i] = rid
+    c = pg["_cf"] = dict(ix=ix, ls=ls, toks=toks, nums=nums, row=row)
     return c
+
+
+def _rowof(c, a):
+    """글 자리 a가 든 낱말의 행 번호 (낱말 자리가 없으면 None — 그때는 글 줄로 본다)."""
+    own = c["ix"]["owner"]
+    wi = own[a] if 0 <= a < len(own) else -1
+    return c["row"].get(wi) if wi >= 0 else None
+
+
+def _rowtext(c, rid):
+    ws = c["ix"]["words"]
+    return " ".join(str(ws[i][0]) for i in sorted((i for i, r in c["row"].items() if r == rid), key=lambda i: ws[i][1]))
+
+
+def _names(xs):
+    return ", ".join(xs[:3]) + (f" 외 {len(xs) - 3}개" if len(xs) > 3 else "")
 
 
 def _line(c, a):
@@ -249,9 +273,6 @@ def match(recs, pages, files, o):
     for r, s, d, hits, named in work:
         for i in named or []:
             fbank[i].setdefault(r["bk"], "회신 파일 열")
-    for r, s, d, hits, named in work:
-        for pg, _ in hits:
-            fbank[pg["f"]].setdefault(r["bk"], "계좌번호가 나옴")
     names = OrderedDict()
     for r, s, d, hits, named in work:
         nk = vouch.ckey(s["bank"])
@@ -259,12 +280,22 @@ def match(recs, pages, files, o):
     for i, fk in fkeys:
         if fbank.get(i) or not fk:
             continue
-        got = [(max(len(x) for x in (nk, nk2) if len(x) >= 2 and x in fk), bk) for bk, (nk, nk2) in names.items()
+        got = [(max((x for x in (nk, nk2) if len(x) >= 2 and x in fk), key=len), bk) for bk, (nk, nk2) in names.items()
                if any(len(x) >= 2 and x in fk for x in (nk, nk2))]
-        top = max((n for n, _ in got), default=0)
-        for n, bk in got:
-            if n == top:
+        for x, bk in got:
+            if not any(x != y and x in y for y, _ in got):
                 fbank[i].setdefault(bk, "파일 이름")
+    sure = {i for i in fbank if fbank[i]}
+    for r, s, d, hits, named in work:
+        for pg, _ in hits:
+            if pg["f"] not in sure:
+                fbank[pg["f"]].setdefault(r["bk"], "계좌번호가 나옴")
+            elif fbank[pg["f"]].get(r["bk"]) == "파일 이름":
+                fbank[pg["f"]][r["bk"]] = "계좌번호가 나옴"
+    for k, (r, s, d, hits, named) in enumerate(work):
+        mine = [h for h in hits if r["bk"] in fbank.get(h[0]["f"], {})]
+        r["_else"] = sorted({files[h[0]["f"]]["name"] for h in hits if h not in mine})
+        work[k] = (r, s, d, mine, named)
     bfiles = defaultdict(list)
     for i in range(len(files)):
         for bk in fbank.get(i, {}):
@@ -287,22 +318,29 @@ def match(recs, pages, files, o):
             else:
                 r["st"] = "miss"
                 r["say"].append("이 금융기관 회신에 계좌번호가 없음 — 해지 · 이관 · 번호를 잘못 적었는지 확인")
+            if r["_else"]:
+                r["say"].append(f"다른 기관의 회신({_names(r['_else'])})에 이 계좌번호가 나옴 — 그 기관이 연계 · 담보 계좌로 적은 것이라 "
+                                "이 금융기관의 회신으로 보지 않음")
             continue
         best = None
         for pg, tk in hits:
             c = _cfix(pg)
             lo, hi = _line(c, tk["a"])
-            line = [n for n in c["nums"] if lo <= n[1] < hi and not (n[1] < tk["b"] and tk["a"] < n[2])]
+            rw = _rowof(c, tk["a"])
+            same = (lambda n, c=c, rw=rw: _rowof(c, n[1]) == rw) if rw is not None else (lambda n, lo=lo, hi=hi: lo <= n[1] < hi)
+            line = [n for n in c["nums"] if same(n) and not (n[1] < tk["b"] and tk["a"] < n[2])]
             on_line = [n for n in line if akey and akey in n[0]]
-            on_page = [n for n in c["nums"] if akey and akey in n[0] and not lo <= n[1] < hi] if not on_line else []
+            on_page = [n for n in c["nums"] if akey and akey in n[0] and not same(n)] if not on_line else []
             money = [n for n in line if _money(n[3])]
             score = 3 if on_line else 2 if on_page else 1 if not money else 0
             key = (score, not tk["mask"])
             if best is None or key > best[0]:
-                best = (key, pg, tk, on_line, on_page, money, lo, hi)
-        (score, _), pg, tk, on_line, on_page, money, lo, hi = best
-        ix = _cfix(pg)["ix"]
-        bh = dict(f=pg["f"], fname=files[pg["f"]]["name"], n=pg["n"], src=pg["src"], line=ix["text"][lo:hi].strip()[:300],
+                best = (key, pg, tk, on_line, on_page, money, lo, hi, rw)
+        (score, _), pg, tk, on_line, on_page, money, lo, hi, rw = best
+        c = _cfix(pg)
+        ix = c["ix"]
+        bh = dict(f=pg["f"], fname=files[pg["f"]]["name"], n=pg["n"], src=pg["src"],
+                  line=(_rowtext(c, rw) if rw is not None else ix["text"][lo:hi]).strip()[:300],
                   acct=vouch._hit(ix, pg, tk["a"], tk["b"], "mask" if tk["mask"] else "exact"),
                   amt=vouch._hit(ix, pg, *(on_line or on_page)[0][1:3]) if (on_line or on_page) else None,
                   nums=[vouch._hit(ix, pg, n[1], n[2]) for n in money[:6]] if score < 3 else [])
@@ -326,7 +364,11 @@ def match(recs, pages, files, o):
             r["say"].append(f"가린 번호({tk['raw']})로 찾음 — 자리 수와 보이는 숫자만 같음")
         if len(hits) > 1:
             r["say"].append(f"같은 계좌번호가 회신 {len(hits)}곳에 있음")
+        if r["_else"]:
+            r["say"].append(f"다른 기관의 회신({_names(r['_else'])})에도 이 계좌번호가 나옴")
 
+    for w in work:
+        w[0].pop("_else", None)
     rows = [w[0] for w in work]
     book = {w[2] for w in work if len(w[2]) >= 6}
     unrec, more = OrderedDict(), 0
@@ -599,12 +641,14 @@ def criteria():
             dict(name="계좌번호", how="장부 계좌번호의 숫자(하이픈 · 띄어쓰기를 뺌)가 회신 쪽에 한 번호로 그대로 있는지 — 숫자 6자리 이상일 때만. "
                                    "회신이 일부를 *로 가렸으면 자리 수가 같고 보이는 숫자(네 자리 이상)가 모두 같을 때만 같은 번호로 봄",
                  diff="그 금융기관 회신이 있는데 번호가 없으면 '회신에 없음', 회신이 없거나 글자가 없으면 '못 봄'. 가린 번호로 찾으면 '확인할 것'"),
-            dict(name="잔액", how="계좌번호가 있는 줄에 장부 잔액과 같은 숫자가 있는지 — 세 자리 쉼표 · 원 표시 · 소수점 아래 0은 상관없이, 음수는 절댓값. "
+            dict(name="잔액", how="계좌번호가 있는 줄(표 모양 회신은 같은 높이에 있는 칸을 한 줄로 봄)에 장부 잔액과 같은 숫자가 있는지 — 세 자리 쉼표 · 원 표시 · 소수점 아래 0은 상관없이, 음수는 절댓값. "
                                  "날짜 · 이율(%) · 다른 번호 안의 숫자는 금액으로 보지 않음",
                  diff="같은 줄에 다른 금액만 있으면 '차이'(그 줄의 금액을 적음). 같은 쪽 다른 줄에 있거나 그 줄에 금액이 없으면 '확인할 것'"),
-            dict(name="회신 파일 잇기", how="회신 파일을 어느 금융기관 것으로 볼지 — 계좌 목록 '회신 파일' 열 → 그 금융기관 계좌번호가 나온 파일 → "
-                                         "파일 이름에 금융기관 이름(은행 · (주)를 뺀 두 글자 이상)이 든 파일",
-                 diff="어느 금융기관 것인지 모르는 파일은 알림 — 그 파일에서도 '계좌 목록에 없는 번호'와 약정 글은 찾음"),
+            dict(name="회신 파일 잇기", how="회신 파일을 어느 금융기관 것으로 볼지 — 계좌 목록 '회신 파일' 열 → 파일 이름에 금융기관 이름(은행 · (주)를 뺀 "
+                                         "두 글자 이상. 다른 이름 안에 든 짧은 이름은 뺌 — 누리 ⊂ 누리카드)이 든 파일 → 열 · 이름으로 정해지지 않은 파일만 "
+                                         "그 금융기관 계좌번호가 나온 파일",
+                 diff="어느 금융기관 것인지 모르는 파일은 알림 — 그 파일에서도 '계좌 목록에 없는 번호'와 약정 글은 찾음. 다른 금융기관의 회신에 나온 "
+                      "계좌번호(증권사 회신의 연계 은행 계좌 등)는 그 계좌의 회신으로 보지 않고 계좌 대사에 따로 알림 — 그 금융기관은 '회신 받음'이 되지 않음"),
             dict(name="기준일", how="기준일을 넣으면 회신 파일마다 그 날짜가 여러 모양(2025-12-31 · 2025.12.31 · 2025년 12월 31일 등) 가운데 하나로 있는지",
                  diff="금융기관의 회신 파일 어디에도 없으면 진행표에 '다른 날 기준 잔액인지 확인'"),
             dict(name="계좌 목록에 없는 번호", how="회신 쪽에서 계좌번호 모양(숫자 10~16자리 — 하이픈으로 나뉘었거나 같은 줄에 '계좌')인데 계좌 목록에 없는 번호. "

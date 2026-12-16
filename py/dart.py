@@ -60,12 +60,28 @@ def api_key():
     return _key_order()[0]
 
 
+_REQ_ERR = getattr(requests, "RequestException", None)
+_KEY_IN = re.compile(r"(crtfc_key=)[^&\s'\")]+")
+
+
+def scrub(text):
+    """글에 섞인 인증키(crtfc_key=…)를 ***로 가린다 — 화면·로그에 남기는 오류 글에 쓴다."""
+    return _KEY_IN.sub(r"\1***", str(text))
+
+
 def _get(path, **params):
     order = _key_order()
     for i, k in enumerate(order):
         params["crtfc_key"] = k
-        r = requests.get(f"{API}/{path}", params=params, timeout=60)
-        r.raise_for_status()
+        try:
+            r = requests.get(f"{API}/{path}", params=params, timeout=60)
+            r.raise_for_status()
+        except Exception as ex:
+            if _REQ_ERR is None or not isinstance(ex, _REQ_ERR):
+                raise
+            code = getattr(getattr(ex, "response", None), "status_code", None)
+            raise RuntimeError(f"DART 서버 오류 (HTTP {code}) — 잠시 뒤 다시 해 보세요." if code else
+                               "DART에 접속하지 못했습니다 — 인터넷 연결과 DART 서버 상태를 확인하세요.") from None
         if _LIMIT.search(r.content[:300]):
             _spent[k] = dt.datetime.now(_KST).date().isoformat()
             if i + 1 < len(order):
@@ -205,7 +221,14 @@ def document_xml(rcept_no):
     p = os.path.join(CACHE, f"{rcept_no}.xml")
     if os.path.exists(p):
         return open(p, encoding="utf-8").read()
-    z = zipfile.ZipFile(io.BytesIO(_get("document.xml", rcept_no=rcept_no).content))
+    body = _get("document.xml", rcept_no=rcept_no).content
+    try:
+        z = zipfile.ZipFile(io.BytesIO(body))
+    except zipfile.BadZipFile:
+        st = re.search(rb'"status"\s*:\s*"(\d+)"|<status>\s*(\d+)\s*</status>', body[:400])
+        code = (st.group(1) or st.group(2)).decode() if st else "?"
+        raise RuntimeError("DART 하루 호출 한도(020)에 걸려 원문을 받지 못했습니다 — 내일 다시 하거나 여유 키를 넣으세요."
+                           if code == "020" else f"DART가 원문 대신 오류 답을 보냈습니다 (status {code})") from None
     names = sorted(z.namelist(), key=lambda n: (len(n), n))
     raw = z.read(names[0])
     t = None
@@ -956,8 +979,9 @@ def _first_match(seg, pats):
     return None
 
 
-def history(corp_code, bd_tm, kind="CB", items=None, val_date=None):
-    """회차별 전환가액 조정·잔액 변동 이력 (최신순). 각 항목에 근거를 붙인다."""
+def history(corp_code, bd_tm, kind="CB", items=None, val_date=None, missed=None):
+    """회차별 전환가액 조정·잔액 변동 이력 (최신순). 각 항목에 근거를 붙인다.
+    missed(목록)를 주면 원문을 읽지 못한 공시를 거기에 담는다 — 그 공시가 이 회차 것인지는 읽어야 알 수 있어 빠졌을 수 있다."""
     items = items if items is not None else disclosures(corp_code)
     word = {"CB": "전환", "BW": "신주인수권|행사", "EB": "교환"}[kind]
     out = []
@@ -971,7 +995,9 @@ def history(corp_code, bd_tm, kind="CB", items=None, val_date=None):
             continue
         try:
             p = plain(d["rcept_no"])
-        except Exception:
+        except Exception as ex:
+            if missed is not None:
+                missed.append({"rcept_no": d["rcept_no"], "date": _iso(d["rcept_dt"]), "report_nm": nm.strip(), "why": scrub(ex)})
             continue
         rc, date = d["rcept_no"], _iso(d["rcept_dt"])
         if re.search(r"가액의?\s*조정", nm):
@@ -1126,12 +1152,13 @@ def _ex_date(items, base):
     return _prev_weekday(base)
 
 
-def corporate_actions(corp_code, items=None):
+def corporate_actions(corp_code, items=None, missed=None):
     """주식 수가 바뀌는 사건. price_factor = 같은 회사 가치에서 주가가 몇 배가 되는지 (병합 5:1 → 5, 분할 1:5 → 0.2,
     무상증자 1주당 0.3주 → 1/1.3). 같은 이사회결의일의 정정 공시는 최신 것만 쓴다 (목록이 최신순).
     최신 정정이 부결·철회를 알리면 그 결정은 뺀다. 무상증자는 effective = 신주배정기준일(전환가 조정),
     listing = 권리락일(주가 단위가 바뀌는 날). 유무상증자결정은 무상 부분(Ⅱ)만 읽는다 — 유상 부분은 새 돈이 들어오는
-    증자라 주가 배율이 아니고, 전환가는 희석 조정 조항(다음 조정 공시)으로 반영된다 (rights_issue에 납입일만 남긴다)."""
+    증자라 주가 배율이 아니고, 전환가는 희석 조정 조항(다음 조정 공시)으로 반영된다 (rights_issue에 납입일만 남긴다).
+    missed(목록)를 주면 원문을 읽지 못한 공시를 거기에 담는다."""
     items = items if items is not None else disclosures(corp_code)
     acts = {}
     for d in items:
@@ -1140,7 +1167,9 @@ def corporate_actions(corp_code, items=None):
             continue
         try:
             p = plain(d["rcept_no"])
-        except Exception:
+        except Exception as ex:
+            if missed is not None:
+                missed.append({"rcept_no": d["rcept_no"], "date": _iso(d["rcept_dt"]), "report_nm": d["report_nm"].strip(), "why": scrub(ex)})
             continue
         kind = m.group(0).replace("결정", "")
         board = re.search(rf"이사회\s*결의일\s*(?:\(결정일\))?\s*{DATE}", p)

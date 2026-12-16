@@ -679,10 +679,24 @@ def judge(live, cash, base):
            "hot12": sum(b["next"]["amount"] for b in due if b["lean"] != "conv"), "cash": cash,
            "first": min(({"name": b["name"], **{k: b["next"][k] for k in ("date", "what", "amount")}} for b in due), key=lambda x: x["date"], default=None)}
     tot["cover"] = tot["due12"] / cash if cash else None
+    blind = [b for b in live if not b.get("next") or (b.get("put_unknown") and not b["in12"])]
+    tot["blind"], tot["blind_balance"] = len(blind), sum(b["balance"] or 0 for b in blind)
+    note = (f"상환일을 모르는 회차 {len(blind)}개 · 잔액 {_won(tot['blind_balance'])} ({_join(b['name'] for b in blind)}) — 조기상환일이나 만기를 읽지 못해 "
+            "12개월 안 상환 금액에 넣지 못했습니다. 사채 인수계약의 조기상환 조항과 만기를 확인하세요.") if blind else None
     if not live:
         return "na", "미상환 사채 없음", tot, None
     if not due:
-        return "good", "12개월 안 상환 없음", tot, None
+        return ("warn", "확인 필요", tot, note) if blind else ("good", "12개월 안 상환 없음", tot, None)
+    tone, say, tot, text = _judge_due(due, cash, base, tot)
+    if blind:
+        if tone == "good":
+            tone, say = "warn", "확인 필요"
+        text = f"{text} {note}" if text else note
+    return tone, say, tot, text
+
+
+def _judge_due(due, cash, base, tot):
+    """12개월 안 상환 금액을 현금과 견준다 → (tone, 상태 글, 합계, 알림 글 또는 None)."""
     names = _join(f"{b['name']} {b['next']['date']}" for b in sorted(due, key=lambda b: b["next"]["date"]))
     if not cash:
         return "warn", "현금 확인 불가", tot, f"12개월 안에 상환을 요구받을 수 있는 금액이 {_won(tot['due12'])}인데({names}) 재무상태표에서 현금을 읽지 못해 견주지 못했습니다."
@@ -812,7 +826,7 @@ def _check(corp_code, today):
     if dropped:
         sig.append({"tone": "warn", "text": "정정 공시로 조기상환청구권이 삭제된 회차: " + _join(b["name"] for b in dropped)
                     + " — 조기상환일을 넣지 않았으니, 삭제를 정한 합의서와 조건 변경 회계처리를 확인하세요."})
-    blind = [b for b in live if b["put_unknown"]]
+    blind = [b for b in live if b["put_unknown"] and b["in12"]]
     if blind:
         sig.append({"tone": "warn", "text": "조기상환일을 읽지 못한 회차: " + _join(b["name"] for b in blind) + " — 만기만 넣었으니 사채 인수계약의 조기상환 조항을 확인하세요."})
     lines = sheet_lines(sh, rep, base) if rep else []

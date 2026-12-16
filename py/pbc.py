@@ -77,13 +77,14 @@ DEFAULTS = dict(soon=3, months=12)
 
 def skey(s):
     """상태 글 → na · part · done · open · todo. 빈 글은 '', 알아보지 못하면 None."""
+    raw = re.sub(r"\s", "", str(s if s is not None else "")).lower()
+    if re.search(r"일부|부분|partial", raw):
+        return "part"
     t = jet._norm(s)
     if not t:
         return ""
     if t in SKEY:
         return SKEY[t]
-    if re.search(r"일부|부분|partial", t):
-        return "part"
     if t.startswith("미") or "예정" in t:
         return "open"
     return None
@@ -515,8 +516,9 @@ def criteria():
              for k, ws in _W.items()]
     return dict(
         checks=[
-            dict(name="받았는지", how="받은 날이 있으면 받음. 받은 날이 없으면 상태 글을 기준표 낱말로만 읽음(띄어쓰기 · 괄호 안 글 · 대소문자는 보지 않음). "
-                                   "'일부'가 든 글은 일부 받음, '미'로 시작하거나 '예정'이 든 글은 받지 않음. 받은 날 · 상태가 모두 빈 칸이면 받지 않은 것으로 봄 "
+            dict(name="받았는지", how="상태 글이 '해당 없음' 낱말이면 해당 없음, '일부' · '부분' · 'partial'이 들어 있으면(괄호 안이라도 — 받음(일부) · "
+                                   "제출(일부 미제출)) 받은 날이 있어도 일부 받음. 그 밖에는 받은 날이 있으면 받음. 받은 날이 없으면 상태 글을 기준표 낱말로만 읽음"
+                                   "(띄어쓰기 · 괄호 안 글 · 대소문자는 보지 않음) — '미'로 시작하거나 '예정'이 든 글은 받지 않음. 받은 날 · 상태가 모두 빈 칸이면 받지 않은 것으로 봄 "
                                    "(요청일 열이 있는데 요청일도 비었으면 '요청 전')",
                  diff="알아보지 못한 상태 글, 날짜로 읽지 못한 받은 날, 받은 날 · 상태 열이 모두 없는 목록은 '못 봄' — 받았는지 정하지 않음"),
             dict(name="기한", how="받지 않은 자료(일부 받음 · 요청 전 포함)의 기한이 오늘보다 앞이면 기한 넘음(지난 날 수), 오늘부터 '기한 임박 기준' 날수 안이면 기한 임박. "

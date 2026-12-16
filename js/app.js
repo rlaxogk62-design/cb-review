@@ -230,7 +230,7 @@ async function loadIssue(it, keepManual = false) {
     $('#resultCard').classList.add('hidden');
     if (!keepManual) st.assume = {};
     st.related = r.related || [];
-    renderFields(); renderAlerts(); renderReport(); renderAssume(); renderRelated();
+    renderFields(); renderAlerts(); renderReport(); renderAssume(); renderRelated(); renderStop(it);
     if (!keepManual) $('#placement').value = (st.fields['사모여부'] || {}).value === '공모' ? '0' : '1';
     checkRates();
     applyKindLayout(it, prevKind);
@@ -247,6 +247,20 @@ async function loadIssue(it, keepManual = false) {
   busy(false);
   await autoMarketData();
   return true;
+}
+
+/* 원문·조정 공시를 읽지 못했을 때: 빈 칸을 기본값으로 계산하지 않게 [평가 계산] 위에 멈춤 상자를 띄운다.
+ * 서버(engine_params)도 같은 표시(fields._stop)를 보고 계산을 거절한다 — 사용자가 '직접 확인함'을 고른 때만 ok. */
+function renderStop(it) {
+  const box = $('#stopBox'), s = (st.fields || {})._stop;
+  if (!s || !(s.value || []).length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  box.classList.remove('hidden');
+  box.innerHTML = `<div class="h">원문을 읽지 못해 계산을 멈췄습니다</div>
+    ${s.value.map((w) => `<div>${esc(w)}</div>`).join('')}
+    <div class="row"><button class="primary alt" type="button">다시 불러오기</button>
+      <label><input type="checkbox" ${s.ok ? 'checked' : ''}> 원문을 직접 확인함 — 빈 칸을 채웠으니 계산</label></div>`;
+  box.querySelector('button').onclick = () => loadIssue(it, true);
+  box.querySelector('input').onchange = (e) => { s.ok = e.target.checked; markStale(); };
 }
 
 /* ------------------------------------------------------------ 장부 대조 */
@@ -799,7 +813,9 @@ function rpSay(o) {                   // 회사 한 줄 요약
   if (!t.n) return '남아 있는 전환사채·신주인수권부사채·교환사채를 찾지 못했습니다.';
   const cash = t.cash ? ` — 현금성 자산 <b>${fdEok(t.cash)}</b>의 <b>${rpCover(t.cover)}</b>` : '';
   return `남은 사채 <b>${t.n}건 ${fdEok(t.balance)}</b> 가운데 12개월 안(${esc(o.h12)}까지)에 상환을 요구받을 수 있는 금액은 `
-    + (t.n12 ? `<b>${t.n12}건 ${fdEok(t.due12)}</b>${cash}. 가장 이른 날은 ${esc(t.first.date)} (${esc(t.first.name)} ${esc(t.first.what)}).` : '<b>없습니다</b>.');
+    + (t.n12 ? `<b>${t.n12}건 ${fdEok(t.due12)}</b>${cash}. 가장 이른 날은 ${esc(t.first.date)} (${esc(t.first.name)} ${esc(t.first.what)}).`
+      : (t.blind ? '공시로 확인된 것은 <b>없습니다</b>.' : '<b>없습니다</b>.'))
+    + (t.blind ? ` 다만 상환일을 모르는 회차 <b>${t.blind}건 ${fdEok(t.blind_balance)}</b>은 이 금액에 넣지 못했습니다 — 확인하세요.` : '');
 }
 function rpDetail(o) {
   const E = rp.evs, px = o.price;
