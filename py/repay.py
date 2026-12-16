@@ -131,6 +131,11 @@ def declared(rc):
     return bool(_OUT_TITLE.search(x) or _OUT_TITLE.search(re.sub(r"<[^>]+>", "", x)))
 
 
+def amt_unknown(row):
+    """미상환 사채 표의 잔액을 원으로 쓸 수 없는 줄인가 — 표에 단위 글이 없거나(단위 모름) 잔액 칸을 읽지 못함."""
+    return bool(row) and (("unit" in row and row["unit"] is None and bool(row["balance"])) or bool(row.get("unread")))
+
+
 def match(allx, table, base, said_none):
     """보고서 기준일에 남아 있던 회차 → (표의 회차 [{it, row, kind, seq}], 표 없이 발행결정으로 짐작한 회차, 쓴 (상품, 회차), 발행결정 묶음).
     표의 줄마다 같은 회차 번호의 발행결정 가운데 납입일이 표의 발행일과 가까운 것(가장 최근 정정본)을 붙인다.
@@ -141,7 +146,7 @@ def match(allx, table, base, said_none):
     out, used = [], set()
     for row in table or []:
         used.add((row["kind"], row["seq"]))
-        if not row["balance"]:
+        if not row["balance"] and not row.get("unread"):
             continue
         pool = []
         for (kind, seq), xs in groups.items():
@@ -396,6 +401,8 @@ def classify(sh, at_base, base):
         return {"tone": "na", "text": "별도 재무상태표를 찾지 못해 유동·비유동 분류를 견주지 못했습니다 (연결에는 종속회사의 사채가 섞일 수 있습니다).", "lines": []}
     if not sh["split"]:
         return {"tone": "na", "text": "재무상태표가 유동·비유동을 나누지 않아 분류를 견주지 못했습니다.", "lines": []}
+    if any(b["bal0"] is None for b in at_base):
+        return {"tone": "na", "text": "미상환 사채 표의 잔액 단위를 모르는 회차가 있어 유동·비유동 분류를 견주지 못했습니다.", "lines": []}
     cur, non = sh["mez"]["유동"], sh["mez"]["비유동"]
     lines = cur + non
     if not lines:
@@ -538,12 +545,13 @@ def build(c, f, fraw, st, ctx):
     changed = bool(row and row["maturity"] and said and row["maturity"] != said)
     years = dart.months_between(issue, maturity) / 12 if issue and maturity else 0
     perp = years >= PERP_YEARS
-    face = (row and row["face"]) or f.get("발행총액") or (it and dart.num(it.get("bd_fta")))
+    unk = amt_unknown(row)
+    face = (row and not unk and row["face"]) or f.get("발행총액") or (it and dart.num(it.get("bd_fta")))
     evs = events(f if it else None, issue, maturity, changed)
     unknown = put_unknown(c, f if it else None)
     cut = dart._iso(it["rcept_no"][:8]) if it and f.get("Put삭제") else None
     b = {"name": _name(kind, c["seq"]), "kind": kind, "seq": c["seq"], "rc": it and it["rcept_no"], "src": c.get("src") or "table",
-         "issue": issue, "maturity": maturity, "face": face, "bal0": (row and row["balance"]) or face or 0, "balance": st["bal"], "price": st["price"],
+         "issue": issue, "maturity": maturity, "face": face, "bal0": None if unk else (row and row["balance"]) or face or 0, "balance": st["bal"], "price": st["price"],
          "events": evs, "put_unknown": unknown, "top": 1.0 if perp else max([e["rate"] or 1.0 for e in evs] + [1.0]), "lines": [], "evs": [], "flags": [],
          "said": said if changed else None,
          "cut_late": cut if cut and cut > base else None}
@@ -552,7 +560,13 @@ def build(c, f, fraw, st, ctx):
         b["lines"].append(text)
         b["evs"].append(ev)
     g = row and ctx["cells"].get((row["seq"], row["issue"]))
-    if row:
+    if row and unk:
+        add(f"{base} 잔액을 원으로 읽지 못했습니다 — 정기보고서 '미상환 사채 발행현황' 표에 "
+            + ("잔액 칸을 읽지 못했습니다" if row.get("unread") else "금액 단위가 적혀 있지 않습니다 (단위 모름)")
+            + f" · 표에 적힌 잔액 '{row.get('raw_balance') or '-'}'. 원문 표에서 단위와 잔액을 확인하세요.", _row_ev(rep, g, "AMN"))
+        if b["balance"] is None:
+            b["flags"].append("잔액 단위 모름")
+    elif row:
         add(f"{base} 잔액 {_won(row['balance'])}" + (f" (발행 {_won(row['face'])})" if row["face"] and abs(row["face"] - row["balance"]) > 1 else "")
             + " — 정기보고서 '미상환 사채 발행현황' 표", _row_ev(rep, g, "AMN"))
     elif c.get("src") == "new":
@@ -561,7 +575,7 @@ def build(c, f, fraw, st, ctx):
     else:
         add(f"발행 {_won(face)} — 정기보고서에 미상환 사채 표가 없어 발행결정 공시와 그 뒤 공시로 잔액을 셌습니다.", _decision_ev(c, amount=face))
     h = st["bal_ev"]
-    if h and abs((h["balance"] or 0) - b["bal0"]) > 1:
+    if h and (b["bal0"] is None or abs((h["balance"] or 0) - b["bal0"]) > 1):
         add(f"그 뒤 {_HIST_WORD[h['type']]}({h['date']})로 지금 잔액 {_won(h['balance'])}", _hist_ev(h, (h.get("ev_balance") or {}).get("text")))
     for p in st["puts"][:3]:
         add(f"{p['date']} 조기상환 청구로 {_won(p.get('amount'))} 취득 — 취득사유: {(p.get('reason') or '')[:60]}", _hist_ev(p, None))
@@ -569,7 +583,7 @@ def build(c, f, fraw, st, ctx):
     b["base_next"] = first(evs, base, strict=True)
     b["base_cur"] = bool(b["base_next"]) and b["base_next"]["date"] <= _add_year(base, 1)
     if nxt:
-        amt = b["balance"] * (nxt["rate"] or 1.0)
+        amt = None if b["balance"] is None else b["balance"] * (nxt["rate"] or 1.0)
         b["next"] = {"date": nxt["date"], "what": nxt["what"], "rate": nxt["rate"], "est": nxt["est"], "amount": amt, "days": _days(today, nxt["date"])}
         rate = (f"상환율 {nxt['rate']:.4%}" + (" (공시의 수익률로 셈한 추정)" if nxt["est"] else "")) if nxt["rate"] else "상환율을 읽지 못해 원금으로 계산"
         puts = [e for e in evs if e["what"] == "조기상환"]
@@ -584,7 +598,8 @@ def build(c, f, fraw, st, ctx):
             tail = " · 발행결정 공시에 조기상환 조항 없음"
         else:
             tail = ""
-        add(f"가장 이른 상환 요구일 {nxt['date']} {nxt['what']} ({b['next']['days']}일 뒤) · {rate} → {_won(amt)}{tail}", _decision_ev(c, nxt) if it else None)
+        add(f"가장 이른 상환 요구일 {nxt['date']} {nxt['what']} ({b['next']['days']}일 뒤) · {rate} → "
+            + (_won(amt) if amt is not None else "금액 모름 (잔액 단위 모름)") + tail, _decision_ev(c, nxt) if it else None)
     else:
         b["next"] = None
     b["in12"] = bool(nxt) and nxt["date"] <= h12
@@ -674,15 +689,21 @@ def build(c, f, fraw, st, ctx):
 
 def judge(live, cash, base):
     """→ (tone, 상태 글, 합계, 알림 글 또는 None). cash = 현금성 자산(없으면 None)."""
-    due = [b for b in live if b["in12"]]
-    tot = {"n": len(live), "balance": sum(b["balance"] for b in live), "n12": len(due), "due12": sum(b["next"]["amount"] for b in due),
+    noamt = [b for b in live if b["balance"] is None]
+    due = [b for b in live if b["in12"] and b["balance"] is not None]
+    tot = {"n": len(live), "balance": sum(b["balance"] or 0 for b in live), "n12": len(due), "due12": sum(b["next"]["amount"] for b in due),
            "hot12": sum(b["next"]["amount"] for b in due if b["lean"] != "conv"), "cash": cash,
            "first": min(({"name": b["name"], **{k: b["next"][k] for k in ("date", "what", "amount")}} for b in due), key=lambda x: x["date"], default=None)}
     tot["cover"] = tot["due12"] / cash if cash else None
-    blind = [b for b in live if not b.get("next") or (b.get("put_unknown") and not b["in12"])]
+    blind = [b for b in live if b["balance"] is not None and (not b.get("next") or (b.get("put_unknown") and not b["in12"]))]
     tot["blind"], tot["blind_balance"] = len(blind), sum(b["balance"] or 0 for b in blind)
-    note = (f"상환일을 모르는 회차 {len(blind)}개 · 잔액 {_won(tot['blind_balance'])} ({_join(b['name'] for b in blind)}) — 조기상환일이나 만기를 읽지 못해 "
-            "12개월 안 상환 금액에 넣지 못했습니다. 사채 인수계약의 조기상환 조항과 만기를 확인하세요.") if blind else None
+    tot["noamt"] = len(noamt)
+    notes_ = [(f"상환일을 모르는 회차 {len(blind)}개 · 잔액 {_won(tot['blind_balance'])} ({_join(b['name'] for b in blind)}) — 조기상환일이나 만기를 읽지 못해 "
+               "12개월 안 상환 금액에 넣지 못했습니다. 사채 인수계약의 조기상환 조항과 만기를 확인하세요.") if blind else None,
+              (f"잔액 단위를 모르는 회차 {len(noamt)}개 ({_join(b['name'] for b in noamt)}) — 정기보고서 '미상환 사채 발행현황' 표에 금액 단위가 없거나 "
+               "잔액 칸을 읽지 못해 금액 합계에 넣지 못했습니다. 원문 표에서 단위와 잔액을 확인하세요.") if noamt else None]
+    note = " ".join(x for x in notes_ if x) or None
+    blind = blind + noamt
     if not live:
         return "na", "미상환 사채 없음", tot, None
     if not due:
@@ -736,6 +757,8 @@ def _check(corp_code, today):
     items = _try(("disc", corp_code), lambda: dart.disclosures(corp_code), 1800) or []
     if not items:
         memo.append("공시 목록을 받지 못했습니다.")
+    elif dart.cut_note(items):
+        memo.append(dart.cut_note(items))
     try:
         allx = screen._memo(("cb_list", corp_code), lambda: dart.cb_list(corp_code), ttl=1800)
     except Exception as ex:
@@ -789,12 +812,12 @@ def _check(corp_code, today):
         except Exception as ex:
             hist = []
             memo.append(f"{_name(c['kind'], c['seq'])}의 기준일 뒤 공시를 읽지 못했습니다: {ex}")
-        bal0 = row["balance"] if row else (dart.num(it.get("bd_fta")) or 0)
+        bal0 = None if amt_unknown(row) else row["balance"] if row else (dart.num(it.get("bd_fta")) or 0)
         st = state(hist, bal0, (row and row["price"]) or (f or {}).get("최초전환가격"))
         b = build(c, f, fraw, st, ctx)
         if src == "table":
             at_base.append(b)
-        if not b["balance"] or b["balance"] < 1:
+        if b["balance"] is not None and b["balance"] < 1:
             gone.append(f"{b['name']} — 기준일 뒤 전환·취득으로 잔액 0")
         elif b["maturity"] and b["maturity"] < today:
             gone.append(f"{b['name']} — 만기 {b['maturity']} 지남 (잔액 {_won(b['balance'])}, 상환·전환 여부는 다음 보고서에서 확인)")

@@ -212,6 +212,20 @@ def _filing_alerts(kind, fields, items, val_date, rep):
     return out
 
 
+def _gap_alerts(items, fa_err, fa):
+    """DART에서 받지 못했거나 잘라 읽은 것 — '없음'으로 보이지 않게 알림 목록에 남긴다."""
+    out = []
+    cut = dart.cut_note(items)
+    if cut:
+        out.append({"level": "warn", "cat": "공시", "title": "공시가 많아 앞선 공시를 읽지 못함",
+                    "why": cut + " 발행일이 그보다 앞이면 그 사이의 전환가 조정 · 전환청구 공시를 직접 확인하세요.", "items": []})
+    miss = fa_err or (fa or {}).get("audit_error")
+    if miss:
+        out.append({"level": "warn", "cat": "재무", "title": "재무·감사 정보를 읽지 못함",
+                    "why": f"{miss} — 감사의견 · 계속기업 · 결손 같은 재무 경보를 보지 못했습니다. [다시 불러오기]를 누르세요.", "items": []})
+    return out
+
+
 def load_note_issue(corp_code, rcept_no, val_date, kind, key):
     """정기보고서 주석의 RCPS·CPS·SO 한 건을 불러온다."""
     items = dart.disclosures(corp_code)
@@ -237,11 +251,15 @@ def load_note_issue(corp_code, rcept_no, val_date, kind, key):
                     fields[k2] = {"value": v2, "evidence": [], "conf": "low", "note": why}
         except Exception:
             pass
-    warnings = []
+    warnings, fa_err, stop = [], None, []
     try:
         fa = dart.fin_audit(corp_code, val_date)
     except Exception as ex:
-        fa, _ = {}, warnings.append(f"재무·감사 정보를 읽지 못했습니다: {ex}")
+        fa, fa_err = {}, str(ex)
+        warnings.append(f"재무·감사 정보를 읽지 못했습니다: {ex}")
+    if kind == "RCPS" and fa_err and fields.get("Put초일", {}).get("value"):
+        stop.append(f"재무제표를 읽지 못해 결손 여부를 확인하지 못했습니다 ({fa_err}) — 결손이면 배당가능초일이 만기일이 되어"
+                    "(상법 제345조) Put초일이 달라집니다")
     acc = (fa or {}).get("acc") or {}
     re_ = (acc.get("이익잉여금") or (None,))[0]
     if kind == "RCPS" and re_ is not None and re_ < 0 and fields.get("Put초일", {}).get("value"):
@@ -283,9 +301,14 @@ def load_note_issue(corp_code, rcept_no, val_date, kind, key):
     ev_alerts += _filing_alerts(kind, fields, items, val_date, rep)
     al, summary = dart.alerts(corp_code, fields, items, val_date, [], fa, "CB" if kind not in ("SO", "OPT") else kind)
     al = [a for a in al if a["cat"] != "조건"]
-    al = ev_alerts + _note_alerts(kind, fields, raw, fa, val_date, rep) + al
+    al = ev_alerts + _note_alerts(kind, fields, raw, fa, val_date, rep) + al + _gap_alerts(items, fa_err, fa)
     order = {"bad": 0, "warn": 1, "info": 2}
     al.sort(key=lambda x: (order[x["level"]], {"회차": 0, "규제": 1, "재무": 2, "감사": 2, "조건": 3, "공시": 4}.get(x["cat"], 5)))
+    if stop:
+        fields["_stop"] = {"value": stop}
+        al.insert(0, {"level": "bad", "cat": "회차", "title": "재무제표를 읽지 못해 계산을 멈췄습니다",
+                      "why": " / ".join(stop) + ". [다시 불러오기]를 누르세요. 결손 여부를 직접 확인해 배당가능초일을 채웠다면 "
+                             "[평가 계산] 위의 '원문을 직접 확인함'에 표시해야 계산합니다.", "items": []})
     _check_evidence(fields)
     issue = {"kind": kind, "rcept_no": rcept_no, "key": key, "bd_tm": fields["회차"]["value"], "note": True,
              "src": f"{rep['report_nm']} 주석" if rep else "정기보고서 주석"}
@@ -331,10 +354,12 @@ def load_issue(corp_code, rcept_no, val_date=None, kind=None, key=None):
     applied, term_warns = dart.reconcile_terms(fields, hist, [] if other else acts, dart.price_set_date(it), val_date)
     if other:
         acts = []
+    fa_err = None
     try:
         fa = dart.fin_audit(corp_code, val_date)
     except Exception as ex:
-        fa, _ = {}, warnings.append(f"재무·감사 정보를 읽지 못했습니다: {ex}")
+        fa, fa_err = {}, str(ex)
+        warnings.append(f"재무·감사 정보를 읽지 못했습니다: {ex}")
     al, summary = dart.alerts(corp_code, fields, items, val_date, hist, fa, it["kind"], issue=it, issues=issues)
     vd = val_date or dt.date.today().isoformat()
     for w in term_warns:
@@ -363,6 +388,7 @@ def load_issue(corp_code, rcept_no, val_date=None, kind=None, key=None):
             al.insert(0, {"level": "warn", "cat": "회차", "title": f"{txt} — 평가기준일 이후",
                           "why": f"야후·RAS 주가는 이 사건으로 소급조정돼 있어 평가기준일 주가를 {a['factor']:g}로 나눠 당시 실제 주가로 바꿉니다 (Temp 메모: KRX 수정전 주가). 변동성은 영향 없습니다.",
                           "items": [{"rcept_no": a["rcept_no"], "date": a["board"], "report_nm": a["report_nm"]}]})
+    al[:0] = _gap_alerts(items, fa_err, fa)
     if stop:
         fields["_stop"] = {"value": stop}
         al.insert(0, {"level": "bad", "cat": "회차", "title": "원문을 읽지 못해 계산을 멈췄습니다",

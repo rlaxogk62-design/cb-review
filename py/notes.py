@@ -71,7 +71,8 @@ def pick_report(items, val_date=None):
 
 def _transposed(tables):
     """'구분 | A | B …' 머리 행 + '항목 | 값 | 값 …' 행으로 된 주석 표 → [(열이름, {항목: 값}, 표 위치)].
-    항목명 없이 값만 있는 행(병합 칸)은 앞 항목에 이어 붙인다."""
+    항목명 없이 값만 있는 행(병합 칸)은 앞 항목에 이어 붙인다.
+    여러 열을 덮은 값 칸(COLSPAN — 회차마다 같은 조건을 한 칸으로 합친 것)은 덮은 열마다 같은 값으로 본다."""
     out = []
     for t in tables:
         rows = t["rows"]
@@ -86,12 +87,13 @@ def _transposed(tables):
         data = {n: {} for n in names}
         prev = None
         for r in rows[1:]:
-            if len(r) == len(names) + 1:
+            w = sum(c["span"] or 1 for c in r)
+            if w == len(names) + 1 and (r[0]["span"] or 1) == 1:
                 prev = r[0]["t"]
-                for n, c in zip(names, r[1:]):
+                for n, c in zip(names, [c for c in r[1:] for _ in range(c["span"] or 1)]):
                     data[n][prev] = c["t"]
-            elif len(r) == len(names) and prev:
-                for n, c in zip(names, r):
+            elif w == len(names) and prev:
+                for n, c in zip(names, [c for c in r for _ in range(c["span"] or 1)]):
                     data[n][prev] = (data[n][prev] + " " + c["t"]).strip()
         for n in names:
             out.append((n, data[n], t["pos"]))

@@ -808,14 +808,19 @@ async function rpRun() {
   rp.running = false;
   $('#rpStart').disabled = false; $('#rpStop').disabled = true;
 }
+function rpBal(t) {                  // 남은 잔액 — 단위를 모르는 회차는 빼고, 모두 모르면 0억이 아니라 '잔액 모름'
+  if (!t.noamt) return fdEok(t.balance);
+  return t.noamt >= t.n ? '(잔액 단위 모름)' : `${fdEok(t.balance)} (잔액 단위를 모르는 ${t.noamt}건 빼고)`;
+}
 function rpSay(o) {                   // 회사 한 줄 요약
   const t = o.totals;
   if (!t.n) return '남아 있는 전환사채·신주인수권부사채·교환사채를 찾지 못했습니다.';
   const cash = t.cash ? ` — 현금성 자산 <b>${fdEok(t.cash)}</b>의 <b>${rpCover(t.cover)}</b>` : '';
-  return `남은 사채 <b>${t.n}건 ${fdEok(t.balance)}</b> 가운데 12개월 안(${esc(o.h12)}까지)에 상환을 요구받을 수 있는 금액은 `
+  return `남은 사채 <b>${t.n}건 ${rpBal(t)}</b> 가운데 12개월 안(${esc(o.h12)}까지)에 상환을 요구받을 수 있는 금액은 `
     + (t.n12 ? `<b>${t.n12}건 ${fdEok(t.due12)}</b>${cash}. 가장 이른 날은 ${esc(t.first.date)} (${esc(t.first.name)} ${esc(t.first.what)}).`
-      : (t.blind ? '공시로 확인된 것은 <b>없습니다</b>.' : '<b>없습니다</b>.'))
-    + (t.blind ? ` 다만 상환일을 모르는 회차 <b>${t.blind}건 ${fdEok(t.blind_balance)}</b>은 이 금액에 넣지 못했습니다 — 확인하세요.` : '');
+      : (t.blind || t.noamt ? '공시로 확인된 것은 <b>없습니다</b>.' : '<b>없습니다</b>.'))
+    + (t.blind ? ` 다만 상환일을 모르는 회차 <b>${t.blind}건 ${fdEok(t.blind_balance)}</b>은 이 금액에 넣지 못했습니다 — 확인하세요.` : '')
+    + (t.noamt ? ` 잔액 단위를 모르는 회차 <b>${t.noamt}건</b>도 넣지 못했습니다 — 원문 표의 단위를 확인하세요.` : '');
 }
 function rpDetail(o) {
   const E = rp.evs, px = o.price;
@@ -851,7 +856,7 @@ function rpRender() {
       if (!z.o) return `<tr><td class="l">${esc(z.name)}</td><td colspan="3" class="l muted">${esc(z.state || '기다리는 중')}</td></tr>`;
       const o = z.o, t = o.totals, hot = o.signals.filter((s) => RP_HOT.includes(s.tone));
       return `<tr data-i="${i}" class="bkrow"><td class="l">${z.open ? '▾' : '▸'} <b>${esc(o.corp.corp_name)}</b><small>${esc(o.corp.stock_code || '')}${o.report ? ` · ${esc(o.report.t)}` : ''}</small></td>
-        <td class="l">${rpPill(o.tone, o.status)}<small>${t.n ? `남은 사채 ${t.n}건 ${fdEok(t.balance)}` : ''}</small></td>
+        <td class="l">${rpPill(o.tone, o.status)}<small>${t.n ? `남은 사채 ${t.n}건 ${rpBal(t)}` : ''}</small></td>
         <td>${t.n12 ? `${t.n12}건 ${fdEok(t.due12)}` : '-'}<small>${t.n12 ? (t.cash ? `현금성 자산 ${fdEok(t.cash)}의 ${rpCover(t.cover)}` : '현금 확인 불가') : (t.cash ? `현금성 자산 ${fdEok(t.cash)}` : '')}</small></td>
         <td class="l lshot fdhot">${hot.slice(0, 3).map((s) => `<span>${rpPill(s.tone)} ${esc(s.text.length > 74 ? `${s.text.slice(0, 73)}…` : s.text)}</span>`).join('')
           + (hot.length > 3 ? `<span class="muted">외 ${hot.length - 3}가지</span>` : '') || '<span class="muted">없음</span>'}</td></tr>`
@@ -869,7 +874,7 @@ function rpCsv() {
   ok.forEach(({ o }) => {
     const head = [o.corp.corp_name, o.corp.stock_code, o.asof], t = o.totals, px = o.price ? o.price.close : '';
     const row = (...xs) => lines.push([...head, ...xs].map(q).join(','));
-    row('회사 판정', `남은 사채 ${t.n}건`, o.status, r0(t.balance), t.first ? t.first.date : '', t.first ? t.first.what : '', '', r0(t.due12), '', px, o.fy.end,
+    row('회사 판정', `남은 사채 ${t.n}건${t.noamt ? ` (잔액 단위를 모르는 ${t.noamt}건은 잔액에서 뺌)` : ''}`, o.status, t.noamt && t.noamt >= t.n ? '' : r0(t.balance), t.first ? t.first.date : '', t.first ? t.first.what : '', '', r0(t.due12), '', px, o.fy.end,
       `12개월 안(${o.h12}까지) 상환 가능액 ${t.n12}건 ${rpWon(t.due12)}, 이 가운데 상환 쪽이 유리한 회차 ${rpWon(t.hot12)} / 현금성 자산 ${t.cash == null ? '확인 불가' : `${rpWon(t.cash)} (상환 가능액은 그 ${rpCover(t.cover)})`}`,
       o.report ? o.report.rc : '');
     o.bonds.forEach((b) => {

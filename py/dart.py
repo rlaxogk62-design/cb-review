@@ -12,6 +12,7 @@ import io
 import json
 import os
 import re
+import time
 import zipfile
 import xml.etree.ElementTree as ET
 
@@ -281,7 +282,7 @@ def plain(rcept_no):
     return re.sub(r"\s+", " ", t)
 
 
-_squashed = {}
+_squashed, _sq_fail = {}, {}
 
 
 def _sq(s):
@@ -313,13 +314,14 @@ def locate_evidence(e):
     if not rc:
         return False, e.get("text")
     if rc not in _squashed:
+        if time.time() - _sq_fail.get(rc, 0) < 120:
+            return False, e.get("text")
         try:
             _squashed[rc] = _sq(plain(rc))
         except Exception:
-            _squashed[rc] = None
+            _sq_fail[rc] = time.time()
+            return False, e.get("text")
     s = _squashed[rc]
-    if s is None:
-        return False, e.get("text")
     lab = _sq(e.get("label"))
     for v in _variants(e.get("text")):
         if lab:
@@ -352,7 +354,7 @@ def cb_list(corp_code):
                 raise RuntimeError("DART 조회가 막혔습니다 — " + str(ex).split(": ", 1)[-1]
                                    + ((f" (여유 키까지 키 {n}개 모두. " if n > 1 else " (") + "하루 호출 한도는 자정에 풀립니다)"
                                       if "사용한도" in str(ex) else "")) from None
-            continue
+            raise RuntimeError(f"DART에서 {kind} 발행결정 목록을 받지 못했습니다 — {scrub(ex)}") from None
         for r in j.get("list", []) or []:
             out.append({"kind": kind, "rcept_no": r["rcept_no"], "bd_tm": (r.get("bd_tm") or "").strip(),
                         "corp_cls": r.get("corp_cls"),
@@ -893,18 +895,38 @@ def parse_cb(raw, kind="CB", text=None):
     return f
 
 
+class Listing(list):
+    """공시 목록 (최신순). cut = (전체 건수, 받은 것 가운데 가장 이른 접수일) — 8쪽(800건)에서 잘랐을 때만."""
+    cut = None
+
+
 def disclosures(corp_code, years=6):
+    """최근 years년 공시 목록 (최신순). 하루 호출 한도 때문에 8쪽(800건)까지만 받고, 자르면 .cut에 적는다 (cut_note로 알린다)."""
     end = dt.date.today()
     bgn = end - dt.timedelta(days=365 * years)
-    out, page = [], 1
-    while page <= 8:
+    out, page = Listing(), 1
+    while True:
         j = _json("list.json", corp_code=corp_code, bgn_de=bgn.strftime("%Y%m%d"), end_de=end.strftime("%Y%m%d"),
                   page_no=page, page_count=100)
         out += j.get("list", []) or []
-        if page >= int(j.get("total_page", 1) or 1):
+        last = int(j.get("total_page", 1) or 1)
+        if page >= last:
+            break
+        if page >= 8:
+            out.cut = (int(j.get("total_count") or 0) or last * 100, _iso(out[-1]["rcept_dt"]) if out else None)
             break
         page += 1
     return out
+
+
+def cut_note(items):
+    """disclosures()가 공시 목록을 잘랐으면 알릴 글, 아니면 None."""
+    c = getattr(items, "cut", None)
+    if not c:
+        return None
+    n, since = c
+    return (f"공시가 {n:,}건이라 최근 {len(items):,}건" + (f"({since} 이후)" if since else "")
+            + "만 읽었습니다 — 그보다 앞선 공시(전환가 조정 · 전환청구 · 지출 공시 등)는 보지 못했습니다.")
 
 
 def _iso(d8):
@@ -1469,14 +1491,16 @@ def price_divisor_after(acts, val_date, today=None):
 
 
 def fin_audit(corp_code, val_date=None):
+    """사업보고서 주요계정·감사의견 → {year, div, acc, rcept_no, audit}. 그해 보고서가 없으면(013) 한 해 앞을 본다.
+    받지 못한 것(접속 실패 · 020 등)은 '없음'으로 두지 않고 오류를 낸다 — 감사의견만 못 받으면 audit_error에 적는다."""
     vd = dt.date.fromisoformat(val_date) if val_date else dt.date.today()
     out = {}
     y0 = min(vd.year, dt.date.today().year)
     for y in (y0, y0 - 1, y0 - 2):
         try:
             j = _json("fnlttSinglAcnt.json", corp_code=corp_code, bsns_year=str(y), reprt_code="11011")
-        except Exception:
-            continue
+        except Exception as ex:
+            raise RuntimeError(f"{y}년 사업보고서 주요계정을 받지 못했습니다 — {scrub(ex)}") from None
         rows = j.get("list") or []
         if not rows:
             continue
@@ -1492,8 +1516,8 @@ def fin_audit(corp_code, val_date=None):
             if first:
                 out["audit"] = {k: (first.get(k) or "").replace("\n", " ").strip()
                                 for k in ("adtor", "adt_opinion", "emphs_matter", "core_adt_matter", "adt_reprt_spcmnt_matter")}
-        except Exception:
-            pass
+        except Exception as ex:
+            out["audit_error"] = f"{y}년 감사의견을 받지 못했습니다 — {scrub(ex)}"
         break
     return out
 

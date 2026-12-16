@@ -183,7 +183,7 @@ def rights_raises(items, since, memo, codes=None):
     codes = codes or (lambda rc: notes._codes(rc)[0])
     floor = _add_year(since, -1).replace("-", "")
     docs = [d for d in items if _RI.search(d.get("report_nm") or "") and dart.own(d["report_nm"]) and d["rcept_dt"] >= floor]
-    vers, later, left = [], [], RI_CAP
+    vers, later, left, failed = [], [], RI_CAP, []
 
     def load(d):
         nonlocal left
@@ -191,6 +191,7 @@ def rights_raises(items, since, memo, codes=None):
         try:
             K = codes(d["rcept_no"])
         except Exception:
+            failed.append(d)
             return None
         purpose = [(k, name, dart.num(K.get(RI_CODE[k])) or 0) for k, name in PURPOSE]
         shares = sum(dart.num(K.get(c)) or 0 for c in ("CST_CNT", "PST_CNT"))
@@ -214,6 +215,10 @@ def rights_raises(items, since, memo, codes=None):
         load(later.pop(0))
     if later:
         memo.append(f"유상증자결정 공시가 많아 {RI_CAP}건만 읽었습니다 (읽지 않은 것 {len(later)}건 — 납입일·목적이 바뀐 흐름 일부가 빠질 수 있음).")
+    if failed:
+        memo.append(f"유상증자결정 공시 {len(failed)}건의 원문을 읽지 못해 조달 목록에서 빠졌습니다 ("
+                    + ", ".join(f"{dart._iso(d['rcept_dt'])} {_sq(d['report_nm'])}" for d in failed[:3]) + (" 외" if len(failed) > 3 else "")
+                    + ") — 다시 점검하세요.")
     groups = {}
     for v in sorted(vers, key=lambda v: v["rc"]):
         groups.setdefault((v["board"], v["method"]) if v["board"] else (v["rc"],), []).append(v)
@@ -690,6 +695,10 @@ def parse_out(cat, x):
         F(r"((?:취득|양수|대여|투자|지급)\s*(?:예정\s*)?(?:금액|가액))\s*\(\s*원\s*\)\s*(?:\(\s*[A-Z]\s*\)\s*)?" + _NUM)
     if m:
         o.update(amount=dart.num(m.group(2)), amt_label=_sq(m.group(1)), amt_raw=m.group(2))
+        cur = re.match(r"\s*\(?\s*(?:([A-Z]{3})\b|(미\s*달러|달러|유로|엔화|위안))", t[m.end():m.end() + 30])
+        code = cur and (cur.group(1) or {"달러": "USD", "유로": "EUR", "엔화": "JPY", "위안": "CNY"}[re.sub(r"\s|미", "", cur.group(2))])
+        if cat == "사채 만기 전 취득" and code and code != "KRW":
+            o.update(amount=None, cur=code)
     r = F(r"(자기자본)\s*대비\s*\(\s*%\s*\)\s*(?:\(\s*[A-Z/]+\s*\)\s*)?([\d.]+)") or F(r"(자산총액|총자산)\s*대비\s*\(\s*%\s*\)\s*(?:\(\s*[A-Z/]+\s*\)\s*)?([\d.]+)")
     if r:
         o.update(ratio=float(r.group(2)), ratio_of=r.group(1))
@@ -788,7 +797,7 @@ def outflows(items, since, memo, read=None):
     for d, cat, nm, bare in cands:
         if not nm.startswith("["):
             first_days.setdefault((cat, not dart.own(nm)), []).append(dart._iso(d["rcept_dt"]))
-    out, later, n, unread = [], {}, 0, 0
+    out, later, n, unread, failed = [], {}, 0, 0, 0
     for d, cat, nm, bare in cands:
         fixed, sub, filed = nm.startswith("["), not dart.own(nm), dart._iso(d["rcept_dt"])
         days = first_days.get((cat, sub), [])
@@ -808,7 +817,7 @@ def outflows(items, since, memo, read=None):
             try:
                 o.update(parse_out(cat, read(d["rcept_no"])), read=True)
             except Exception:
-                pass
+                failed += 1
         else:
             unread += 1
         newer = next((p for p in chain if _same_party(p, o)), None) if o["read"] or alone or fixed else None
@@ -831,6 +840,8 @@ def outflows(items, since, memo, read=None):
         out.append(o)
     if unread:
         memo.append(f"지출 공시가 많아 {DOC_CAP}건만 원문을 읽었습니다 (나머지 {unread}건은 제목만 — 금액은 원문에서 확인).")
+    if failed:
+        memo.append(f"지출 공시 {failed}건의 원문을 읽지 못했습니다 — 그 공시는 금액·상대방 없이 제목만 실었습니다 (원문에서 확인).")
     out = [o for o in out if o["date"] >= since]
     out.sort(key=lambda o: (o["date"], o["rc"]), reverse=True)
     _rolls(out)
@@ -857,7 +868,8 @@ def _rolls(outs):
 
 def _out_say(o):
     who = o.get("who") and (o["who"] + (f" ({o['rel']})" if o.get("rel") else ""))
-    head = f"{o['cat']} {_amt(o['amount']) if o.get('amount') is not None else '(금액은 원문 확인)'}"
+    head = (f"{o['cat']} {o['cur']} {o['amt_raw']}(환산 안 함)" if o.get("cur") else
+            f"{o['cat']} {_amt(o['amount']) if o.get('amount') is not None else '(금액은 원문 확인)'}")
     bits = [o.get("what"), who]
     tail = [f"파는 쪽 {o['seller']}" if o.get("seller") else None,
             f"상대방과의 관계: {o['rel_party']}" if o.get("rel_party") and o.get("rel_party") != o.get("rel") else None,
@@ -1123,6 +1135,8 @@ def build(raises, table, rep, outs, items, today, since, read=None, memo=None):
                 continue
             amt, tie, want = o.get("amount") or 0, _tie(o), OUT_PURPOSE.get(o["cat"])
             big = bool(r["amount"]) and amt >= r["amount"] * BIG
+            unk = o.get("amount") is None
+            amt_say = "(금액을 읽지 못함 — 원문 확인)" if unk else _amt(amt)
             who = f" (상대방 {o['who']}" + (f", {_rel_say(o)}" if _rel_say(o) else "") + ")" if o.get("who") else ""
             if o["cat"] == "금전대여":
                 n = len(o.get("rolls") or [])
@@ -1130,13 +1144,13 @@ def build(raises, table, rep, outs, items, today, since, read=None, memo=None):
                                    f"{when} 금전대여 {_amt(o.get('amount'))}{who}" + (f" — {_roll_say(o)}" if n else "")
                                    + " — 대여 목적과 회수 가능성(담보·상환 능력" + (", 연장한 까닭과 이자를 실제로 받았는지" if n else "")
                                    + "), 상대방이 최대주주·임원과 이어져 있는지 확인하세요."))
-            elif o["cat"] in ("타법인 출자", "영업양수", "유형자산 취득") and r["cats"] and want not in r["cats"] and big and -30 <= o["gap"] <= SOON_DAYS:
-                r["flags"].append(("warn" if o["cat"] == "유형자산 취득" else "bad",
-                                   f"조달 목적({' · '.join(PNAME[k] for k, _ in PURPOSE if k in r['cats'])})에 없던 {o['cat']} {_amt(amt)}이 {when} 공시됐습니다{who}"
+            elif o["cat"] in ("타법인 출자", "영업양수", "유형자산 취득") and r["cats"] and want not in r["cats"] and (big or unk) and -30 <= o["gap"] <= SOON_DAYS:
+                r["flags"].append(("warn" if o["cat"] == "유형자산 취득" or unk else "bad",
+                                   f"조달 목적({' · '.join(PNAME[k] for k, _ in PURPOSE if k in r['cats'])})에 없던 {o['cat']} {amt_say}이 {when} 공시됐습니다{who}"
                                    " — 이 조달금이 쓰였는지, 대상의 실체와 가격 산정 근거를 확인하세요."))
-            elif tie and big and o["cat"] != "사채 만기 전 취득":
-                r["flags"].append(("bad" if tie == "owner" else "warn",
-                                   f"{when} {o['cat']} {_amt(amt)}의 상대방이 회사 쪽과 이어져 있습니다{who} — 거래 조건이 제3자와 같은지 확인하세요."))
+            elif tie and (big or unk) and o["cat"] != "사채 만기 전 취득":
+                r["flags"].append(("bad" if tie == "owner" and not unk else "warn",
+                                   f"{when} {o['cat']} {amt_say}의 상대방이 회사 쪽과 이어져 있습니다{who} — 거래 조건이 제3자와 같은지 확인하세요."))
         if len(back) >= 2 or (back and r["amount"] and sum(o["amount"] for o in back) >= r["amount"] * 0.3):
             total = sum(o["amount"] for o in back)
             r["flags"].append(("warn", f"이 조달 뒤 1년 안에 앞선 사채를 만기 전에 {len(back)}번, 모두 {_amt(total)} 되샀습니다 (조기상환 청구 등) — 조달금이 옛 사채를 갚는 데 쓰였는지 보세요."))
@@ -1172,6 +1186,7 @@ def signals(raises, outs, risky, items, since):
             for tone, text in r["flags"]:
                 if tone == want:
                     out.append({"tone": tone, "text": f"[{r['name']} · {r['pay'] or r['decided'] or '날짜 없음'}] {text}"})
+    k = len(out)
     add = lambda tone, text: out.append({"tone": tone, "text": text})
     if risky:
         add("warn", "미사용 자금을 예금이 아닌 곳(" + ", ".join(risky[:4]) + ")으로 운용한다고 적혀 있습니다 — 실재성과 평가, 회수 가능성을 확인하세요.")
@@ -1208,7 +1223,11 @@ def signals(raises, outs, risky, items, since):
                     " — 회수가 미뤄지는 까닭과 회수 가능성을 확인하세요.")
     if len(loose) > len(heavy):
         add("info", f"조달과 이어지지 않는 시기의 금전대여·타법인 출자가 {len(loose) - len(heavy)}건 있습니다 (아래 지출 공시 목록) — 자금의 원천을 따로 확인하세요.")
-    return out[:14]
+    per, comp = out[:k], out[k:]
+    room = max(14 - len(comp), 4)
+    if len(per) > room:
+        per = per[:room - 1] + [{"tone": "info", "text": f"조달마다의 알림이 {len(per) - room + 1}건 더 있습니다 — 아래 조달 목록의 각 줄에 모두 있습니다."}]
+    return per + comp
 
 
 def _check(corp_code, today):
@@ -1219,6 +1238,8 @@ def _check(corp_code, today):
     items = _try(("disc", corp_code), lambda: dart.disclosures(corp_code), 1800) or []
     if not items:
         memo.append("공시 목록을 받지 못했습니다.")
+    elif dart.cut_note(items):
+        memo.append(dart.cut_note(items))
     names = {d["rcept_no"]: d.get("report_nm") or "" for d in items}
     raises = bond_raises(corp_code, since, memo, names) + rights_raises(items, since, memo)
     rep, table = report_table(items, memo)

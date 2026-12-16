@@ -724,15 +724,16 @@ class _Page:
 
 def _layout(glyphs):
     """찍힌 순서의 글자들 → 줄(붙어 있는 글의 한 토막 — 표의 한 칸)마다 낱말 [글, x, y, 너비, 높이] (쪽 왼쪽 위 기준, 포인트)."""
-    lines, cur, word, prev, pending, seen = [], None, None, None, False, set()
+    lines, cur, word, prev, pending, seen = [], None, None, None, False, {}
     for ch, x0, x1, base, hh, asc, desc in glyphs:
         blank = not ch.strip()
         if not blank:
-            q = max(0.5, 0.2 * hh)
+            q = max(0.3, 0.1 * hh)
             kx, ky = int(x0 // q), int(base // q)
-            if any((ch, kx + i, ky + j) in seen for i in (-1, 0, 1) for j in (-1, 0, 1)):
+            if any(abs(x0 - px) <= q and abs(base - py) <= q
+                   for i in (-1, 0, 1) for j in (-1, 0, 1) for px, py in seen.get((ch, kx + i, ky + j), ())):
                 continue
-            seen.add((ch, kx, ky))
+            seen.setdefault((ch, kx, ky), []).append((x0, base))
         same = (prev is not None and abs(base - prev[2]) <= 0.3 * max(hh, prev[3]) and 0.6 <= hh / prev[3] <= 1.67
                 and -0.5 * hh <= x0 - prev[1] <= 1.5 * hh)
         if blank:
@@ -766,7 +767,7 @@ def _box(pdf, v):
 
 
 def read(data):
-    """PDF 바이트 → 쪽 목록 [{n, w, h, rotate, chars, lines: [[[낱말, x, y, 너비, 높이], …], …]}].
+    """PDF 바이트 → 쪽 목록 [{n, w, h, rotate, chars, bad, lines: [[[낱말, x, y, 너비, 높이], …], …]}]. bad = 글꼴에 글자표가 없어 풀지 못한 글자(�) 수.
     자리는 화면에 보이는 쪽(돌리고 자른 뒤)의 왼쪽 위에서 잰 포인트다. 읽을 수 없으면(PDF가 아님 · 암호 · 쪽 없음) 빈 목록."""
     data = bytes(data or b"")
     if b"%PDF" not in data[:1024]:
@@ -827,7 +828,8 @@ def read(data):
         except (PdfError, TypeError, ValueError, IndexError, RecursionError, zlib.error):
             pass
         lines = _layout(page.glyphs)
-        out.append({"n": n, "w": w, "h": h, "rotate": rot, "chars": sum(len(x[0]) for ln in lines for x in ln), "lines": lines})
+        out.append({"n": n, "w": w, "h": h, "rotate": rot, "chars": sum(len(x[0]) for ln in lines for x in ln),
+                    "bad": sum(x[0].count("\ufffd") for ln in lines for x in ln), "lines": lines})
     return out
 
 

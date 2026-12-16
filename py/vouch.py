@@ -40,6 +40,7 @@ MAX_PDFS = 300
 MAX_BYTES = 200 * 1024 * 1024
 MAX_OCR_PAGES = 300
 MIN_CHARS = 10
+MAX_BAD = 0.2
 MAX_SAMPLES = 5000
 SHOW_WORDS = 3000
 _FILES = OrderedDict()
@@ -144,7 +145,7 @@ def read_samples(name, data, cmap=None, sheet=None):
 
 def _ocr_why():
     if contract is None:
-        return "웹판은 글자 인식을 하지 않습니다 — 글자가 없는 쪽(스캔)은 PC 대시보드에서 읽어 주세요"
+        return "웹판은 글자 인식을 하지 않습니다 — 글자가 없는 쪽(스캔)이나 풀 수 없는 글꼴로 된 쪽은 PC 대시보드에서 읽어 주세요"
     ok, why = contract.ocr_ready()
     return "" if ok else why
 
@@ -155,8 +156,9 @@ def read_pdf(fi, name, data, budget, ready=None):
         tp = pdftext.read(data)
     except Exception:
         tp = []
-    pages = [dict(f=fi, n=p["n"], W=float(p["w"]) or 1.0, H=float(p["h"]) or 1.0, src="text" if p["chars"] >= MIN_CHARS else "none",
-                  lines=p["lines"] if p["chars"] >= MIN_CHARS else [], img=None) for p in tp]
+    texty = lambda p: p["chars"] - p.get("bad", 0) >= MIN_CHARS and p.get("bad", 0) <= MAX_BAD * p["chars"]
+    pages = [dict(f=fi, n=p["n"], W=float(p["w"]) or 1.0, H=float(p["h"]) or 1.0, src="text" if texty(p) else "none",
+                  lines=p["lines"] if texty(p) else [], img=None) for p in tp]
     empty = [p for p in pages if p["src"] == "none"]
     if tp and not empty:
         return pages, "", 0
@@ -168,18 +170,18 @@ def read_pdf(fi, name, data, budget, ready=None):
     if why:
         if not tp:
             return [], "PDF를 읽지 못했습니다 — 암호가 걸렸거나 PDF가 아니거나, 글자가 없는 PDF입니다. " + why, 0
-        return pages, f"글자가 없는 쪽 {len(empty)}개는 읽지 못함 — {why}", 0
+        return pages, f"글자가 없거나 풀 수 없는 글꼴인 쪽 {len(empty)}개는 읽지 못함 — {why}", 0
     if count > budget:
         if not tp:
             return [], f"글자 인식할 쪽이 한 번에 {MAX_OCR_PAGES}쪽을 넘어 읽지 않음 — 파일을 나눠 넣어 주세요", 0
-        return pages, f"글자가 없는 쪽 {len(empty)}개는 읽지 못함 — 글자 인식은 한 번에 {MAX_OCR_PAGES}쪽까지", 0
+        return pages, f"글자가 없거나 풀 수 없는 글꼴인 쪽 {len(empty)}개는 읽지 못함 — 글자 인식은 한 번에 {MAX_OCR_PAGES}쪽까지", 0
     try:
         op = contract.read_pdf(data)
     except Exception as e:
         msg = str(e) if isinstance(e, getattr(contract, "ContractError", ())) else "글자 인식을 하지 못했습니다"
         if not tp:
             return [], msg, 0
-        return pages, f"글자가 없는 쪽 {len(empty)}개는 읽지 못함 — {msg}", 0
+        return pages, f"글자가 없거나 풀 수 없는 글꼴인 쪽 {len(empty)}개는 읽지 못함 — {msg}", 0
     byn = {p["n"]: p for p in pages}
     out, done = [], 0
     for p in op:
@@ -434,7 +436,7 @@ def match(samples, pages, files, o):
             cand = [pg for i in fs for pg in byfile[i]]
         seen = [pg for pg in cand if pg["src"] != "none"]
         if not seen:
-            r["say"].append("찾아볼 쪽에 글자가 없음 (스캔 — 글자 인식을 하지 못함)" if cand else "찾아볼 쪽이 없음")
+            r["say"].append("찾아볼 쪽에 읽을 글자가 없음 (스캔이거나 풀 수 없는 글꼴 — 글자 인식을 하지 못함)" if cand else "찾아볼 쪽이 없음")
             continue
         best, amt_where = None, []
         for pg in seen:
@@ -458,6 +460,9 @@ def match(samples, pages, files, o):
             r["say"].append("금액을 찾지 못함" + (f" — {'·'.join(got)}가 있는 쪽을 보여 줌" if got else ""))
             continue
         r["st"] = "ok"
+        if not s["date"] and s["dtext"]:
+            r["st"] = "part"
+            r["say"].append(f"표본 일자 '{s['dtext'][:20]}'를 날짜로 읽지 못해 날짜를 견주지 않음")
         if h["amt"]["how"] == "alt":
             r["st"] = "part"
             r["say"].append(f"금액을 {h['amt']['why']}으로 찾음")
@@ -653,7 +658,7 @@ def criteria():
         verdicts=[dict(k="ok", name="일치", say="금액과 표본 목록에 있는 날짜 · 거래처 · 증빙 번호를 한 쪽에서 모두 찾음"),
                   dict(k="part", name="일부", say="금액은 찾았으나 날짜 · 거래처 · 증빙 번호 가운데 못 찾은 것이 있거나, 부가세 금액으로 찾았거나, 같은 증빙을 다른 건도 씀"),
                   dict(k="miss", name="못 찾음", say="글자가 있는 쪽 어디에도 그 금액이 없음 — 거래처 · 날짜가 있는 쪽이 있으면 그 쪽을 보여 줌"),
-                  dict(k="unseen", name="못 봄", say="표본 금액이 없음 · 증빙 파일을 넣지 않았거나 이름이 같은 파일이 없음(비슷한 이름은 알려 줌) · 찾아볼 쪽에 글자가 없음(스캔인데 글자 인식을 못 함)")],
+                  dict(k="unseen", name="못 봄", say="표본 금액이 없음 · 증빙 파일을 넣지 않았거나 이름이 같은 파일이 없음(비슷한 이름은 알려 줌) · 찾아볼 쪽에 읽을 글자가 없음(스캔이거나 풀 수 없는 글꼴인데 글자 인식을 못 함)")],
         why=[dict(p="ISA 530 문단 9", say="표본으로 고른 건마다 목적에 맞는 감사절차를 수행해야 함"),
              dict(p="ISA 530 문단 11", say="고른 건에 설계한 절차나 알맞은 대체 절차를 적용할 수 없으면(예: 증빙을 잃어버림) 세부테스트에서는 왜곡표시로 봄"),
              dict(p="ISA 500 문단 11", say="한 출처의 증거가 다른 출처와 맞지 않으면 절차를 어떻게 바꾸거나 더할지 정하고 다른 부분에 미칠 영향을 생각해야 함")],
@@ -661,7 +666,7 @@ def criteria():
         opts=[dict(name="날짜 폭", say=f"기본 {DEFAULTS['days']}일 — 같은 날이 없을 때 이 날수 안의 날짜를 '며칠 차이'로 보여 줌. 0이면 같은 날만"),
               dict(name="부가세 금액도 찾기", say="기본 끔 — 켜면 표본 금액에 부가세를 더한 금액 · 뺀 금액도 찾고 '일부'로 둠 (공급가액과 합계금액이 섞인 표본일 때)")],
         read=["글자가 들어 있는 PDF(워드 · 한글 · 전자세금계산서에서 만든 것)는 글자를 그대로 읽어 숫자를 틀리지 않음",
-              "글자가 없는 쪽(스캔)은 PC판에서만 윈도우 한국어 글자 인식으로 읽음 — 숫자를 틀리게 읽을 수 있으니 칠한 자리를 그림으로 확인. 웹판은 그 쪽을 '글자 없음'으로 둠",
+              "글자가 없는 쪽(스캔)과 풀 수 없는 글꼴로 된 쪽(글자의 2할 넘게 �로 읽힘)은 PC판에서만 윈도우 한국어 글자 인식으로 읽음 — 숫자를 틀리게 읽을 수 있으니 칠한 자리를 그림으로 확인. 웹판은 그 쪽을 '글자 없음'으로 둠",
               f"글자 인식은 한 번에 {MAX_OCR_PAGES}쪽까지 · 증빙 PDF는 {MAX_PDFS}개 · 합계 {MAX_BYTES // 1024 // 1024}MB까지",
               "⑩ 표본감사 조서 엑셀을 넣으면 '표본' 시트를 읽음. 제목 줄은 첫 30줄에서 찾고, 모르는 제목이면 '열 맞추기'에서 고름"],
         skip=["증빙이 진짜인지(위조 · 변조), 승인 · 서명 · 날인이 있는지 — 눈으로 확인",

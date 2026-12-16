@@ -276,6 +276,7 @@ def parse_notice(t):
     return {"ends": [ends.group(1), ends.group(2)] if ends else None, "con": con, "sep": sep,
             "eq_ctrl": _vals(ero, r"자기자본(?:\s*\[[^\]]*\])?", 2), "cap": _vals(ero, "자본금", 2),
             "loss": _vals(loss, "법인세비용차감전계속사업손실", 3), "eq_all": _vals(loss, r"자기자본(?:\s*\[[^\]]*\])?", 3),
+            "loss_row": bool(re.search("법인세비용차감전계속사업손실", loss)),
             "excl": excl.group(1) if excl else None, "auditor": aud.group(1) if aud else None}
 
 
@@ -342,7 +343,8 @@ def build_years(annual, notice):
                 continue
             y = yrs.setdefault(_add_year(notice["ends"][0], -k), dict.fromkeys(_EMPTY))
             ev = y.setdefault("ev", {})
-            y["loss"] = v or 0.0
+            if v is not None or notice.get("loss_row", True):
+                y["loss"] = v or 0.0
             if v:
                 ev["loss"] = (rc, title, _mark("법인세비용차감전계속사업손실", _won(v), sec=_SEC_LOSS))
             if notice["eq_all"][k] is not None:
@@ -444,16 +446,17 @@ def _loss_hit(loss, eq):
     return loss >= LOSS_MIN and loss / eq > LOSS_RATIO, loss / eq
 
 
-def _loss_line(tag, loss, eq, ratio, hit, tail=""):
+def _loss_line(tag, loss, eq, ratio, hit, tail="", unknown=False):
     if loss <= 0:
         return f"{tag}: 손실 아님"
     r = "자기자본 모름" if eq is None else "자기자본 0 이하" if eq <= 0 else _pct(ratio)
-    return f"{tag}: 손실 {_eok(loss)} ÷ 자기자본 {_eok(eq)} = {r}" + (" → 요건 해당" + tail if hit else "")
+    return (f"{tag}: 손실 {_eok(loss)} ÷ 자기자본 {_eok(eq)} = {r}" + (" → 요건 해당" + tail if hit else "")
+            + (" → 해당 여부를 판정하지 못함" if unknown else ""))
 
 
 def row_loss(yrs, last, cur, consol):
     prev, prev2 = _add_year(last, -1), _add_year(last, -2)
-    lines, hits, lossy = [], {}, {}
+    lines, hits, lossy, unk = [], {}, {}, set()
     for e in (prev2, prev, last):
         y = yrs.get(e)
         if not y or (y.get("pretax") is None and y.get("loss") is None):
@@ -461,20 +464,29 @@ def row_loss(yrs, last, cur, consol):
         loss = y["loss"] if y.get("loss") is not None else max(-y["pretax"], 0.0)
         hit, ratio = _loss_hit(loss, y.get("equity"))
         hits[e], lossy[e] = hit, loss > 0
-        lines.append((_loss_line(_fy(e), loss, y.get("equity"), ratio, hit),
+        if loss >= LOSS_MIN and y.get("equity") is None:
+            unk.add(e)
+        lines.append((_loss_line(_fy(e), loss, y.get("equity"), ratio, hit, unknown=e in unk),
                       _evj(y, "loss" if "loss" in (y.get("ev") or {}) else "pretax", "equity")))
-    n3 = sum(hits.values())
-    n2 = int(hits.get(last, False)) + int(hits.get(prev, False))
-    desig = n3 >= 2 and lossy.get(last, False)
+
+    def verdict(h):
+        n3_, n2_ = sum(h.values()), int(h.get(last, False)) + int(h.get(prev, False))
+        return n3_, n2_, n3_ >= 2 and lossy.get(last, False)
+    n3, n2, desig = verdict(hits)
+    worst = verdict({**hits, **{e: True for e in unk}})
+    amb = (worst[2] and not desig) or (bool(worst[1]) and not n2)
     st = "na" if last not in hits else "hit" if desig else "near" if n2 else "ok"
     if desig:
         lines.append(f"최근 3년 중 {n3}회 해당하고 {_fy(last)}에도 손실 — 관리종목 지정 사유")
-    value, room = (f"최근 3년 중 {n3}회" if hits else "-"), "2회면 지정 사유"
+    value, room = (f"최근 3년 중 {n3}회" + (f" · {len(unk)}개 연도 모름" if unk else "") if hits else "-"), "2회면 지정 사유"
     if cur and cur.get("pretax") is not None:
         loss = max(-cur["pretax"], 0.0)
         hit, ratio = _loss_hit(loss, cur.get("equity"))
-        lines.append((_loss_line(f"{_fy(cur['fy_end'])} {cur['label']} 누적", loss, cur.get("equity"), ratio, hit, " (사업연도 말까지 이어지면)"),
+        cur_unk = loss >= LOSS_MIN and cur.get("equity") is None
+        lines.append((_loss_line(f"{_fy(cur['fy_end'])} {cur['label']} 누적", loss, cur.get("equity"), ratio, hit, " (사업연도 말까지 이어지면)",
+                                 unknown=cur_unk),
                       _evj(cur, "pretax", "equity")))
+        amb = amb or (cur_unk and cur["follows"] and last in hits and not desig)
         if cur["follows"] and last in hits:
             after, nxt = n2 + int(hit), "ok"
             if desig and hit:
@@ -498,6 +510,9 @@ def row_loss(yrs, last, cur, consol):
             room = f"{(LOSS_RATIO - ratio) * 100:.1f}%p 여유" if ratio <= LOSS_RATIO else "50% 초과"
         if loss > 0:
             lines.append("판정은 사업연도 전체 손실과 사업연도 말 자기자본으로 합니다 (분기 숫자는 중간 점검).")
+    if amb and st != "hit":
+        st = "na"
+        lines.append("자기자본을 읽지 못한 해가 있어 판정하지 못했습니다 — 그해 재무상태표의 자본총계로 직접 확인하세요.")
     if (yrs.get(last) or {}).get("excl") == "해당":
         lines.append("회사가 금융부채 평가손실을 뺀 손실로 신고했습니다 (외부감사인 확인서 제출).")
     elif st not in ("ok", "na"):
@@ -768,6 +783,12 @@ def _title(d):
 
 _PTS_OWN = re.compile(r"부과\s*벌점\s+([\d.]+)")
 _PTS_YEAR = re.compile(r"최근\s*1\s*년간\s*불성실공시법인\s*부과\s*벌점\s*(?:\([^)]*\))?\s*([\d.]+)")
+_JDATE = re.compile(r"지정\s*일\s*:?\s*(\d{4})\s*[-.년]\s*(\d{1,2})\s*[-.월]\s*(\d{1,2})")
+_FIX = re.compile(r"^\s*\[[^\]]*정정[^\]]*\]")
+
+
+def _base(d):
+    return re.sub(r"\s+", "", _FIX.sub("", d.get("report_nm") or ""))
 
 
 def row_penalty(items, today, read=notice_text):
@@ -780,15 +801,33 @@ def row_penalty(items, today, read=notice_text):
             mine.append((d, m.group(1)))
     firm = [d for d, k in mine if k == "지정"]
     pending = 0
-    for _, k in reversed(mine):
+    for d, k in reversed(mine):
+        if _FIX.match(d.get("report_nm") or ""):
+            continue
         pending = pending + 1 if k == "지정예고" else max(pending - 1, 0)
     if not firm and not pending:
         return _row("penalty", "불성실공시 벌점", "최근 1년", "ok", "지정 없음", f"{PENALTY_MAX}점 미만", "-",
                     ["최근 1년 동안 불성실공시법인 지정 공시가 없습니다."])
     lines, pts, stated, stated_txt = [], 0.0, None, None
+    fixed, skip, dup = {}, set(), 0
     for i, d in enumerate(firm[:6]):
+        if d["rcept_no"] in skip:
+            dup += 1
+            continue
         try:
             t = read(d["rcept_no"])
+            jd = _JDATE.search(t)
+            key = tuple(int(x) for x in jd.groups()) if jd else None
+            fix = bool(_FIX.match(d.get("report_nm") or ""))
+            if key and fixed.get(key):
+                dup += 1
+                continue
+            if key:
+                fixed[key] = fixed.get(key) or fix
+            elif fix:
+                older = next((x for x in firm[i + 1:6] if _base(x) == _base(d)), None)
+                if older:
+                    skip.add(older["rcept_no"])
             own = _PTS_OWN.search(t)
             if i == 0:
                 m = _PTS_YEAR.search(t)
@@ -802,6 +841,8 @@ def row_penalty(items, today, read=notice_text):
             pts = None
             lines.append((f"{dart._iso(d['rcept_dt'])} 지정 — 본문에서 벌점을 읽지 못했습니다", _ev(d["rcept_no"], _title(d))))
             break
+    if dup:
+        lines.append(f"정정 공시가 대신한 원래 지정 공시 {dup}건은 빼고 셌습니다 (같은 지정을 두 번 세지 않음).")
     if firm and stated is not None:
         lines.append((f"가장 최근 지정 공시에 적힌 최근 1년 누계: {stated:g}점",
                       _ev(firm[0]["rcept_no"], _title(firm[0]), _mark("최근 1년간 불성실공시법인 부과벌점", stated_txt))))
@@ -1280,6 +1321,8 @@ def _check(corp_code, today):
     items = _try(("disc", corp_code), lambda: dart.disclosures(corp_code), 1800) or []
     if not items:
         notes.append("공시 목록을 받지 못했습니다.")
+    elif dart.cut_note(items):
+        notes.append(dart.cut_note(items))
     y0 = int(today[:4])
     annual = next((a for a in (_accounts(corp_code, y, "11011") for y in (y0, y0 - 1, y0 - 2)) if a), None)
     interim = annual and next((a for a in (_accounts(corp_code, annual["year"] + 1, rc) for rc in ("11014", "11012", "11013")) if a), None)

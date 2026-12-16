@@ -25,7 +25,7 @@ import screen
 
 RULE_CHECKED = "2026-12-09"
 DOC_CAP = 30
-LIST_PAGES = 5
+LIST_PAGES = 6
 BASIS = (f"K-IFRS 제1010호 '보고기간후사건' 문단 3·9·12~16·21~22 ({RULE_CHECKED} 기준서 원문 확인), 감사기준서 560 '후속사건'. "
          "보고기간후사건은 보고기간말과 재무제표 발행승인일 사이의 사건이다 (문단 3). 수정할 사건인지 공시할 사건인지는 감사인이 판단한다.")
 
@@ -263,17 +263,16 @@ def amount_of(spec, t):
 
 
 def filings(corp_code, start, stop):
-    """기간의 공시 목록 (오래된 것부터). → (목록, 다 받았는가)"""
-    out, page, total = [], 1, 1
-    while page <= LIST_PAGES:
+    """기간의 공시 목록 (오래된 것부터). → (목록, 다 받았는가) — 받은 마지막 쪽이 전체 쪽 수에 닿았을 때만 '다 받음'."""
+    out, got, total = [], 0, 1
+    for page in range(1, LIST_PAGES + 1):
         j = dart._json("list.json", corp_code=corp_code, bgn_de=start.replace("-", ""), end_de=stop.replace("-", ""), page_no=page, page_count=100)
         out += j.get("list") or []
-        total = int(j.get("total_page", 1) or 1)
+        got, total = page, int(j.get("total_page", 1) or 1)
         if page >= total:
             break
-        page += 1
     out.sort(key=lambda d: (d["rcept_dt"], d["rcept_no"]))
-    return out, page >= total
+    return out, got >= total
 
 
 def _row(d, k):
@@ -356,7 +355,8 @@ def _check(corp_code, end, until, today):
         raise ValueError(f"끝 날({stop})이 보고기간말({end}) 다음 날보다 앞입니다.")
     items, whole = filings(corp_code, start, stop)
     if not whole:
-        notes.append(f"공시가 많아 앞의 {LIST_PAGES * 100}건만 받았습니다 — 그 뒤의 공시는 DART에서 확인하세요.")
+        first = dart._iso(items[0]["rcept_dt"]) if items else stop
+        notes.append(f"공시가 많아 최근 {LIST_PAGES * 100}건({first} 이후)만 받았습니다 — {start}부터 {first}까지의 공시 일부는 받지 못했으니 DART에서 확인하세요.")
 
     audit, rows, other = None, [], []
     for d in items:

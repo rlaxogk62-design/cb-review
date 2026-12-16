@@ -195,6 +195,12 @@ CONTRA = OrderedDict([
 ])
 CHILD = {"재고자산평가충당금": "평가충당금", "손실충당금": "대손충당금", "상각누계액": "감가상각누계액", "국고보조금": "정부보조금"}
 CONTRA_ORDER = sorted(CONTRA, key=len, reverse=True)
+_PPE, _RECV, _BOND = ("A14", "A15", "A16", "A17"), ("A03", "A04", "A05", "A11", "A12", "A19"), ("L04", "L05", "L15", "L16")
+PARENT = {
+    "감가상각누계액": _PPE, "상각누계액": _PPE, "손상차손누계액": ("A13",) + _PPE, "대손충당금": _RECV, "손실충당금": _RECV,
+    "재고자산평가충당금": ("A07",), "할인발행차금": _BOND, "할증발행차금": _BOND, "상환할증금": _BOND, "전환권조정": _BOND,
+    "신주인수권조정": _BOND, "교환권조정": _BOND,
+}
 
 
 def _R(names, cur, non="", area="", flag="", why=""):
@@ -513,7 +519,20 @@ def read(name, data, tmap=None, o=None):
     sheet, sheets, rows = jet._open(name, data, o.get("sheet") or None)
     head = list(itertools.islice(rows, jet.HEAD_SCAN))
     hi, auto = jet._head(head, jet.TB_SYN, 2)
+    if hi is None and not o.get("sheet"):
+        for s in sheets:
+            if s == sheet:
+                continue
+            _, _, rows2 = jet._open(name, data, s)
+            head2 = list(itertools.islice(rows2, jet.HEAD_SCAN))
+            hi2, auto2 = jet._head(head2, jet.TB_SYN, 2)
+            if hi2 is not None:
+                sheet, rows, head, hi, auto = s, rows2, head2, hi2, auto2
+                break
     if hi is None:
+        if len(sheets) > 1:
+            return dict(sheet=sheet, sheets=sheets, head_row=0, cols=[], map={}, layout="", heads=[], accts=[], need=["sheet"],
+                        bad=0, nhead=0, ntotal=0, ngroup=0, headings=[])
         raise ValueError("시산표의 제목 줄을 찾지 못했습니다 — 첫 30줄 안에 '계정과목·차변·대변·잔액' 같은 제목이 있어야 합니다.")
     m, start, heads, layout = jet.tb_cols(head, hi, auto, tmap)
     body = head[start:]
@@ -571,7 +590,36 @@ def read(name, data, tmap=None, o=None):
         else:
             for kk, vv in vals.items():
                 a["v"][kk] = a["v"].get(kk, 0.0) + vv
+    sub = _subtotals(T["accts"])
+    if sub:
+        T["accts"] = [a for i, a in enumerate(T["accts"]) if i not in sub]
+        T["ntotal"] += len(sub)
+        T["nsub"] = len(sub)
     return T
+
+
+def _subtotals(accts):
+    """코드가 붙은 소계 줄의 자리들 — 코드 끝의 0을 뗀 앞부분(1200 → 12)으로 시작하는 바로 뒤 계정들(같은 자릿수)이 있고
+    그 계정들(그 안의 소계는 빼고)의 금액 합이 모든 금액 열에서 이 줄과 같을 때만 (예: 1200 재고자산 = 1201 상품 + 1202 제품)."""
+    sub = set()
+    for i in range(len(accts) - 1, -1, -1):
+        a = accts[i]
+        c = a["code"]
+        p = c.rstrip("0")
+        if not c.isdigit() or not p or len(p) == len(c):
+            continue
+        kids = []
+        for j in range(i + 1, len(accts)):
+            b = accts[j]["code"]
+            if len(b) != len(c) or not b.startswith(p) or b == c:
+                break
+            kids.append(j)
+        leaves = [j for j in kids if j not in sub]
+        if not leaves or not a["v"]:
+            continue
+        if all(abs(v - sum(accts[j]["v"].get(k, 0.0) for j in leaves)) < 1 for k, v in a["v"].items()):
+            sub.add(i)
+    return sub
 
 
 def _L(line, o):
@@ -746,12 +794,17 @@ def _contra(a, n, done, o):
                 break
             if r["how"] == "차감":
                 continue
+            ok_par = PARENT.get(w)
             if r["st"] == "ok" and r["line"] and LINES[r["line"]][1] == "BS":
+                if ok_par and r["line"] not in ok_par:
+                    return _res(a, "none", how="못 맞춤", kind=CONTRA[w][1],
+                                why=f"차감 계정({w})인데 바로 위 '{r['name']}'({LINES[r['line']][0]})은 이 차감 계정이 붙는 계정이 아님 — 직접 고르세요")
                 par = (r["line"], r["item"], r["name"])
             elif r["st"] == "ask" and all(LINES[c[0]][1] == "BS" for c in r["cands"]):
-                lines = list(OrderedDict.fromkeys(c[0] for c in r["cands"]))
-                return _res(a, "ask", how="차감", why=f"차감 계정 — 위 '{r['name']}'을 고르면 따라감", cands=[(x, None) for x in lines],
-                            grp=r["grp"], kind=CONTRA[w][1], follow=r["k"])
+                lines = [x for x in OrderedDict.fromkeys(c[0] for c in r["cands"]) if not ok_par or x in ok_par]
+                if lines:
+                    return _res(a, "ask", how="차감", why=f"차감 계정 — 위 '{r['name']}'을 고르면 따라감", cands=[(x, None) for x in lines],
+                                grp=r["grp"], kind=CONTRA[w][1], follow=r["k"])
             break
     if par is None:
         return _res(a, "none", how="못 맞춤", why=f"차감 계정({w})인데 붙일 본 계정을 찾지 못함 — 직접 고르세요", kind=CONTRA[w][1])
@@ -1108,7 +1161,8 @@ def run(st):
     base = dict(id=fid, file=dict(name=F["tb"][0], sheet=T["sheet"], sheets=T["sheets"], head_row=T["head_row"], layout=T["layout"]),
                 cols=T["cols"], map=T["map"], need=T["need"], roles=list(jet.TB_ROLES.items()))
     if T["need"]:
-        base["say"] = {"name": "계정과목(이름) 열을 찾지 못했습니다 — 아래 열 맞추기에서 골라 주세요 (이름으로 맞추기 때문에 꼭 있어야 합니다).",
+        base["say"] = {"sheet": f"시트 '{T['sheet']}'에서 시산표 제목 줄(계정과목·차변·대변·잔액)을 찾지 못했습니다 — 아래 시트 칸에서 시산표가 있는 시트를 골라 주세요.",
+                       "name": "계정과목(이름) 열을 찾지 못했습니다 — 아래 열 맞추기에서 골라 주세요 (이름으로 맞추기 때문에 꼭 있어야 합니다).",
                        "close": "금액 열(기말 잔액·차변잔액·대변잔액·차변·대변)을 찾지 못했습니다 — 아래 열 맞추기에서 골라 주세요."}[T["need"][0]]
         return base
     if not T["accts"]:

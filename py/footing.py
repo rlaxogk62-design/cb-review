@@ -97,8 +97,8 @@ def build(tab):
         c, ths, cells = 0, 0, list(CELL.finditer(m.group()))
         for cm in cells:
             a, t = cm.group(2), tx(cm.group(3))
-            cs = re.search(r'COLSPAN\s*=\s*"?(\d+)', a, re.I)
-            rs = re.search(r'ROWSPAN\s*=\s*"?(\d+)', a, re.I)
+            cs = re.search(r'COLSPAN\s*=\s*["\']?(\d+)', a, re.I)
+            rs = re.search(r'ROWSPAN\s*=\s*["\']?(\d+)', a, re.I)
             cs, rs = min(int(cs.group(1)) if cs else 1, 60), min(int(rs.group(1)) if rs else 1, 400)
             ths += cm.group(1).upper() == "TH"
             while c in row:
@@ -187,6 +187,11 @@ def ratecol(h):
     if re.search(r"%|지분율|비율|만기|일자|단가|주가|주식\s*수|주식의\s*수|수량|\(단위\s*:\s*주\)|이자율\s*\(|연이자율|이자율$", h):
         return not re.search(r"상각|비용|수익", h)
     return False
+
+
+def totword(x):
+    """정리한 이름이 합계·소계·총계 줄(열)인가"""
+    return x in TOTAL or x.endswith(("합계", "소계", "총계")) or ctrlname(x)
 
 
 def ctrlname(n):
@@ -396,6 +401,8 @@ class Doc:
         t = T.text()
         self.seen(t[:3000])
         small = len(T.G) <= 5 and not any(T.v(i, j) is not None and abs(T.v(i, j)) >= 1000 for i in T.data for j in T.vcols)
+        if small and (any(totword(nl(h[-1])) for h in T.hl if h) or any(totword(nl(" ".join(T.label(i)))) for i in T.data)):
+            small = False
         if small:
             for line in [tx(r) for r in re.findall(r"<TR\b.*?</TR>", raw, re.S | re.I)]:
                 self.mark(line)
@@ -1191,15 +1198,25 @@ def same(a, ua, b, ub):
     return "불일치", d, lim, ""
 
 
-def occ(rows):
-    """본표 행 → {(이름, 몇째 같은 이름): 행}"""
-    seen, out = {}, {}
+PART = {"BS": re.compile(r"(?:비)?유동(?:자산|부채)|자본"),
+        "CF": re.compile(r"(영업|투자|재무)활동.*현금")}
+
+
+def occ(rows, sec=None):
+    """본표 행 → {(구역, 이름, 구역 안에서 몇째 같은 이름): 행}. 구역은 재무상태표의 유동·비유동 자산·부채·자본,
+    현금흐름표의 영업·투자·재무활동 — 같은 이름의 줄(예: 투자활동과 재무활동의 '정부보조금의 상환')은 같은 구역 안에서만 짝짓는다."""
+    seen, out, part = {}, {}, None
+    pat = PART.get(sec)
     for r in rows:
         if not r[0]:
             continue
-        c = seen.get(r[0], 0)
-        seen[r[0]] = c + 1
-        out[(r[0], c)] = r
+        if pat is not None:
+            m = pat.fullmatch(r[0]) if sec == "BS" else pat.match(r[0])
+            if m:
+                part = m.group(1) if sec == "CF" else r[0]
+        c = seen.get((part, r[0]), 0)
+        seen[(part, r[0])] = c + 1
+        out[(part, r[0], c)] = r
     return out
 
 
@@ -1207,12 +1224,19 @@ def prior(cur, prev):
     """올해 보고서의 전기 숫자 ↔ 작년 보고서의 당기 숫자 → (기록들, 셈)"""
     out, st = [], {"짝 없음": 0, "모호": 0}
     for sec in ("BS", "IS", "CF"):
-        A, B = occ(cur.rows_of(sec)), occ(prev.rows_of(sec))
+        A, B = occ(cur.rows_of(sec), sec), occ(prev.rows_of(sec), sec)
+        na, nb = {}, {}
+        for k in A:
+            na[k[1]] = na.get(k[1], 0) + 1
+        for k in B:
+            nb[k[1]] = nb.get(k[1], 0) + 1
         for key, ra in A.items():
             va = pv(ra, 1)
             if va is None:
                 continue
             rb = B.get(key)
+            if rb is None and na[key[1]] == 1 and nb.get(key[1]) == 1:
+                rb = next(v for k, v in B.items() if k[1] == key[1])
             if rb is None or pv(rb, 0) is None:
                 st["짝 없음"] += 1
                 continue
@@ -1876,6 +1900,11 @@ def xlsx(rid, marks):
                     c.number_format = "#,##0.##;-#,##0.##;0"
         s.freeze_panes = "A2"
         s.auto_filter.ref = s.dimensions
+    for sh in wb.worksheets:
+        for line in sh.iter_rows():
+            for c in line:
+                if c.data_type == "f":
+                    c.data_type = "s"
     buf = io.BytesIO()
     wb.save(buf)
     corp = re.sub(r'[\\/:*?"<>|\s]+', "", full.get("corp") or "") or "보고서"

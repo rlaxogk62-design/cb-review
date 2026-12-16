@@ -294,8 +294,9 @@ def temp_spots(tenors, rates_pct, spy, N):
 
 def temp_rates(EU, N):
     """Temp AX·BG열(version 3): i단계에서 할인할 때 (i−1, i] 구간 연속 선도금리(EW·FB)를 쓴다 — 0·1단계는 (1, 2] 구간."""
-    EV = [0.0] + [math.log(1 + EU[k]) for k in range(1, N + 1)]
-    EW = [0.0, EV[1]] + [k * EV[k] - (k - 1) * EV[k - 1] for k in range(2, N + 1)]
+    M = max(N, 2)
+    EV = [0.0] + [math.log(1 + EU[k]) for k in range(1, M + 1)]
+    EW = [0.0, EV[1]] + [k * EV[k] - (k - 1) * EV[k - 1] for k in range(2, M + 1)]
     return [EW[2] if i <= 1 else EW[i] for i in range(N)]
 
 
@@ -384,7 +385,10 @@ def lattice(p, use_put, use_conv, use_call, record=None, trace=None, nodes=None)
         raise ValueError("평가기준일이 만기일 이후입니다.")
     spy = float(p.get("steps_per_year") or 52)
     temp_grid = p.get("grid", "temp") == "temp"
-    N = max(8, int(xround(T * spy)) if temp_grid else int(round(T * spy)))
+    N = int(xround(T * spy)) if temp_grid else max(8, int(round(T * spy)))
+    if N < 1:
+        raise ValueError(f"만기까지 남은 기간이 짧아 단계 수가 0입니다 (Temp C12 = ROUND(잔존일수 {(mat - val).days}일 ÷ 365 × 연간 step {spy:g}, 0)) — "
+                         "계산하지 않았습니다. 만기 상환액을 현가로 직접 확인하세요.")
     dtt = 1.0 / spy if temp_grid else T / N
     zf, zd = p["_zf"], p["_zd"]
 

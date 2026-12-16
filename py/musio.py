@@ -78,7 +78,7 @@ _NUM = re.compile(r"^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$")
 
 
 def amount(c):
-    """금액 칸 → 숫자. 빈칸은 None. 쉼표·₩·'원'을 떼고, '-'는 0, (1,234)·△1,234는 음수. 날짜·%·글자는 Bad."""
+    """금액 칸 → 숫자. 빈칸은 None. 쉼표·₩·'원'을 떼고, '-'는 0, (1,234)·△1,234·1,234-(마이너스를 뒤에 적은 ERP 출력)는 음수. 날짜·%·글자는 Bad."""
     t, n = c
     if t == "" and n is None:
         return None
@@ -97,6 +97,8 @@ def amount(c):
     if s[:1] in ("△", "▲", "−"):
         neg, s = True, s[1:]
     s = s.lstrip("₩\\").removesuffix("원")
+    if not neg and len(s) > 1 and s[-1] in ("-", "−") and s[0] not in "+-":
+        neg, s = True, s[:-1]
     if not _NUM.match(s):
         raise Bad("숫자 아님")
     v = float(s)

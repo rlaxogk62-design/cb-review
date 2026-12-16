@@ -708,7 +708,8 @@ def card_gov(x, rc, title, items, today, listed=True):
         _sig(c, "bad" if listed else "info", f"최근 {YEARS}년 거래소 공시 {what} — {law}의 감사인 지정 사유에 닿는 횟수"
              + ("" if listed else " (유가증권·코스닥 상장법인이 아니어서 판정하지 않음)"))
     elif no or nc:
-        _sig(c, "warn", f"최근 {YEARS}년 최대주주변경 {no}건 · 대표이사변경 {nc}건 — {law} 기준에는 못 미침")
+        _sig(c, "warn" if listed else "info", f"최근 {YEARS}년 최대주주변경 {no}건 · 대표이사변경 {nc}건 — {law} 기준에는 못 미침"
+             + ("" if listed else " (유가증권·코스닥 상장법인이 아니어서 판정하지 않음)"))
     if no or nc:
         _line(c, f"세는 방법: 오늘부터 {YEARS}년 전({since_iso})까지의 거래소 공시 건수 (정정 공시·종속회사 공시 제외). 실제 판단 기준일은 지정대상 선정일이고(외부감사규정 제12조 ⑧), "
                  "각자대표 추가·공동대표 선임처럼 '교체'가 아닌 변경도 건수에 들어 있을 수 있습니다 — 공시 원문으로 확인하세요.")
@@ -869,7 +870,8 @@ def statements(x):
                     if all(s is None or s[1] is None for s in sl):
                         continue
                     st["rows"][key] = {"label": label, "title": title, "rank": rank, "texts": [s[0] if s else None for s in sl],
-                                       "vals": [s[1] * mult if s and s[1] is not None else None for s in sl]}
+                                       "vals": [s[1] * mult if s and s[1] is not None else None for s in sl],
+                                       "unit": mult if u else None}
     return out
 
 
@@ -1047,6 +1049,10 @@ def _coverage(c, x, st, ylab, rc, title, listed, prev_read, fin_co):
     if not op:
         _line(c, f"{lead}: 별도 손익계산서에서 영업손익 줄을 읽지 못해 계산하지 않았습니다.")
         return
+    if op.get("unit", 1.0) is None:
+        _line(c, f"{lead}: 별도 손익계산서 머리에 금액 단위가 적혀 있지 않아(단위 모름) 계산하지 않았습니다. "
+                 "보고서의 손익계산서 단위와 주석의 이자비용으로 직접 확인하세요.", _ev(rc, title, *_rmarks(op)))
+        return
     ir = interest(x)
     if "why" in ir:
         hd = ir.get("head")
@@ -1077,11 +1083,11 @@ def _coverage(c, x, st, ylab, rc, title, listed, prev_read, fin_co):
         _sig(c, "bad" if listed else "info", f"별도 이자보상배율이 {LOSS_YEARS}개 사업연도 연속 1 미만 ({nums}) — 외부감사법 제11조 ① 6호 다목의 감사인 지정 사유"
              + ("" if listed else " (유가증권·코스닥 상장법인이 아니어서 판정하지 않음)"))
     elif n == LOSS_YEARS - 1:
-        _sig(c, "warn", f"별도 이자보상배율이 최근 {n}개 사업연도 연속 1 미만 ({nums}) — 한 해 더 이어지면 외부감사법 제11조 ① 6호 다목"
-             + (memo and " (전전기는 읽지 못함)"))
+        _sig(c, "warn" if listed else "info", f"별도 이자보상배율이 최근 {n}개 사업연도 연속 1 미만 ({nums}) — 한 해 더 이어지면 외부감사법 제11조 ① 6호 다목"
+             + (memo and " (전전기는 읽지 못함)") + ("" if listed else " (유가증권·코스닥 상장법인이 아니어서 판정하지 않음)"))
     head = ir["head"]
     _line(c, f"{lead}: {nums} — 당기부터 연속 1 미만 {n}개 사업연도. 이자비용은 주석 '{head['no']}. {_clip(head['title'], 24)}' (단위 {ir['unit']}){memo}",
-          _ev(rc, title, *_rmarks(op), *_int_marks(ir)), "bad" if n >= LOSS_YEARS and listed else "warn" if n == LOSS_YEARS - 1 else None)
+          _ev(rc, title, *_rmarks(op), *_int_marks(ir)), "bad" if n >= LOSS_YEARS and listed else "warn" if n == LOSS_YEARS - 1 and listed else None)
     for rc2, t2, ir2 in src[1:]:
         _line(c, f"전전기 이자비용 {_eok(ints[2])} — 전년도 사업보고서 주석 '{ir2['head']['no']}. {_clip(ir2['head']['title'], 24)}'의 전기 칸", _ev(rc2, t2, *_int_marks(ir2, 1)))
 
@@ -1166,8 +1172,10 @@ def card_numbers(x, rc, title, listed=True, prev_read=None, fin_co=False):
             _sig(c, "bad" if listed else "info", f"{bname} {name}이 {LOSS_YEARS}개 사업연도 연속 0보다 작음 ({nums}) — 외부감사법 제11조 ① 6호 {mok}의 감사인 지정 사유{tail}"
                  + ("" if listed else " (유가증권·코스닥 상장법인이 아니어서 판정하지 않음)"))
         elif n == LOSS_YEARS - 1:
-            _sig(c, "warn", f"{bname} {name}이 최근 {n}개 사업연도 연속 0보다 작음 ({nums}) — 한 해 더 이어지면 외부감사법 제11조 ① 6호 {mok}{tail}")
-        _line(c, f"{bname} {name}: {nums} — 당기부터 연속 음수 {n}개 사업연도{tail}", ev, "bad" if n >= LOSS_YEARS and listed else "warn" if n == LOSS_YEARS - 1 else None)
+            _sig(c, "warn" if listed else "info", f"{bname} {name}이 최근 {n}개 사업연도 연속 0보다 작음 ({nums}) — 한 해 더 이어지면 외부감사법 제11조 ① 6호 {mok}{tail}"
+                 + ("" if listed else " (유가증권·코스닥 상장법인이 아니어서 판정하지 않음)"))
+        _line(c, f"{bname} {name}: {nums} — 당기부터 연속 음수 {n}개 사업연도{tail}", ev,
+              "bad" if n >= LOSS_YEARS and listed else "warn" if n == LOSS_YEARS - 1 and listed else None)
         other = st.get("C") if basis == "S" else None
         ro = other and other["rows"].get(key)
         if ro and _streak(ro["vals"]) >= LOSS_YEARS > n:
@@ -1197,13 +1205,15 @@ def card_links(co, items, today, latest):
         if bonds is None:
             _line(c, "가장 최근 정기보고서 원문을 받지 못해 미상환 사채 표를 읽지 못했습니다.")
         else:
-            live = [b for b in bonds if (b.get("balance") or 0) > 0]
+            live = [b for b in bonds if (b.get("balance") or 0) > 0 or b.get("unread")]
+            unk = [b for b in live if b.get("unread") or ("unit" in b and b["unit"] is None)]
+            total = _eok(sum(b["balance"] for b in live if b not in unk)) + (f" (잔액 단위를 모르는 {len(unk)}개 회차 빼고)" if unk else "")
             if live:
                 kinds = " · ".join(f"{k} {sum(1 for b in live if b['kind'] == k)}개" for k in ("CB", "BW", "EB") if any(b["kind"] == k for b in live))
-                _line(c, f"미상환 사채 {len(live)}개 회차 ({kinds}), 잔액 합계 {_eok(sum(b['balance'] for b in live))} — {latest['period']} 기준 ({latest['report_nm']}). "
+                _line(c, f"미상환 사채 {len(live)}개 회차 ({kinds}), 잔액 합계 {total} — {latest['period']} 기준 ({latest['report_nm']}). "
                          "그 뒤의 전환·취득은 넣지 않았습니다 (지금 잔액은 ⑥에서).",
                       _ev(latest["rcept_no"], lt, _mark(None, "미상환 전환사채", "미상환 신주인수권부사채", "미상환")))
-                _sig(c, "info", f"미상환 전환사채 등 {len(live)}개 회차, 잔액 합계 {_eok(sum(b['balance'] for b in live))} ({latest['period']} 보고서 기준) — "
+                _sig(c, "info", f"미상환 전환사채 등 {len(live)}개 회차, 잔액 합계 {total} ({latest['period']} 보고서 기준) — "
                                 "조기상환일·유동성 분류·지금 잔액은 ⑥ 12개월 상환 부담에서 확인")
             else:
                 _line(c, f"가장 최근 정기보고서({latest['report_nm']})의 미상환 전환사채·신주인수권부사채 표에 남은 잔액이 없습니다.", _ev(latest["rcept_no"], lt))
@@ -1317,7 +1327,8 @@ def _since_months(per, end):
     """재직기간 칸 → 달 수. '1년 3개월'·'66개월'·'1개월 미만'처럼 기간으로 적었으면 그 값, 'YYYY.MM.DD ~ 현재'처럼 날짜로 적었으면 end(YYYY-MM-DD)까지 센 값.
     연도를 두 자리로 적은 날짜('03.10.24~')나 그 밖의 글은 None (미루어 읽지 않는다)."""
     g = _LEN.match(per or "")
-    if g and (g.group(1) or g.group(2)):
+    dated = re.match(r"\s*\d+\s*년\s*\d{1,2}\s*월", per or "")
+    if g and (g.group(1) or g.group(2)) and not dated:
         n = int(g.group(1) or 0) * 12 + int(g.group(2) or 0)
         return max(n - 1, 0) if g.group(3) else n
     m = _DAY.search(per or "")
@@ -1656,6 +1667,8 @@ def _check(corp_code, today):
     items = _try(("disc", corp_code), lambda: dart.disclosures(corp_code), 1800) or []
     if not items:
         memo.append("공시 목록을 받지 못했습니다 — 공시 제목으로 세는 상자(다시 낸 보고서·지배구조 변동·사건·제재·메자닌·자금·상장 유지)는 비어 있습니다.")
+    elif dart.cut_note(items):
+        memo.append(dart.cut_note(items))
     reps = balance.reports(corp_code, items) if items else []
     annual = next((r for r in reps if r["type"] == "사업보고서"), None)
     latest = reps[0] if reps else None

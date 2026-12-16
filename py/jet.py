@@ -172,8 +172,36 @@ def _norm(s):
     return re.sub(r"[\s·ㆍ_\-/.:,]", "", s).lower()
 
 
+def _hn(s):
+    """제목 칸 → 견줄 글. '잔액(차변)'·'합계 (대변)'처럼 괄호 안에 차변·대변을 적은 제목은 '차변잔액'으로 읽는다 (괄호를 그냥 지우면 둘 다 '잔액'이 되어 한쪽을 잃는다)."""
+    t = str(s if s is not None else "")
+    m = re.search(r"[(\[]\s*(차변|대변|차|대)\s*[)\]]", t)
+    if m:
+        t = ("차변" if m.group(1).startswith("차") else "대변") + t[:m.start()] + t[m.end():]
+    return _norm(t)
+
+
 def _plain(s):
     return re.sub(r"[\s\[\]()<>【】{}:·ㆍ_\-.]", "", str(s or "")).lower()
+
+
+PL_GRP = re.compile(r"매출|수익|비용|원가|판매비|관리비|판관비|영업외|법인세|손익")
+BS_GRP = re.compile(r"자산|부채|자본")
+PL_END = ("비", "비용", "원가", "손실", "이익", "수익", "매출", "급여", "상여", "수당", "수수료", "임차료", "보험료", "공과")
+PL_NOT = ("미지급", "선급", "미수", "선수", "이연")
+BS_END = ("누계액", "잉여금", "준비금", "충당금", "충당부채")
+
+
+def pl_acct(name, grp=""):
+    """손익 계정인가 → 근거 글 또는 "" — 시산표의 손익 쪽 묶음 제목(매출·판매비와관리비 등) 아래이거나, 계정 이름이 손익 계정 꼴(…비·…수익·…손실 등).
+    손익 계정은 전기이월이 없어 합계잔액시산표에서 한쪽만 달라도 '이월 차이'로 볼 수 없다."""
+    g = _plain(grp)
+    if g and PL_GRP.search(g) and not BS_GRP.search(g):
+        return f"시산표 묶음 '{_txt(grp).strip()}' 아래의 손익 계정"
+    n = _plain(name)
+    if n and n != "개발비" and n.endswith(PL_END) and not n.startswith(PL_NOT) and not n.endswith(BS_END):
+        return "계정 이름이 손익 계정 꼴"
+    return ""
 
 
 def _txt(v):
@@ -316,7 +344,7 @@ def guess(heads, syn):
     """제목 칸 → {역할: 열}. 이름이 같으면 먼저, 아니면 이름 안에 든 세 글자 이상 낱말 가운데 긴 것. '상대 계정' 같은 열은 건너뜀."""
     order = list(syn)
     cand = []
-    for j, h in enumerate(_norm(x) for x in heads):
+    for j, h in enumerate(_hn(x) for x in heads):
         if not h or "상대" in h:
             continue
         for ri, r in enumerate(order):
@@ -441,7 +469,8 @@ def read_je(name, data, cmap=None, o=None):
         code = _txt(col(r, J["jacct"]))
         nm = _txt(col(r, J["jname"]))
         desc = _txt(col(r, J["jdesc"]))
-        if not no and d is None and any(_plain(x) in TOTALW for x in (code, nm, desc, _txt(col(r, J["jdr"])), _txt(col(r, J["jamt"]))) if x):
+        if not no and any(_plain(x) in TOTALW for x in (code, nm, desc, _txt(col(r, J["jdr"])), _txt(col(r, J["jamt"]))) if x) \
+                and (d is None or (not code and (not nm or _plain(nm) in TOTALW))):
             cnt["total"] += 1
             continue
         bad = False
@@ -538,12 +567,12 @@ def tb_cols(head, hi, auto, tmap=None):
     start = hi + 1
     layout = ""
     if not tmap:
-        sub = [_norm(_txt(v)) for v in head[hi + 1]] if hi + 1 < len(head) else []
+        sub = [_hn(_txt(v)) for v in head[hi + 1]] if hi + 1 < len(head) else []
         two = sum(1 for x in sub if x in ("잔액", "합계")) >= 2
-        one = sum(1 for x in (_norm(h) for h in heads) if x in ("잔액", "합계")) >= 2
+        one = sum(1 for x in (_hn(h) for h in heads) if x in ("잔액", "합계")) >= 2
         jn = auto.get("name", auto.get("acct"))
         if (two or one) and jn is not None:
-            labels = sub if two else [_norm(h) for h in heads]
+            labels = sub if two else [_hn(h) for h in heads]
             m = {k: v for k, v in auto.items() if k in ("acct", "name")}
             for j, x in enumerate(labels):
                 if x == "잔액":
@@ -578,15 +607,19 @@ def read_tb(name, data, tmap=None, o=None):
         out["need"] = ["tdr"]
         return out
     out["need"] = []
+    grp = ""
     for r in itertools.chain(body, rows):
         if not r:
             continue
         code = _txt(r[m["acct"]]) if m.get("acct") is not None and m["acct"] < len(r) else ""
         nm = _txt(r[m["name"]]) if m.get("name") is not None and m["name"] < len(r) else ""
+        head = nm and not (_plain(nm) in TOTALW or _plain(nm).endswith(("합계", "총계", "소계")))
         if m.get("acct") is not None:
             if not code:
+                grp = nm if head else grp
                 continue
         elif not nm or nm[:1] in "<[【(〈《" or _plain(nm) in TOTALW or _plain(nm).endswith("합계"):
+            grp = nm if head else grp
             continue
         vals = {}
         for k in ("open", "tdr", "tcr", "close", "cdr", "ccr"):
@@ -598,7 +631,7 @@ def read_tb(name, data, tmap=None, o=None):
                 out["bad"] += 1
             vals[k] = v or 0.0
         key = code or ("이름:" + _norm(nm))
-        t = out["rows"].setdefault(key, dict(code=code, name=nm, **{k: 0.0 for k in vals}))
+        t = out["rows"].setdefault(key, dict(code=code, name=nm, grp=grp, **{k: 0.0 for k in vals}))
         for k, v in vals.items():
             t[k] = t.get(k, 0.0) + v
     return out
@@ -915,6 +948,9 @@ def _tbcheck(J, T, inp, a_name):
             if abs(dd) >= 1 or abs(dc) >= 1:
                 if key not in je:
                     r.update(res="분개 없음", why="시산표에만 금액이 있음", diff=-(r["tdr"] - r["tcr"]))
+                elif (abs(dd) >= 1) != (abs(dc) >= 1) and T.get("layout") == "합계잔액" and pl_acct(nm, t.get("grp", "")):
+                    r.update(res="불일치", why=f"{'차변' if abs(dd) >= 1 else '대변'}만 {abs(dd if abs(dd) >= 1 else dc):,.0f} 다름 — "
+                                             f"{pl_acct(nm, t.get('grp', ''))}이라 전기이월이 없음 (분개 − 시산표)", diff=dd - dc)
                 elif (abs(dd) >= 1) != (abs(dc) >= 1) and T.get("layout") == "합계잔액":
                     r.update(res="이월 차이", why=f"{'차변' if abs(dd) >= 1 else '대변'}만 {abs(dd if abs(dd) >= 1 else dc):,.0f} 다름 — 합계에 전기이월이 들어 있으면 이렇게 나옴", diff=dd if abs(dd) >= 1 else dc)
                 else:
@@ -945,7 +981,8 @@ def _tbcheck(J, T, inp, a_name):
     if not has_t and (has_c or has_cc) and m.get("open") is None:
         say = "기초 열이 없어 기말 잔액과 분개 순증감을 견줌 — 분개장에 전기이월 전표가 없으면 재무상태표 계정은 기초만큼 다르게 나옴"
     if T.get("layout") == "합계잔액":
-        say = "합계잔액시산표로 읽음(계정과목 왼쪽 = 차변 잔액·합계, 오른쪽 = 대변 합계·잔액). 합계에 전기이월이 들어 있으면 한쪽만 다른 계정을 '이월 차이'로 따로 셈"
+        say = ("합계잔액시산표로 읽음(계정과목 왼쪽 = 차변 잔액·합계, 오른쪽 = 대변 합계·잔액). 합계에 전기이월이 들어 있으면 한쪽만 다른 계정을 '이월 차이'로 따로 셈"
+               " — 손익 계정(손익 쪽 묶음 제목 아래이거나 …비·…수익·…손실 같은 이름)은 전기이월이 없어 '불일치'로 셈")
     tot = dict(jdr=sum(v[0] for v in je.values()), jcr=sum(v[1] for v in je.values()))
     if has_t:
         tot.update(tdr=sum(t.get("tdr", 0.0) for t in rows.values()), tcr=sum(t.get("tcr", 0.0) for t in rows.values()))
@@ -1082,7 +1119,7 @@ def criteria():
             "제목 줄: 첫 30줄 가운데 아는 제목이 가장 많은 줄(3개 이상). 회사마다 열 이름이 달라 결과 위 '열 맞추기'에서 바꿀 수 있음",
             "전표 하나 = 전표일자 + 전표번호 (날마다 번호를 새로 매기는 ERP도 갈림)",
             "전표번호가 빈 줄은 바로 위 줄과 같은 전표로 읽음(번호를 첫 줄에만 적는 양식) — 위 줄과 전표일자가 다르면 읽지 않고 셈",
-            "전표번호·전표일자가 모두 비고 합계·소계·월계·누계·이월이라 적힌 줄은 뺌",
+            "전표번호가 비고 합계·소계·월계·누계·이월이라 적힌 줄은 뺌 — 전표일자가 적힌 줄(월말 날짜를 단 월계)도 계정 칸이 비었거나 계정 칸에 그 말이 있으면 뺌",
             "금액: 차변·대변 두 열, 또는 금액 + 차대 구분 열(차변·차·D·DR·Debit / 대변·대·C·CR·Credit — 다른 값은 기준값에서 넣음), "
             "또는 금액 한 열(+면 차변, −면 대변)",
             "날짜: 연도가 앞인 글(2025-03-15·2025.3.15·20250315)과 엑셀 날짜만 — 일·월이 앞인 글은 읽지 않고 줄 수를 알림",
@@ -1096,7 +1133,9 @@ def criteria():
             "기간 차변·대변 열이 있으면 계정마다 분개 차변·대변 합계와 견줌",
             "없으면 (기말 − 기초)를 분개 순증감(차변 − 대변)과 견줌 — 잔액을 계정 성격대로 적는 시산표가 있어 부호가 반대여도 일치. 기초 열이 없으면 기말과 견줌",
             "차변잔액·대변잔액 열은 차변잔액 − 대변잔액으로 읽음",
-            "합계잔액시산표(차변 잔액·합계 | 계정과목 | 대변 합계·잔액): 계정과목 열 왼쪽이 차변, 오른쪽이 대변. 합계에 전기이월이 들어 있어 한쪽만 다른 계정은 '이월 차이'로 따로 셈",
+            "합계잔액시산표(차변 잔액·합계 | 계정과목 | 대변 합계·잔액): 계정과목 열 왼쪽이 차변, 오른쪽이 대변. 합계에 전기이월이 들어 있어 한쪽만 다른 계정은 '이월 차이'로 따로 셈. "
+            "다만 손익 계정은 전기이월이 없어 한쪽만 달라도 '불일치' — 손익 계정은 시산표의 손익 쪽 묶음 제목(매출·원가·판매비와관리비·영업외·법인세 등) 아래이거나 "
+            "이름이 …비·…비용·…원가·…수익·…이익·…손실·…매출·…급여·…수수료 등으로 끝나는 계정 (미지급·선급·미수·선수·이연으로 시작하거나 …누계액·…잉여금·…충당금으로 끝나는 계정, 개발비는 뺌)",
             "계정코드 열이 있으면 코드가 빈 줄(묶음 합계)은 뺌. 없으면 < >·[ ]로 싼 이름과 합계·소계 줄을 뺌",
         ],
         "benford": "기간 안 분개 줄 금액(10원 이상)의 첫 자리 분포를 벤포드 기대 분포 log10(1 + 1/d)와 견줌. 판정은 평균절대편차(MAD) — "

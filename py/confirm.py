@@ -314,7 +314,7 @@ def match(recs, pages, files, o):
             if not fs:
                 r["say"].append("회신 파일이 없음 — 회신 전이거나 넣지 않음")
             elif not any(pg["src"] != "none" for i in fs for pg in byfile[i]):
-                r["say"].append("회신 쪽에 글자가 없음 (스캔 — 글자 인식을 하지 못함)")
+                r["say"].append("회신 쪽에 읽을 글자가 없음 (스캔이거나 풀 수 없는 글꼴 — 글자 인식을 하지 못함)")
             else:
                 r["st"] = "miss"
                 r["say"].append("이 금융기관 회신에 계좌번호가 없음 — 해지 · 이관 · 번호를 잘못 적었는지 확인")
@@ -357,7 +357,7 @@ def match(recs, pages, files, o):
             r["say"].append("계좌번호 줄에 금액이 없음 — 잔액 칸을 쪽에서 확인")
         else:
             r["st"] = "diff"
-            r["say"].append(f"회신 줄의 금액 {' · '.join(n[3] for n in money[:4])}{' …' if len(money) > 4 else ''} — 장부 잔액 {_fmt(s['amt'])}와 다름")
+            r["say"].append(f"회신 줄의 금액 {' · '.join(n[3] for n in money[:4])}{' …' if len(money) > 4 else ''} — 장부 잔액({_fmt(s['amt'])})과 다름")
         if tk["mask"]:
             if r["st"] == "ok":
                 r["st"] = "part"
@@ -399,19 +399,28 @@ def match(recs, pages, files, o):
     for pg in seen:
         c = _cfix(pg)
         t = c["ix"]["text"]
+        rows_done = set()
         for k, lo in enumerate(c["ls"]):
             hi = c["ls"][k + 1] - 1 if k + 1 < len(c["ls"]) else len(t)
             mm = _KW.search(t, lo, hi)
             if not mm:
                 continue
             big = [n for n in c["nums"] if lo <= n[1] < hi and _bigmoney(n[3])]
+            line = t[lo:hi].strip()
+            if not big:
+                rid = _rowof(c, mm.start())
+                if rid is not None and rid not in rows_done:
+                    big = [n for n in c["nums"] if _rowof(c, n[1]) == rid and _bigmoney(n[3])]
+                    if big:
+                        rows_done.add(rid)
+                        line = _rowtext(c, rid)
             if not big:
                 continue
             if len(kws) >= MAX_SHOW:
                 kmore += 1
                 continue
             kws.append(dict(id=f"k{len(kws)}", f=pg["f"], fname=files[pg["f"]]["name"], n=pg["n"], src=pg["src"], kw=mm.group(0),
-                            line=t[lo:hi].strip()[:300], hit=vouch._hit(c["ix"], pg, mm.start(), mm.end()),
+                            line=line[:300], hit=vouch._hit(c["ix"], pg, mm.start(), mm.end()),
                             nums=[vouch._hit(c["ix"], pg, n[1], n[2]) for n in big[:4]]))
     return rows, fbank, bfiles, list(unrec.values()), more, kws, kmore
 
@@ -685,7 +694,7 @@ def criteria():
               dict(name="회신 없음 기준", say=f"기본 {DEFAULTS['give']}일 — 재발송 후 이 날수가 지나도 회신이 없으면 '회신 없음 — 대체 절차'"),
               dict(name="조회서에 장부 잔액 적기", say="기본 끔 — 끄면 금융기관이 잔액을 직접 적는 빈칸 조회서, 켜면 장부 잔액을 적어 보내는 조회서. 어느 쪽을 쓸지는 감사인이 정함")],
         read=["글자가 들어 있는 회신 PDF(전자 회신 · 워드에서 만든 것)는 글자를 그대로 읽어 숫자를 틀리지 않음",
-              "글자가 없는 쪽(스캔)은 PC판에서만 윈도우 한국어 글자 인식으로 읽음 — 숫자를 틀리게 읽을 수 있으니 칠한 자리를 그림으로 확인. 웹판은 그 쪽을 '글자 없음'으로 둠",
+              "글자가 없는 쪽(스캔)과 풀 수 없는 글꼴로 된 쪽(글자의 2할 넘게 �로 읽힘)은 PC판에서만 윈도우 한국어 글자 인식으로 읽음 — 숫자를 틀리게 읽을 수 있으니 칠한 자리를 그림으로 확인. 웹판은 그 쪽을 '글자 없음'으로 둠",
               f"글자 인식은 한 번에 {vouch.MAX_OCR_PAGES}쪽까지 · 회신 PDF는 {vouch.MAX_PDFS}개 · 합계 {vouch.MAX_BYTES // 1024 // 1024}MB까지",
               "엑셀에 숫자로 저장된 계좌번호는 앞자리 0이 빠졌을 수 있음 — 계좌번호 칸은 글(텍스트)로 넣기",
               "이 탭이 만든 조서 엑셀을 다시 넣으면 '계좌 목록' 시트(진행표에서 고친 날짜가 들어감)를 읽음. 제목 줄은 첫 30줄에서 찾고, 모르는 제목이면 '열 맞추기'에서 고름"],

@@ -293,8 +293,17 @@ def breakdown(rc, after, target, asset=False):
     return best[1] if best else []
 
 
+_FOOT = re.compile(r"\(\s*(?:주석?|註|\*)\s*[\d,~\-\s]*\)|\*+\s*\d*\s*$")
+
+
+def _nofoot(t):
+    return _FOOT.sub("", t or "")
+
+
 def outstanding(rc):
-    """'미상환 전환사채·신주인수권부사채 발행현황' 표준 표 → [{kind, seq, issue, maturity, face, balance, price, shares, name}] (원)."""
+    """'미상환 전환사채·신주인수권부사채 발행현황' 표준 표 → [{kind, seq, issue, maturity, face, balance, price, shares, name, unit, unread, raw_balance}] (원).
+    unit = 표의 금액 단위 (단위 글이 없으면 None — 이때 face·balance는 표에 적힌 수 그대로이니 원으로 쓰지 말 것).
+    unread = 잔액 칸에 숫자가 있는데 읽지 못함 (balance 0으로 둠). 금액 뒤 각주 표시 '(주1)'은 떼고 읽는다."""
     x = dart.document_xml(rc)
     out, seen = [], set()
     for t in notes.xml_tables(rc):
@@ -302,7 +311,8 @@ def outstanding(rc):
             rows = [r for r in t["rows"] if any(c["code"] == pre + "_SEQ" for c in r)]
             if not rows:
                 continue
-            k = _table_unit(x, t) or 1
+            unit = _table_unit(x, t)
+            k = unit or 1
             for r in rows:
                 g = {c["code"][len(pre) + 1:]: c["t"].strip() for c in r if c["code"] and c["code"].startswith(pre + "_")}
                 seq = re.sub(r"\D", "", g.get("SEQ") or "").lstrip("0")
@@ -311,12 +321,14 @@ def outstanding(rc):
                     continue
                 name = g.get("KND") or ""
                 kind = "EB" if "교환" in name else ("BW" if "신주인수권" in name or pre == "BW" else pre)
-                amt = lambda c: (_money(g.get(c) or "") or 0)
+                amt = lambda c: (_money(_nofoot(g.get(c))) or 0)
                 if (kind, seq, iss) in seen:
                     continue
                 seen.add((kind, seq, iss))
+                raw = (g.get("AMN") or "").strip()
                 out.append({"kind": kind, "seq": seq, "name": name, "issue": iss, "maturity": dart.kdate(g.get("FDT") or ""),
-                            "face": amt("EN") * k, "balance": amt("AMN") * k, "price": amt("PR") or None, "shares": amt("CN") or None})
+                            "face": amt("EN") * k, "balance": amt("AMN") * k, "price": amt("PR") or None, "shares": amt("CN") or None,
+                            "unit": unit, "unread": bool(re.search(r"\d", raw)) and _money(_nofoot(raw)) is None, "raw_balance": raw})
     return out
 
 
@@ -968,6 +980,8 @@ def compare_corp(corp, upto=None, credit=None, curves=None, ras=None):
         corp = dict(corp, stock_code=corp.get("stock_code") or (co.get("stock_code") or "").strip() or None, corp_cls=co.get("corp_cls"))
     liab, asset = _book_cmp(book["liab"], book["liab_rows"]), _book_cmp(book["asset"], book["asset_rows"])
     why = _book_notes(book, liab, asset)
+    if dart.cut_note(items):
+        why.append(dart.cut_note(items))
     if _days(per, upto) > 200:
         why.insert(0, f"기준일에 가장 가까운 보고서가 {per} 것입니다 (그 뒤 보고서를 찾지 못함).")
 
