@@ -12,10 +12,12 @@
 읽는 것
   공시: 사업보고서에 붙은 감사보고서(…_00760.xml)·연결감사보고서(…_00761.xml). 사업보고서가 없는 회사는 감사보고서 공시 본문.
         공시 한 건에 DART를 한 번 부르고 data/cache에 둔다 (목록 1~2회 + 올해·작년 원문 = 회사당 3~5회).
+        표 제목 → DART 링크: DART 공시 화면(dart.fss.or.kr)의 왼쪽 목차를 보고서마다 1~2번 읽는다 (OpenAPI가 아니라 하루 호출 한도와 상관없음, data/cache에 둠).
   PC 파일: DART XML·HTML·ZIP·DSD — 이 PC의 프로그램(웹은 브라우저 안)에서만 읽고 저장하지 않는다.
 판정 기준은 criteria() 한 곳에 적어 화면 기준표와 같이 쓴다. 합계검증 규칙은 공시 감사보고서 37건으로 시험해 고친 것이다.
 """
 import base64
+import bisect
 import datetime as dt
 import difflib
 import html
@@ -24,6 +26,7 @@ import json
 import math
 import os
 import re
+import sys
 import time
 import zipfile
 from collections import OrderedDict
@@ -39,6 +42,8 @@ SHOW = 1500
 
 CELL = re.compile(r"<(TD|TH|TE|TU)\b([^>]*)>(.*?)</\1>", re.S | re.I)
 TOK = re.compile(r"<TABLE\b.*?</TABLE>|<(?:P|TITLE)\b[^>]*>.*?</(?:P|TITLE)>", re.S | re.I)
+NUMCELL = re.compile(r"^\(?[-−△▲]?\d[\d,]*(?:\.\d+)?\)?%?$")
+NUMTOK = re.compile(r"(?<![\d.,])\d[\d,]*(?:\.\d+)?")
 UNIT = re.compile(r"(?<![가-힣A-Za-z0-9]\()(?<![가-힣A-Za-z0-9])단\s*위\s*[:：]?\s*(백만원|천원|억원|원|천주|주|천USD|USD|천달러|달러|%|시간|명)")
 UNITP = re.compile(r"(?<![가-힣A-Za-z0-9])단\s*위\s*[:：]?\s*(백만원|천원|억원|원|천주|주|천USD|USD|천달러|달러|%|시간|명)")
 INUNIT = re.compile(r"^\(?\s*([\d,]+(?:\.\d+)?)\s*(백만원|천원|억원|원)\s*\)?$")
@@ -330,6 +335,22 @@ def capnorm(s):
     return s[:40]
 
 
+def word_in(s, text):
+    """글 text에 s가 한 낱말로 들어 있나 — 브라우저의 글자 찾기(#:~:text=)처럼 앞뒤에 영문·숫자가 붙거나 1,234처럼 쉼표·점으로 숫자가 이어지면 다른 낱말.
+    '1,000원'처럼 한글이 붙은 곳은 브라우저가 칠하지 않을 수도 있지만 칠한다고 보고 센다 (그러면 옆 칸 글을 붙여 더 좁힌다 — 틀린 칸을 칠하지 않으려고)"""
+    i = text.find(s)
+    while i >= 0:
+        e = i + len(s)
+        a, a2 = text[i - 1:i], text[max(i - 2, 0):max(i - 1, 0)]
+        b, b2 = text[e:e + 1], text[e + 1:e + 2]
+        left = not s[0].isalnum() or not ((a.isascii() and a.isalnum()) or (a in (",", ".") and a2.isdigit()))
+        right = not s[-1].isalnum() or not ((b.isascii() and b.isalnum()) or (b in (",", ".") and b2.isdigit()))
+        if left and right:
+            return True
+        i = text.find(s, i + 1)
+    return False
+
+
 class Doc:
     def __init__(self, name, xml, kind="", label=""):
         self.name, self.kind, self.label = name, kind, label or name
@@ -340,12 +361,20 @@ class Doc:
         self.ws, self.eps, self.rfs, self.links = [], [], [], []
         self.grants = []
         self.ntab = 0
+        self.flow, self.nodes, self.atoc, self.toc, self._ni = [], {}, None, {}, None
         for m in TOK.finditer(xml):
             raw = m.group()
             if raw[:6].upper() == "<TABLE":
                 self.table(raw)
             else:
-                self.para(tx(raw))
+                a = re.match(r"<TITLE\b[^>]*\bATOCID=[\"']?(\d+)", raw, re.I)
+                if a:
+                    self.atoc = a.group(1)
+                    self.nodes.setdefault(self.atoc, len(self.flow))
+                p = tx(raw)
+                if p:
+                    self.flow.append(p)
+                self.para(p)
         self.period()
         self.statements()
         self.crosslinks()
@@ -435,7 +464,10 @@ class Doc:
         unit = u.group(1) if u else self.unit
         key = (self.sec, self.note)
         self.kth[key] = self.kth.get(key, 0) + 1
-        w = dict(sec=self.sec, note=self.note, t=len(self.tables), unit=unit, cap=self.caption(), k=self.kth[key], data=False)
+        f0 = len(self.flow)
+        self.flow += [c for r in T.G for c, o in r if o and c]
+        w = dict(sec=self.sec, note=self.note, t=len(self.tables), unit=unit, cap=self.caption(), k=self.kth[key], data=False,
+                 atoc=self.atoc, f0=f0, f1=len(self.flow))
         self.tables.append((T, w))
         if small or not T.vcols or not T.data:
             return
@@ -454,6 +486,54 @@ class Doc:
         self.horizontal(T, w)
         if self.sec == "주석" and not RESTATE.search(f'{w.get("note") or ""} {w.get("cap") or ""}'):
             self.formulas(T, w)
+
+    def _numidx(self):
+        """글 속 숫자 → 그 숫자가 든 글 조각 번호들 (화면 순서)"""
+        if self._ni is None:
+            ni = {}
+            for k, s in enumerate(self.flow):
+                for m in NUMTOK.finditer(s):
+                    ni.setdefault(m.group().rstrip(","), []).append(k)
+            self._ni = ni
+        return self._ni
+
+    def marks(self, t):
+        """표 t의 칸을 DART 화면(그 표가 든 목차 한 쪽)에서 칠하는 방법 — 비어 있지 않은 원래 칸마다 한 글자, 줄 순서 (footing.js dartHref가 같은 순서로 읽는다).
+        브라우저의 글자 칠하기(#:~:text=)는 그 쪽에서 처음 나오는 곳을 칠한다 → 앞에 같은 숫자가 있으면 바로 앞·뒤 칸 글을 붙여 이 칸에서만 맞게 한다.
+          0 숫자만 · p 앞 칸 글을 붙임 · s 뒤 칸 글을 붙임 · b 둘 다 · x 칠하지 않음 (금액 칸이 아니거나 — 머리글·이름·주석 번호 칸 — 붙여도 앞에 같은 곳이 있음)"""
+        T, w = self.tables[t]
+        n0 = self.nodes.get(w.get("atoc"))
+        if n0 is None or w.get("f0") is None:
+            return ""
+        f0, f1, fl, ni = w["f0"], w["f1"], self.flow, self._numidx()
+        cells = [(i, j) for i, r in enumerate(T.G) for j, (c, o) in enumerate(r) if o and c]
+        rows, cols = set(T.data), set(T.vcols)
+
+        def ctx(s):
+            return 0 < len(s) <= 90 and " " not in s
+        out = []
+        for k in range(f0, f1):
+            s, (i, j) = fl[k], cells[k - f0]
+            if len(s) > 90 or not NUMCELL.match(s) or i not in rows or j not in cols:
+                out.append("x")
+                continue
+            lst = ni.get(NUMTOK.search(s).group().rstrip(","), [])
+            before = lst[bisect.bisect_left(lst, n0):bisect.bisect_left(lst, k)]
+            if not any(word_in(s, fl[q]) for q in before):
+                out.append("0")
+                continue
+            p = fl[k - 1] if k - 1 >= f0 and ctx(fl[k - 1]) else None
+            x = fl[k + 1] if k + 1 < f1 and ctx(fl[k + 1]) else None
+            got = "x"
+            for code, pre, suf in (("p", p, None), ("s", None, x), ("b", p, x)):
+                if (code != "s" and pre is None) or (code != "p" and suf is None):
+                    continue
+                want = " ".join(z for z in (pre, s, suf) if z)
+                if not any(want in " ".join(fl[max(q - 1, 0):q + 2]) for q in before):
+                    got = code
+                    break
+            out.append(got)
+        return "".join(out)
 
     def place(self, w):
         s = w["sec"]
@@ -2178,8 +2258,13 @@ def assemble(pairs, head):
         def grid(role, t):
             gk = f"{role}:{t}"
             if gk not in grids:
-                T, w = docs[role].tables[t]
-                grids[gk] = dict(T.view(), title=docs[role].place(w), cap=w["cap"], unit=w["unit"], k=w["k"], lc=min(T.vcols) if T.vcols else 1)
+                d = docs[role]
+                T, w = d.tables[t]
+                G = dict(T.view(), title=d.place(w), cap=w["cap"], unit=w["unit"], k=w["k"], lc=min(T.vcols) if T.vcols else 1)
+                u = d.toc.get(w.get("atoc") or "")
+                if u:
+                    G["du"], G["dq"] = u, d.marks(t)
+                grids[gk] = G
         for role, d in docs.items():
             if d is not None:
                 for T, w in d.tables:
@@ -2435,6 +2520,80 @@ def load_period(lst, y):
     return got
 
 
+DARTWEB = "https://dart.fss.or.kr/dsaf001/main.do"
+VIEWER = "https://dart.fss.or.kr/report/viewer.do"
+TOCKEY = ("rcpNo", "dcmNo", "eleId", "offset", "length", "dtd")
+WEBPY = sys.platform == "emscripten"
+
+
+def toc_nodes(page):
+    """DART 공시 화면(main.do)의 왼쪽 목차 → [{text, rcpNo, dcmNo, eleId, offset, length, dtd, atocId, …}] (화면의 makeToc 스크립트에서 읽음)"""
+    out = []
+    for blk in re.split(r"var\s+node\d+\s*=\s*\{\s*\}\s*;", page or "")[1:]:
+        blk = re.split(r"treeData\.push|\['children'\]\.push|var\s+node\d+\s*=", blk)[0]
+        kv = dict(re.findall(r"node\d+\['(\w+)'\]\s*=\s*\"([^\"]*)\"\s*;", blk))
+        if all(re.fullmatch(r"\d{1,14}", kv.get(k) or "") for k in TOCKEY[:5]) and re.fullmatch(r"[\w.]{1,40}", kv.get("dtd") or ""):
+            out.append(kv)
+    return out
+
+
+def att_dcm(page, rcept_no, name):
+    """사업보고서 화면의 '첨부' 목록에서 이름이 name(감사보고서·연결감사보고서)인 붙임의 문서 번호(dcmNo)"""
+    sel = re.search(r"<select\b[^>]*\bid=[\"']att[\"'][^>]*>(.*?)</select>", page or "", re.S | re.I)
+    for v, n in re.findall(r"<option\b[^>]*\bvalue=\"([^\"]*)\"[^>]*>(.*?)</option>", sel.group(1) if sel else "", re.S | re.I):
+        m = re.fullmatch(r"rcpNo=(\d{14})&dcmNo=(\d{1,14})", html.unescape(v).strip())
+        n = re.sub(r"^\d{4}\.\d{2}\.\d{2}", "", re.sub(r"\s+", "", html.unescape(re.sub(r"<[^>]+>", "", n))))
+        if m and m.group(1) == rcept_no and n == name:
+            return m.group(2)
+    return None
+
+
+def dart_toc(rcept_no, kind, main):
+    """공시 한 건의 감사보고서 목차 → {ATOCID: DART 화면 주소}. main: 감사보고서 공시 본문 (아니면 사업보고서 붙임).
+    DART 공시 화면(dart.fss.or.kr — OpenAPI가 아니어서 하루 호출 한도와 상관없음)을 1~2번 읽고 data/cache에 둔다. 못 읽으면 None (표 제목 링크만 빠진다)."""
+    if WEBPY or not re.fullmatch(r"\d{14}", str(rcept_no)):
+        return None
+    mk = os.path.join(dart.CACHE, f"{rcept_no}_toc.json")
+    got = {}
+    if os.path.exists(mk):
+        try:
+            got = json.load(open(mk, encoding="utf-8"))
+        except ValueError:
+            got = {}
+        if got.get(kind):
+            return got[kind]
+    import requests
+    hd = {"User-Agent": "Mozilla/5.0"}
+    try:
+        r = requests.get(DARTWEB, params={"rcpNo": rcept_no}, headers=hd, timeout=15)
+        if r.status_code != 200:
+            return None
+        page = r.text
+        if not main:
+            dcm = att_dcm(page, rcept_no, "연결감사보고서" if kind == "연결" else "감사보고서")
+            if not dcm:
+                return None
+            r = requests.get(DARTWEB, params={"rcpNo": rcept_no, "dcmNo": dcm}, headers=hd, timeout=15)
+            if r.status_code != 200:
+                return None
+            page = r.text
+    except Exception:
+        return None
+    out = {}
+    for n in toc_nodes(page):
+        a = n.get("atocId") or ""
+        if re.fullmatch(r"\d{1,6}", a) and n["rcpNo"] == rcept_no:
+            out.setdefault(a, VIEWER + "?" + "&".join(f"{k}={n[k]}" for k in TOCKEY))
+    if not out:
+        return None
+    got[kind] = out
+    try:
+        json.dump(got, open(mk, "w", encoding="utf-8"))
+    except OSError:
+        pass
+    return out
+
+
 def from_dart(corp_code, year=None, name=""):
     lst, nm = reports(corp_code)
     name = name or nm
@@ -2456,14 +2615,19 @@ def from_dart(corp_code, year=None, name=""):
         x, o = cur[k]
         lab = f"{k}감사보고서" if k == "연결" else "감사보고서"
         d = Doc(o["rcept_no"], x, k, lab)
+        d.toc = dart_toc(o["rcept_no"], k, o["kind"] != "사업") or {}
         say, pd = [], None
         src = {"cur": (f"{o['nm']} · {o['date']} 접수" + (" · 붙임" if o["kind"] == "사업" else ""), url + o["rcept_no"])}
         if k in prev:
             px, po = prev[k]
             pd = Doc(po["rcept_no"], px, k, lab)
+            pd.toc = dart_toc(po["rcept_no"], k, po["kind"] != "사업") or {}
             src["prev"] = (f"{po['nm']} · {po['date']} 접수" + (" · 붙임" if po["kind"] == "사업" else ""), url + po["rcept_no"])
         else:
             say.append(f"DART에서 {y - 1}년 {lab}를 찾지 못해 전기대사는 하지 않았습니다.")
+        miss = [ROLE[r] for r, z in (("cur", d), ("prev", pd)) if z is not None and not any(w.get("atoc") in z.toc for _, w in z.tables if w["data"])]
+        if miss and not WEBPY:
+            say.append(f"DART 공시 화면의 목차를 읽지 못해 {'·'.join(miss)}의 표 제목에는 DART 링크가 없습니다 (검산 결과는 같습니다).")
         pairs.append(dict(kind=k, cur=d, prev=pd, other=None, src=src, say=say))
     return assemble(pairs, {"mode": "dart", "corp": name, "year": y})
 
@@ -2609,6 +2773,7 @@ def criteria():
         "tol": "더한 값이 n개면 표시 단위로 (n+1)÷2까지는 단수차이로 봅니다 — 값 n개와 합계가 저마다 반 단위까지 반올림될 수 있어서입니다 (예: 다섯 개를 더한 합계는 3 단위까지).",
         "pairs": "같은 열쇠가 여러 칸이면 하나라도 같으면 일치, 양쪽 모두 한 칸일 때만 불일치로 봅니다. 짝이 없는 줄(이름이 바뀌었거나 새로 생긴 줄)과 짝이 여럿이라 고를 수 없는 칸은 세기만 합니다.",
         "read": "공시: 사업보고서에 붙은 감사보고서·연결감사보고서(사업보고서가 없으면 감사보고서 공시 본문)와 작년 것을 DART에서 한 번씩 받습니다 — 회사마다 3~5회 조회. "
+                "PC판은 표 제목의 DART 링크를 만들려고 DART 공시 화면(dart.fss.or.kr)의 왼쪽 목차도 보고서마다 1~2번 읽습니다 — OpenAPI 조회가 아니어서 하루 조회 한도에 들지 않습니다. "
                 "PC 파일: DART XML·HTML·ZIP(DART 원문 묶음)·DSD — 이 화면 안에서만 읽고 저장하지 않으며 바깥으로 보내지 않습니다.",
         "skip": ["문단 글 속의 숫자 (예: '당기 중 ○○원을 차입하였습니다')",
                  "그림으로 넣은 표, PDF·한글·워드 파일",
@@ -2627,7 +2792,10 @@ def criteria():
                  "같은 금액이 있는 주석 칸(재무제표 금액 100만 원 이상, 같은 금액이 여덟 곳 넘으면 흔한 숫자로 보고 잇지 않음), 주식 수 산정표 합계 ↔ 주당이익 표, "
                  "당기 기초 ↔ 전기 기말. 고르면 그 표·칸으로 건너가고 '← 돌아가기'로 되돌아옵니다. 작년 보고서 안의 검산도 따라갈 수 있습니다. "
                  "올해 보고서에 중단영업 주석이 있으면 손익계산서 전기대사 불일치에 그 주석의 전기 표를 이어 둡니다 — 중단영업 손익은 비교 표시하는 전기에도 떼어 다시 적기 때문입니다(K-IFRS 1105 문단 34). "
-                 "주석 표의 같은 이름 줄 합이 차이와 같은지는 적어 두지만, 그것이 차이의 원인이라고 단정하지는 않습니다.",
+                 "주석 표의 같은 이름 줄 합이 차이와 같은지는 적어 두지만, 그것이 차이의 원인이라고 단정하지는 않습니다. "
+                 "PC판에서 DART 공시로 읽은 보고서는 펼친 표의 제목을 누르면 DART 화면에서 그 표가 든 목차(예: '(첨부)연결재무제표'·'주석')가 새 탭에 열리고, "
+                 "보고 있던 칸의 숫자가 칠해집니다 — 같은 숫자가 그 목차 앞쪽에 또 있으면 바로 앞·뒤 칸 글을 붙여 그 칸만 칠하고, 그래도 안 되면 같은 표의 다른 칸을 칠합니다. "
+                 "PC 파일로 넣은 보고서와 웹판에는 DART 링크가 없습니다 — 웹판의 중계 서버에서는 DART 공시 화면에 접속할 수 없어서입니다.",
     }
 
 

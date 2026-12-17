@@ -290,6 +290,18 @@
   }
   const legend = () => `<div class="ftlegend"><span class="at">맞춰 본 칸</span><span class="hot">더한 칸 · 짝지은 칸</span>
     <span class="lk">밑줄 칸 — 누르면 그 칸의 근거 (합계·전기·주석·같은 값)</span></div>`;
+  const DQ = (s) => encodeURIComponent(s).replace(/-/g, '%2D');
+  function dartHref(G, r) {                  // 표 제목 → DART 화면에서 그 표가 든 목차 + 칠할 칸 (칸 순서·글자 뜻은 footing.py Doc.marks와 같음)
+    if (!G.du) return '';
+    const q = G.dq || '', seq = [], idx = new Map();
+    G.rows.forEach((row, i) => row.forEach((x, j) => { if (x != null && x !== '') { idx.set(`${i},${j}`, seq.length); seq.push(x); } }));
+    const ok = (n) => n != null && n >= 0 && !!q[n] && q[n] !== 'x';
+    let n = [r.at, ...(r.hot || [])].filter(Boolean).map(([i, j]) => idx.get(`${i},${j}`)).find(ok);
+    if (!ok(n)) n = [...q].findIndex((c) => c !== 'x');          // 보고 있던 칸을 칠할 수 없으면 같은 표의 다른 칸 — 그 표로는 데려간다
+    if (!ok(n)) return G.du;
+    const m = q[n], s = DQ(seq[n]), a = () => DQ(seq[n - 1]), b = () => DQ(seq[n + 1]);
+    return `${G.du}#:~:text=${m === 'p' ? `${a()}-,${s}` : m === 's' ? `${s},-${b()}` : m === 'b' ? `${a()}-,${s},-${b()}` : s}`;
+  }
   function gridHtml(g, r, cur) {
     const G = g.grids[`${r.doc}:${r.t}`];
     if (!G) return '';
@@ -302,7 +314,10 @@
       const cls = [k === at ? 'at' : hot.has(k) ? 'hot' : '', lk ? 'lk' : ''].filter(Boolean).join(' ');
       return `<td${cls ? ` class="${cls}"` : ''}${lk ? ` data-c="${k}"` : ''}>${c == null ? '' : esc(c)}</td>`;
     }).join('')}</tr>`).join('');
-    return `<div class="ftg" data-d="${esc(r.doc)}" data-t="${r.t}"><div class="ftghead"><b>${esc(ROLE[r.doc] || '')}</b> ${esc(tt(G.title))}${G.unit ? ` <span class="muted">· 단위 ${esc(G.unit)}</span>` : ''}
+    const du = dartHref(G, r), nm = esc(tt(G.title));
+    return `<div class="ftg" data-d="${esc(r.doc)}" data-t="${r.t}"><div class="ftghead"><b>${esc(ROLE[r.doc] || '')}</b> ${du
+      ? `<a class="ftdart" href="${esc(du)}" target="_blank" rel="noopener" title="DART 화면에서 이 표가 든 목차를 새 탭에 엽니다 — 보고 있던 칸의 숫자를 칠합니다"><span class="nm">${nm}</span> <span class="go">DART ↗</span></a>`
+      : nm}${G.unit ? ` <span class="muted">· 단위 ${esc(G.unit)}</span>` : ''}
       ${G.cap ? `<small>${esc(cut(G.cap, 120))}</small>` : ''}</div><div class="ftgwrap"><table class="ftgrid">${body}</table></div></div>`;
   }
 

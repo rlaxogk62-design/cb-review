@@ -43,6 +43,9 @@ table.fttable tr.ftrow.done .bkpill { opacity: .6; }
 .ftg { min-width: 0; }
 .ftghead { font-size: 13px; margin-bottom: 6px; color: var(--ink); }
 .ftghead small { display: block; color: var(--muted); font-size: 12px; }
+.ftghead a.ftdart { color: inherit; text-decoration: none; }
+.ftghead a.ftdart:hover .nm { text-decoration: underline; text-underline-offset: 3px; }
+.ftghead a.ftdart .go { margin-left: 2px; color: var(--accent); font-size: 12px; white-space: nowrap; }
 .ftgwrap { max-height: 380px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); position: relative; }
 table.ftgrid { border-collapse: collapse; font: 12px/1.45 var(--mono); }
 table.ftgrid td { padding: 4px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; text-align: right; }
