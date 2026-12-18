@@ -68,6 +68,11 @@ except ImportError:
 TOOLS = {"footing": footing, "jet": jet, "acctmap": acctmap, "disclose": disclose, "threeway": threeway, "vouch": vouch, "confirm": confirm, "pbc": pbc}
 
 try:
+    import wacc
+except ImportError:
+    wacc = None
+TOOLS["wacc"] = wacc
+try:
     import ras
 except ImportError:
     ras = None

@@ -5,7 +5,7 @@
  *  /dart/<API>?<인자>   → https://opendart.fss.or.kr/api/<API>  (인증키는 환경변수 DART_API_KEY — 사이트·저장소에는 없음.
  *                         여유 키 DART_API_KEY2를 넣어 두면 앞 키가 하루 호출 한도(020)에 걸렸을 때 그 키로 다시 요청한다)
  *  /yahoo/<종목>?<인자> → 야후 파이낸스 차트 API
- *  /naver/<종목>?count= → 네이버 일별 시세 (fchart, 공개 — 4분위법 변동성용 거래소 종가)
+ *  /naver/<종목>?count= → 네이버 일별 시세 (fchart, 공개 — 4분위법 변동성용 거래소 종가 · WACC 탭의 종가와 코스피 지수 KOSPI)
  *  /ecos/<종목>?s=&e=   → 한국은행 ECOS 일별 시장금리 (공개. 인증키는 ECOS_API_KEY, 없으면 시험용 sample)
  *  /ping                → 연결·키 설정 확인
  * 받는 것은 공개 정보 조회 요청뿐이다. 평가 입력값·결과는 오지 않는다.
@@ -13,7 +13,7 @@
  */
 const DART_APIS = new Set([
   'list.json', 'cvbdIsDecsn.json', 'bdwtIsDecsn.json', 'exbdIsDecsn.json', 'document.xml',
-  'company.json', 'fnlttSinglAcnt.json', 'accnutAdtorNmNdAdtOpinion.json', 'stockTotqySttus.json',
+  'company.json', 'fnlttSinglAcnt.json', 'accnutAdtorNmNdAdtOpinion.json', 'stockTotqySttus.json', 'fnlttSinglAcntAll.json',
 ]);
 const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/;
 const LIMIT = /"status"\s*:\s*"020"|<status>\s*020\s*<\/status>/;      // 하루 호출 한도 초과 (JSON·XML 응답 모두)
@@ -79,7 +79,7 @@ export default async function handler(req, res) {
   } else if (kind === 'yahoo' && /^[0-9A-Z]{6}\.(KS|KQ)$/.test(name || '')) {
     targets = ['query1', 'query2'].map((h) => `https://${h}.finance.yahoo.com/v8/finance/chart/${name}?${url.searchParams}`);
     headers = { 'User-Agent': 'Mozilla/5.0' };
-  } else if (kind === 'naver' && /^[0-9A-Z]{6}$/.test(name || '') && /^\d{1,5}$/.test(url.searchParams.get('count') || '')) {
+  } else if (kind === 'naver' && /^([0-9A-Z]{6}|KOSPI)$/.test(name || '') && /^\d{1,5}$/.test(url.searchParams.get('count') || '')) {
     targets = [`https://fchart.stock.naver.com/sise.nhn?symbol=${name}&timeframe=day&count=${url.searchParams.get('count')}&requestType=0`];
     headers = { 'User-Agent': 'Mozilla/5.0' };
   } else {
