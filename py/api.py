@@ -65,7 +65,35 @@ try:
     import pbc
 except ImportError:
     pbc = None
-TOOLS = {"footing": footing, "jet": jet, "acctmap": acctmap, "disclose": disclose, "threeway": threeway, "vouch": vouch, "confirm": confirm, "pbc": pbc}
+try:
+    import dupont
+except ImportError:
+    dupont = None
+try:
+    import compare
+except ImportError:
+    compare = None
+try:
+    import segment
+except ImportError:
+    segment = None
+try:
+    import xlcheck
+except ImportError:
+    xlcheck = None
+try:
+    import deals
+except ImportError:
+    deals = None
+try:
+    import multiple
+except ImportError:
+    multiple = None
+try:
+    import loan
+except ImportError:
+    loan = None
+TOOLS = {"footing": footing, "jet": jet, "acctmap": acctmap, "disclose": disclose, "threeway": threeway, "vouch": vouch, "confirm": confirm, "pbc": pbc, "dupont": dupont, "compare": compare, "segment": segment, "xlcheck": xlcheck, "deals": deals, "multiple": multiple, "loan": loan}
 
 try:
     import wacc
