@@ -773,6 +773,33 @@ dl.wcsrc { margin: 0; display: grid; gap: 8px; } dl.wcsrc dt { font-size: 11.5px
   table.wcsteps > tbody > tr > td.wchow { grid-column: 1 / -1; }
 }
 @media (max-width: 760px) { .wcdet { grid-template-columns: minmax(0, 1fr); } .wcbig { font-size: 26px; } }
+/* DCF 입력 칸 · 결과 (㉘ 안) */
+.wcdscroll { overflow-x: auto; container-type: inline-size; margin-top: 10px; }
+table.wcdgrid td { padding: 5px 6px; vertical-align: middle; } table.wcdgrid td.l { min-width: 150px; white-space: normal; word-break: keep-all; color: var(--ink); font-weight: 600; font-size: 13px; }
+table.wcdgrid td.l small { font-weight: 400; margin-top: 1px; }
+table.wcdgrid input.wcdin { width: 100%; min-width: 92px; box-sizing: border-box; padding: 4px 6px; font: 13px var(--mono); text-align: right; }
+table.wcdgrid input.wcdin.life { min-width: 64px; text-align: center; }
+.wcdopts { margin-top: 12px; } .wcdopts select { max-width: 100%; }
+.wcdcmp { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 24px; margin: 12px 0 4px; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.wcdcmp small { display: block; color: var(--muted); font-size: 12px; } .wcdcmp b { font: 600 18px var(--sans); color: var(--ink); letter-spacing: -.02em; }
+table.wcdtab td, table.wcdtab th { padding: 6px 10px; font-size: 13px; }
+table.wcdtab td.l, table.wcdtab th.l { position: sticky; left: 0; background: var(--surface); min-width: 170px; white-space: normal; word-break: keep-all; }
+table.wcdtab th.l { background: var(--surface-2); }
+table.wcdtab tr.wcdb > td { font-weight: 700; color: var(--ink); } table.wcdtab tr.wcdcap > td { background: var(--surface-2); }
+.wcdtwo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 14px 32px; margin-top: 16px; align-items: start; }
+.wcdtwo .scroll { overflow-x: auto; }
+table.wcdsum td { padding: 6px 10px; font-size: 13px; } table.wcdsum tr.wckey > td { background: var(--char); color: #fff; font-weight: 700; border-bottom: 0; } table.wcdsum tr.wckey > td:last-child { color: var(--lime); }
+table.wcdsens td, table.wcdsens th { padding: 6px 8px; font-size: 12.5px; } table.wcdsens td.wcuse { font-weight: 700; color: var(--ink); background: var(--surface-2); }
+@container (max-width: 760px) {
+  table.wcdgrid, table.wcdgrid > tbody { display: block; width: 100%; }
+  table.wcdgrid > tbody > tr:has(> th) { display: none; }
+  table.wcdgrid tr.wcdrow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 10px; padding: 10px 2px; border-bottom: 1px solid var(--line); }
+  table.wcdgrid tr.wcdrow > td { border: 0; padding: 0; text-align: left; min-width: 0; }
+  table.wcdgrid tr.wcdrow > td.l { grid-column: 1 / -1; } table.wcdgrid tr.wcdrow > td.none { display: none; }
+  table.wcdgrid td[data-h]::before { content: attr(data-h); display: block; font: 600 11px var(--sans); color: var(--muted); }
+  table.wcdgrid input.wcdin { min-width: 0; text-align: left; }
+}
+@media (max-width: 760px) { .wcdcmp { grid-template-columns: minmax(0, 1fr); } .wcdtwo { grid-template-columns: minmax(0, 1fr); } .wcdopts label { min-width: 0; width: 100%; } }
 /* [/wacc] */
 /* [xc] */
 /* ㉔ 엑셀 수식 점검 */

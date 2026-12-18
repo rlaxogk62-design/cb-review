@@ -1,4 +1,5 @@
-/* ㉘ WACC 계산 — 유사기업을 넣으면 공시 · 시세로 유사기업 표를 채우고 WACC를 계산, WACC · Proxy 시트 엑셀로 받는다.
+/* ㉘ WACC 계산 — 유사기업을 넣으면 공시 · 시세로 유사기업 표를 채우고 WACC를 계산, DCF · WACC · Proxy 시트 엑셀로 받는다.
+   DCF 입력값(받은 추정치)은 넣었을 때만 계산한다 — 비워 두면 WACC · Proxy만 채워지고 DCF 시트는 양식만 실린다.
    app.js의 $, esc, fmt, toast, api, saveFile을 쓴다. 계산은 모두 wacc.py (/api/wacc/…) — 여기서는 넣은 값을 보내고 결과를 그리기만 한다. */
 (() => {
   const box = $('#waccTab');
@@ -13,7 +14,15 @@
     ['kd', '세전 부채비용 (Kd)', '예: 신용등급별 회사채 수익률'],
     ['tax', '대상회사 세율', '지방소득세 포함'],
   ];
-  const S = { edits: {}, alias: {}, res: null, open: {}, busy: false, seq: 0 };
+  const S = { edits: {}, alias: {}, res: null, open: {}, busy: false, seq: 0, d: { rows: {}, life: {} } };
+  const DROWS = [
+    ['rev', '매출액', ''], ['cogs', '매출원가', ''], ['opex', '판매관리비', ''],
+    ['ebit', '영업이익', '위 세 줄을 다 넣으면 비워도 됨'], ['tax', '법인세', '비우면 아래 세율로 계산'],
+    ['da', '감가상각비', ''], ['nwc', '순운전자본 변동', '부호는 아래에서 고름'],
+    ['inv1', '유형자산 투자', '회사 투자계획'], ['inv2', '무형자산 투자', '없으면 비움'], ['inv3', '그 밖의 투자', '없으면 비움'],
+  ];
+  const DINV = ['inv1', 'inv2', 'inv3'];
+  const DSCAL = [['tax_rate', '세율 (%)', '법인세 줄을 비웠을 때'], ['g', '영구성장률 (%)', ''], ['noa', '비영업자산', '없으면 0'], ['ibd', '이자부부채', '없으면 0'], ['shares', '총 주식 수', '']];
 
   box.innerHTML = `
   <section class="hero">
@@ -49,9 +58,23 @@
     <details class="wckic"><summary>한국공인회계사회 베타 조회 값 붙여넣기 <small class="muted">(붙여 넣으면 계산한 베타 대신 이 값을 씁니다)</small></summary>
       <textarea id="wcKic" rows="4" spellcheck="false" placeholder="베타 조회 화면의 표에서 유사기업 줄을 통째로 복사해 붙여 넣습니다 (조회일자 … 5년베타 포인트수)"></textarea>
     </details>
+    <div class="cardhead" style="margin-top:18px"><span class="kicker">3</span>DCF 입력값 <small class="muted" style="font-weight:400">받은 추정치 · 비워 두면 WACC · Proxy만 채우고 DCF 시트는 양식만 실립니다</small></div>
+    <div class="bkform">
+      <label>금액 단위<select id="wcD_unit"><option value="">고르세요</option><option value="1">원</option><option value="1000">천원</option><option value="1000000">백만원</option></select></label>
+      <label>추정 첫 해<input id="wcD_y0" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="예: 2026"></label>
+      <label>추정 연수<select id="wcD_n">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((k) => `<option value="${k}"${k === 5 ? ' selected' : ''}>${k}년</option>`).join('')}</select></label>
+    </div>
+    <div class="scroll wcdscroll"><table class="bktable wcdgrid"><tbody id="wcD_grid"></tbody></table></div>
+    <p class="note">엑셀에서 한 줄(여러 해)을 복사해 그 줄의 첫 해 칸에 붙여 넣으면 옆 칸까지 채워집니다. 여러 줄을 한꺼번에 붙여 넣으면 아래 줄로 이어집니다(줄 이름이 같이 복사되면 이름은 건너뜀). 빈 해는 0으로 채우지 않고 어느 칸인지 알립니다.</p>
+    <div class="bkform wcdopts">
+      <label>순운전자본 변동 줄의 부호<select id="wcD_nwc_sign"><option value="">고르세요</option><option value="cf">현금흐름표 부호 — 음수면 돈이 나감</option><option value="inc">증가액 — 양수면 돈이 나감</option></select></label>
+      <label>감가상각비 줄<select id="wcD_da_mode"><option value="">고르세요</option><option value="asis">회사 추정 그대로 (신규 투자분 상각이 들어 있음)</option><option value="split">기존 자산분만 (신규 투자분은 투자액 ÷ 내용연수로 다시 계산)</option></select></label>
+      ${DSCAL.map(([k, nm, ph]) => `<label>${esc(nm)}<input id="wcD_${k}" type="text" inputmode="decimal" autocomplete="off" placeholder="${esc(ph)}"></label>`).join('')}
+    </div>
+    <p class="note">투자액은 추정기간에 넣은 투자계획을 빼고, 영구기간만 투자액 = 감가상각비로 둡니다. 투자액 줄이 비어 있으면 감가상각비로 대신 채우지 않습니다.</p>
     <div class="scbar">
       <button id="wcRun" class="primary alt">계산</button>
-      <button id="wcXlsx" disabled>WACC · Proxy 엑셀 받기</button>
+      <button id="wcXlsx" disabled>DCF · WACC · Proxy 엑셀 받기</button>
       <span id="wcState" class="note" style="margin:0"></span>
     </div>
   </div>
@@ -78,6 +101,49 @@
     if (!pre) $('#wcRulesBody').innerHTML = '<p class="lsrules-say">기준표를 불러오지 못했습니다. 화면을 새로 고쳐 주세요.</p>';
   });
 
+  /* ---------- DCF 입력 칸 (줄 × 해) */
+  const dN = () => Number($('#wcD_n').value) || 5;
+  function drawGrid() {
+    const n = dN();
+    const y0 = parseInt($('#wcD_y0').value, 10);
+    const yr = (j) => (y0 >= 1990 && y0 <= 2100 ? String(y0 + j) : `${j + 1}번째 해`);
+    const head = `<tr><th class="l">줄</th>${Array.from({ length: n }, (_, j) => `<th>${esc(yr(j))}</th>`).join('')}<th>내용연수(년)</th></tr>`;
+    const body = DROWS.map(([k, nm, hint]) => {
+      const row = S.d.rows[k] || [];
+      const cells = Array.from({ length: n }, (_, j) => `<td data-h="${esc(yr(j))}"><input class="wcdin" data-r="${k}" data-j="${j}" type="text" inputmode="decimal" autocomplete="off" value="${esc(row[j] || '')}"></td>`).join('');
+      const life = DINV.includes(k) ? `<td data-h="내용연수(년)"><input class="wcdin life" data-life="${k}" type="text" inputmode="decimal" autocomplete="off" value="${esc(S.d.life[k] || '')}" title="'기존 자산분만'을 골랐을 때 씁니다"></td>` : '<td class="none"></td>';
+      return `<tr class="wcdrow"><td class="l">${esc(nm)}${hint ? `<small>${esc(hint)}</small>` : ''}</td>${cells}${life}</tr>`;
+    }).join('');
+    $('#wcD_grid').innerHTML = head + body;
+  }
+  const isNum = (s) => { const t = String(s).replace(/[\s,₩원]/g, ''); return /^\(?[△▲−–-]?\d*\.?\d+\)?$/.test(t) || /^[-–—−]$/.test(t); };
+  function pasteGrid(t, text) {
+    const order = DROWS.map((r) => r[0]);
+    const r0 = order.indexOf(t.dataset.r);
+    const j0 = Number(t.dataset.j);
+    const n = dN();
+    text.replace(/\r/g, '').replace(/\n+$/, '').split('\n').forEach((ln, li) => {
+      const k = order[r0 + li];
+      if (!k) return;
+      const cells = ln.split('\t').map((c) => c.trim());
+      let named = false;
+      while (cells.length && cells[0] !== '' && !isNum(cells[0])) { cells.shift(); named = true; }
+      while (named && cells.length > 1 && cells[0] === '') cells.shift();
+      const row = S.d.rows[k] || (S.d.rows[k] = []);
+      cells.forEach((c, i) => { if (j0 + i < n) row[j0 + i] = c; });
+    });
+    drawGrid();
+  }
+  function dcfState() {
+    const n = dN();
+    const rows = {};
+    DROWS.forEach(([k]) => { rows[k] = Array.from({ length: n }, (_, j) => ((S.d.rows[k] || [])[j] || '').trim()); });
+    const o = { unit: $('#wcD_unit').value, y0: $('#wcD_y0').value.trim(), n, rows, life: { ...S.d.life }, nwc_sign: $('#wcD_nwc_sign').value, da_mode: $('#wcD_da_mode').value };
+    DSCAL.forEach(([k]) => { o[k] = $(`#wcD_${k}`).value.trim(); });
+    return o;
+  }
+  drawGrid();
+
   /* ---------- 보낼 상태 */
   const names = () => $('#wcPeers').value.split(/[,\n]+/).map((t) => t.trim()).filter(Boolean);
   function state() {
@@ -87,6 +153,7 @@
     return {
       date: $('#wcDate').value, target: $('#wcTarget').value.trim(), params, notes, kicpa: $('#wcKic').value,
       peers: names().map((q) => ({ q, ...(S.edits[S.alias[q] || q] || {}) })),
+      dcf: dcfState(),
     };
   }
 
@@ -159,8 +226,44 @@
           <tr><th class="l">유사기업</th><th>이자부부채</th><th>종가</th><th>유통주식수</th><th>시가총액</th><th>부채/<br>시가총액</th><th>세율(%)</th><th>2년<br>조정베타</th><th>2년<br>비차입</th><th>5년<br>조정베타</th><th>5년<br>비차입</th></tr>
           ${rows}${R.peers.some((p) => !p.error) ? agg('mean', '평균') + agg('median', '중앙값') : ''}
         </tbody></table></div>
-      </div>${steps}`;
+      </div>${steps}${dcfCard(R.dcf, !!st)}`;
     $('#wcXlsx').disabled = !st;
+  }
+
+  /* ---------- DCF 결과 */
+  function dcfCard(D, hasW) {
+    if (!D) return '';
+    const list = (cls, h, a) => (a && a.length ? `<div class="alert ${cls}"><div class="h">${h}</div><ul>${a.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div>` : '');
+    if (D.need.length) {
+      return `<div class="card"><div class="cardhead"><span class="kicker">DCF</span>아직 계산하지 못했습니다</div>
+        ${list('warn', `채울 칸 ${D.need.length}곳${hasW ? ' — WACC와 엑셀의 WACC · Proxy 시트는 그대로 나옵니다 (DCF 시트는 양식만)' : ''}`, D.need)}${list('info', '확인할 것', D.say)}</div>`;
+    }
+    const won = (v) => (v === '' || v == null ? '—' : `${fmt(v, 0)}원`);
+    const cell = (k, v) => (v == null || v === '' ? '' : k === 'per' ? fmt(v, 2) : k === 'pvif' ? fmt(v, 4) : fmt(v, 0));
+    const strong = { ebit: 1, nop: 1, fcf: 1, pv: 1 };
+    const head = `<tr><th class="l">${esc(D.unit)}</th>${D.years.map((y) => `<th>${esc(String(y))}</th>`).join('')}<th>영구기간</th></tr>`;
+    const lines = D.lines.map((l) => `<tr class="${strong[l.k] ? 'wcdb' : ''}${l.k === 'cap' ? ' wcdcap' : ''}"><td class="l">${esc(l.name)}</td>${l.v.map((v) => `<td>${cell(l.k, v)}</td>`).join('')}<td>${cell(l.k, l.t)}</td></tr>`).join('');
+    const s = D.sum;
+    const sum = [['추정기간 현재가치 합계', fmt(s.cum, 0)], ['영구가치의 현재가치', fmt(s.tv, 0)], ['영업가치', fmt(s.ev, 0)], ['(+) 비영업자산', fmt(s.noa, 0)], ['(−) 이자부부채', fmt(s.ibd, 0)],
+      ['주식가치', fmt(s.eq, 0)], ['총 주식 수', fmt(s.shares, 0)], ['적용 WACC · 영구성장률', `${pct(s.wacc, 2)} · ${pct(s.g, 2)}`]]
+      .map(([a, b]) => `<tr><td class="l">${a}</td><td>${b}</td></tr>`).join('');
+    const sens = D.sens.ps.map((row, i) => `<tr><th>${pct(D.sens.w[i], 2)}</th>${row.map((v, j) => `<td class="${i === 2 && j === 2 ? 'wcuse' : ''}">${v === '' ? '—' : fmt(v, 0)}</td>`).join('')}</tr>`).join('');
+    const a = D.alt;
+    return `<div class="card">
+      <div class="cardhead"><span class="kicker">DCF</span><b class="wcbig">${won(s.ps)}</b><span class="muted" style="font-weight:400">주당 가치 · 금액은 ${esc(D.unit)} · 감가상각비 줄: ${D.mode === 'split' ? '기존 자산분 + 신규 투자분 다시 계산' : '회사 추정 그대로'}</span></div>
+      ${list('info', '확인할 것', D.say)}
+      <div class="wcdcmp">
+        <div><small>투자계획 반영 (추정기간 투자액 ${fmt(D.capex.plan, 0)})</small><b>${won(s.ps)}</b></div>
+        <div><small>견줄 값 — 추정기간에도 투자액 = 감가상각비</small><b>${won(a.ps)}</b></div>
+        <div><small>차이</small><b>${a.diff === '' ? '—' : `${a.diff > 0 ? '+' : '−'}${fmt(Math.abs(a.diff), 0)}원`}</b></div>
+      </div>
+      <div class="scroll wcdscroll"><table class="bktable wcdtab"><tbody>${head}${lines}</tbody></table></div>
+      <div class="wcdtwo">
+        <div class="scroll"><table class="bktable wcdsum"><tbody>${sum}<tr class="wckey"><td class="l">주당 가치</td><td>${won(s.ps)}</td></tr></tbody></table></div>
+        <div><div class="scroll"><table class="bktable wcdsens"><tbody><tr><th class="l">WACC ＼ 영구성장률</th>${D.sens.g.map((v) => `<th>${pct(v, 2)}</th>`).join('')}</tr>${sens}</tbody></table></div>
+          <p class="note">민감도 — 주당 가치(원). 엑셀 DCF 시트에 같은 표가 수식으로 들어갑니다.</p></div>
+      </div>
+    </div>`;
   }
 
   function detail(p) {
@@ -232,6 +335,23 @@
   ['wcPeriod', 'wcBstat', 'wcDstat'].forEach((id) => { $(`#${id}`).onchange = later; });
   PARAMS.forEach(([k]) => { $(`#wcP_${k}`).addEventListener('change', later); });
   $('#wcKic').addEventListener('change', later);
+  ['wcD_unit', 'wcD_nwc_sign', 'wcD_da_mode'].concat(DSCAL.map(([k]) => `wcD_${k}`)).forEach((id) => { $(`#${id}`).addEventListener('change', later); });
+  $('#wcD_n').addEventListener('change', () => { drawGrid(); later(); });
+  $('#wcD_y0').addEventListener('change', () => { drawGrid(); later(); });
+  $('#wcD_grid').addEventListener('input', (ev) => {
+    const t = ev.target;
+    if (t.dataset.life) S.d.life[t.dataset.life] = t.value;
+    else if (t.dataset.r) (S.d.rows[t.dataset.r] || (S.d.rows[t.dataset.r] = []))[Number(t.dataset.j)] = t.value;
+  });
+  $('#wcD_grid').addEventListener('change', later);
+  $('#wcD_grid').addEventListener('paste', (ev) => {
+    const t = ev.target;
+    const text = (ev.clipboardData || window.clipboardData).getData('text') || '';
+    if (!t.dataset.r || !/[\t\n]/.test(text.replace(/[\r\n]+$/, ''))) return;
+    ev.preventDefault();
+    pasteGrid(t, text);
+    later();
+  });
   $('#wcOut').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-open]');
     if (!b) return;
