@@ -340,12 +340,7 @@ def sheet_of(tables):
     """재무상태표에서 상환 부담을 볼 때 쓰는 줄 (원). 별도 재무상태표를 쓰고 없으면 연결. 연결이 따로 있으면 그 현금도 참고로 준다.
     → {scope, unit, col, cash, near, fin, debt, ca, cl, mez: {유동, 비유동, None}, split, total, con} / 원화 표가 없으면 None"""
     ts = [t for t in tables or [] if t.get("k")]
-
-    def best(scope):
-        xs = [t for t in ts if t["scope"] == scope]
-        return (next((t for t in xs if t["cols"] and any(_HEAD.match(r["norm"]) for r in t["rows"])), None)
-                or next((t for t in xs if t["cols"]), None) or (xs[0] if xs else None))
-    own, con = best("별도"), best("연결")
+    own, con = balance.main_table(ts, "별도"), balance.main_table(ts, "연결")
     pick = own or con
     if not pick:
         return None
@@ -476,7 +471,8 @@ def lean(kind, other, px, strike, rate, f, today, when):
 
 
 def price_now(co, today, memo):
-    """최근 종가 {date, close, url} (장중의 오늘 값은 뺀다). 못 받으면 None."""
+    """최근 종가 {date, close, url} (장중의 오늘 값은 뺀다). 못 받으면 None.
+    지난 날짜로 보는 중이면(dart.asof) 받은 종가가 오늘까지의 병합·분할로 고쳐져 있으므로 그때 종가로 되돌린다."""
     code = co.get("stock_code")
     if not code:
         return None
@@ -488,12 +484,13 @@ def price_now(co, today, memo):
             rows = rows[1:]
         if not rows:
             raise RuntimeError("최근 두 달 시세가 없습니다.")
+        unit = dart.price_divisor_after(dart.actions_now(co["corp_code"]), rows[0][0])[0] if dart.asof_date() else 1.0
     except Exception as ex:
         memo.append(f"주가를 받지 못했습니다: {ex}")
         return None
     if _days(rows[0][0], today) > 7:
         memo.append(f"마지막 종가가 {rows[0][0]}입니다 — 거래정지 중일 수 있습니다.")
-    return {"date": rows[0][0], "close": rows[0][1], "url": f"https://finance.yahoo.com/quote/{code}.{suffix}/history"}
+    return {"date": rows[0][0], "close": rows[0][1] / unit, "url": f"https://finance.yahoo.com/quote/{code}.{suffix}/history"}
 
 
 _COLS = ("DT", "FDT", "EN", "PR", "AMN")

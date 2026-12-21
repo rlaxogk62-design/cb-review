@@ -20,6 +20,8 @@ SHORT_TTL = 180
 
 
 def _memo(key, fn, ttl=1800, short=None):
+    if dart.asof_date():
+        key = ("asof", dart.asof_date(), dart.company_market(), key)
     hit = _MEM.get(key)
     now = time.time()
     if hit and now < hit[0]:

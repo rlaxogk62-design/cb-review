@@ -24,8 +24,11 @@ REV_EXEMPT_CAP = 600 * EOK
 PRICE_MIN, PRICE_FROM = 1000, "2026-07-01"
 LOSS_RATIO, LOSS_MIN = 0.5, 10 * EOK
 EQUITY_MIN = 10 * EOK
-PENALTY_MAX = 10
+PEN_STEPS = [("2000-01-01", 15), ("2026-07-01", 10)]
+PEN_CUT, PEN_RATE = "2026-07-01", 2 / 3
+HALF_FROM = "2026-06-01"
 RUN, CURE_RUN, CURE_SPAN = 30, 45, 90
+CURE_FROM = "2026-07-01"
 NEAR = 1.3
 SOON = 90
 ST = {"ok": 0, "na": 1, "near": 2, "risk": 3, "hit": 4}
@@ -78,6 +81,16 @@ def _step(steps, day):
         elif nxt is None:
             nxt = s
     return cur[1], cur[0], nxt
+
+
+def _cure(day, what="기준 이상"):
+    """관리종목 지정 뒤 채워야 하는 요건을 글로 (그날 시행 중인 것)."""
+    return f"'{CURE_RUN}일 연속 {what}'" if day >= CURE_FROM else f"'연속 10일 이상이면서 누적 30일 이상 {what}'"
+
+
+def _pt(v):
+    """벌점 글자 — 환산한 벌점은 소수 첫째 자리까지."""
+    return f"{round(v, 1):g}"
 
 
 def _worst(*ss):
@@ -574,16 +587,19 @@ def row_erosion(yrs, last, cur, consol):
         line = f"{cur['end']} ({cur['label']} 말): 자기자본 {_eok(q)} · 자본금 {_eok(capq)} → {_ero_say(rq)}"
         if est:
             line += f" · 비지배지분을 {_fy(last)} 말 금액({_eok(nci)})만큼 빼면 {_ero_say(ra)} (추정)"
-        if rq >= 1 and half:
+        new = cur["end"] >= HALF_FROM
+        if rq >= 1 and half and new:
             nxt, line = "hit", line + " — 반기보고서 자본전액잠식 (상장적격성 실질심사 사유)"
         elif rr >= 1:
-            nxt, line = "risk", line + (" — 비지배지분을 뺀 숫자가 전액잠식이면 실질심사 사유 (반기보고서의 지배기업 소유주지분 확인)" if half
-                                        else " — 사업연도 말까지 이어지면 형식적 상장폐지 사유 (반기보고서에서도 전액잠식이었는지 확인)")
+            nxt, line = "risk", line + (" — 비지배지분을 뺀 숫자가 전액잠식이면 실질심사 사유 (반기보고서의 지배기업 소유주지분 확인)" if half and new
+                                        else " — 사업연도 말까지 이어지면 형식적 상장폐지 사유" + (" (반기보고서에서도 전액잠식이었는지 확인)" if new else ""))
         elif rr >= 0.5:
             nxt, line = "risk", line + " — 사업연도 말까지 이어지면 관리종목 지정 사유"
         else:
             nxt = "near" if rr > 0 else "ok"
         lines.append((line, _evj(cur, "equity", "capital")))
+        if half and not new and rr >= 0.5:
+            lines.append("반기 말 자본잠식률 50% 이상은 투자주의 환기종목 지정 사유입니다 (거래소 2024년 해설서 기준).")
         if st == "hit" and rr < 0.5:
             lines.append("그 뒤 잠식률이 50% 아래로 내려왔습니다 — 결산 뒤 증자·감자로 해소한 경우도 실질심사 사유(자구이행)입니다.")
         st = "hit" if st == "hit" else nxt
@@ -698,7 +714,7 @@ def _anchored(series, thr, flag):
     return _run(series, thr), False
 
 
-def _flag_lines(flag, st, run, up, what):
+def _flag_lines(flag, st, run, up, what, today):
     """거래소 안내가 있을 때의 상태와 설명 → (상태, 줄들)."""
     if not flag:
         return st, []
@@ -708,11 +724,12 @@ def _flag_lines(flag, st, run, up, what):
     bits = [f"{flag['since']} 관리종목 지정" if flag.get("since") else "관리종목 지정 사유 발생",
             f"지정 뒤 {flag['passed']}거래일" if flag.get("passed") is not None else None,
             f"기준 이상 연속 {flag['good']}일" if flag.get("good") is not None else None]
-    lines = [(f"거래소 안내 ({flag['date']}): " + " · ".join(b for b in bits if b) + f" — {CURE_SPAN}일 안에 {CURE_RUN}일 연속 기준 이상이 아니면 상장폐지 사유",
+    lines = [(f"거래소 안내 ({flag['date']}): " + " · ".join(b for b in bits if b) + f" — {CURE_SPAN}일 안에 {_cure(today)}이 아니면 상장폐지 사유",
               flag.get("ev"))]
-    if up >= CURE_RUN:
-        return "near", lines + [f"지금 {what} 기준 이상이 {up}거래일째 — 해제 요건({CURE_RUN}일 연속)을 채운 것으로 보입니다 (해제 여부는 아래 '거래소 관리종목 현황'에서 확인)."]
-    return "hit", lines + [f"지금 {what} 기준 이상이 {up}거래일째입니다 ({CURE_RUN}거래일 연속이면 해제 사유)." if up else f"지금도 {what} 기준에 못 미칩니다 ({run}거래일째)."]
+    need = CURE_RUN if today >= CURE_FROM else 30
+    if up >= need:
+        return "near", lines + [f"지금 {what} 기준 이상이 {up}거래일째 — 해제 요건({need}일 연속)을 채운 것으로 보입니다 (해제 여부는 아래 '거래소 관리종목 현황'에서 확인)."]
+    return "hit", lines + [f"지금 {what} 기준 이상이 {up}거래일째입니다 ({need}거래일 연속이면 해제 사유)." if up else f"지금도 {what} 기준에 못 미칩니다 ({run}거래일째)."]
 
 
 def _run_line(run, anchored, what=""):
@@ -730,7 +747,7 @@ def row_cap(caps, today, note=None, flag=None):
     run, anchored = _anchored([c for c in caps if c[0] >= eff], thr, flag)
     recent = caps[:RUN]
     st = "hit" if run >= RUN else "risk" if run else "near" if now < thr * NEAR else "ok"
-    st, lines = _flag_lines(flag, st, run, _streak(caps, thr), "시가총액이")
+    st, lines = _flag_lines(flag, st, run, _streak(caps, thr), "시가총액이", today)
     lines += [f"{caps[0][0]} 시가총액 약 {_eok(now)} — 기준 {_eok(thr)} ({_ym(eff)} 시행)",
               f"최근 {len(recent)}거래일 최저 약 {_eok(min(v for _, v in recent))}"]
     if run:
@@ -743,7 +760,7 @@ def row_cap(caps, today, note=None, flag=None):
         elif now < nxt[1] * NEAR:
             st = _worst(st, "near")
     if st != "ok" and not (flag and flag["kind"] == "delist"):
-        lines.append(f"지정 뒤 {CURE_SPAN}일 안에 '{CURE_RUN}일 연속 기준 이상'을 채우지 못하면 상장폐지 사유")
+        lines.append(f"지정 뒤 {CURE_SPAN}일 안에 {_cure(today)}을 채우지 못하면 상장폐지 사유")
     lines.append(note)
     return _row("mcap", "시가총액", "보통주", st, f"약 {_eok(now)}", f"{_eok(thr)} 이상", f"미달 {run}거래일째" if run else _room(now, thr), lines,
                 [{"t": flag["title"], "rc": flag["rc"]}] if flag else None)
@@ -759,7 +776,7 @@ def row_price(closes, today, acts=(), flag=None):
     run, anchored = _anchored([c for c in closes if c[0] >= PRICE_FROM], PRICE_MIN, flag)
     recent = closes[:RUN]
     st = "hit" if run >= RUN else "risk" if run else "near" if now < PRICE_MIN * NEAR else "ok"
-    st, lines = _flag_lines(flag, st, run, _streak(closes, PRICE_MIN), "종가가")
+    st, lines = _flag_lines(flag, st, run, _streak(closes, PRICE_MIN), "종가가", today)
     lines += [f"{closes[0][0]} 종가 {now:,.0f}원 — 기준 {PRICE_MIN:,}원", f"최근 {len(recent)}거래일 최저 {min(v for _, v in recent):,.0f}원"]
     if run:
         lines.append(_run_line(run, anchored, f"{PRICE_MIN:,}원 "))
@@ -792,7 +809,9 @@ def _base(d):
 
 
 def row_penalty(items, today, read=notice_text):
-    """불성실공시 벌점 — 최근 1년 안의 지정 공시마다 적힌 부과벌점을 더한다 (지정예고는 벌점이 아직 없다)."""
+    """불성실공시 벌점 — 최근 1년 안의 지정 공시마다 적힌 부과벌점을 더한다 (지정예고는 벌점이 아직 없다).
+    기준은 2026-07-01에 15점에서 10점으로 바뀌었고, 그 전에 받은 벌점은 3분의 2로 환산해 더한다."""
+    lim = _step(PEN_STEPS, today)[0]
     year_ago = _add_year(today, -1).replace("-", "")
     mine = []
     for d in items:
@@ -806,9 +825,9 @@ def row_penalty(items, today, read=notice_text):
             continue
         pending = pending + 1 if k == "지정예고" else max(pending - 1, 0)
     if not firm and not pending:
-        return _row("penalty", "불성실공시 벌점", "최근 1년", "ok", "지정 없음", f"{PENALTY_MAX}점 미만", "-",
+        return _row("penalty", "불성실공시 벌점", "최근 1년", "ok", "지정 없음", f"{lim}점 미만", "-",
                     ["최근 1년 동안 불성실공시법인 지정 공시가 없습니다."])
-    lines, pts, stated, stated_txt = [], 0.0, None, None
+    lines, pts, raw, stated, stated_txt = [], 0.0, 0.0, None, None
     fixed, skip, dup = {}, set(), 0
     for i, d in enumerate(firm[:6]):
         if d["rcept_no"] in skip:
@@ -834,8 +853,11 @@ def row_penalty(items, today, read=notice_text):
                 stated, stated_txt = (float(m.group(1)), m.group(1)) if m else (None, None)
             if not own:
                 raise ValueError
-            pts += float(own.group(1))
-            lines.append((f"{dart._iso(d['rcept_dt'])} 지정 — 벌점 {float(own.group(1)):g}점",
+            got = float(own.group(1))
+            day = "%04d-%02d-%02d" % key if key else dart._iso(d["rcept_dt"])
+            conv = got * PEN_RATE if today >= PEN_CUT and day < PEN_CUT else got
+            pts, raw = pts + conv, raw + got
+            lines.append((f"{day} 지정 — 벌점 {got:g}점" + (f" → {_pt(conv)}점 ({PEN_CUT} 전에 받은 벌점은 3분의 2로 환산)" if conv != got else ""),
                           _ev(d["rcept_no"], _title(d), _mark("부과벌점", own.group(1)))))
         except Exception:
             pts = None
@@ -846,15 +868,18 @@ def row_penalty(items, today, read=notice_text):
     if firm and stated is not None:
         lines.append((f"가장 최근 지정 공시에 적힌 최근 1년 누계: {stated:g}점",
                       _ev(firm[0]["rcept_no"], _title(firm[0]), _mark("최근 1년간 불성실공시법인 부과벌점", stated_txt))))
-        if pts is None or (stated > pts and _days(dart._iso(firm[0]["rcept_dt"]), today) <= 30):
+        if pts is None or (stated > raw and _days(dart._iso(firm[0]["rcept_dt"]), today) <= 30):
             pts = stated
+            if today >= PEN_CUT > dart._iso(year_ago):
+                lines.append(f"공시에 적힌 누계를 그대로 썼습니다 — {PEN_CUT} 전 벌점의 환산(3분의 2)이 들어 있는지는 공시만으로 알 수 없습니다.")
     if pending:
         lines.append(f"지정예고 {pending}건이 진행 중 — 지정되면 벌점이 더해집니다")
-    st = "hit" if pts is not None and pts >= PENALTY_MAX else "near"
-    lines.append(f"최근 1년 누계 {PENALTY_MAX}점 이상이거나 중대·고의 위반이면 상장적격성 실질심사 사유")
-    value = ("-" if pts is None else f"{pts:g}점") + (f" · 예고 {pending}건" if pending else "")
-    room = "-" if pts is None else f"{PENALTY_MAX - pts:g}점 여유" if pts < PENALTY_MAX else "10점 이상"
-    return _row("penalty", "불성실공시 벌점", "최근 1년", st, value, f"{PENALTY_MAX}점 미만", room, lines,
+    over = pts is not None and pts >= lim - 1e-9
+    st = "hit" if over else "near"
+    lines.append(f"최근 1년 누계 {lim}점 이상이" + ("거나 중대·고의 위반이" if today >= PEN_CUT else "") + "면 상장적격성 실질심사 사유")
+    value = ("-" if pts is None else f"{_pt(pts)}점") + (f" · 예고 {pending}건" if pending else "")
+    room = "-" if pts is None else f"{lim}점 이상" if over else f"{_pt(lim - pts)}점 여유"
+    return _row("penalty", "불성실공시 벌점", "최근 1년", st, value, f"{lim}점 미만", room, lines,
                 [{"t": re.sub(r"\s+", " ", d["report_nm"]).strip(), "rc": d["rcept_no"]} for d, _ in mine[:4]])
 
 
@@ -1176,19 +1201,23 @@ def _prices(co, corp_code, items, annual, interim, today, notes):
     except Exception as ex:
         notes.append(f"주가를 받지 못했습니다: {ex}")
         return [], [], [], None, None
+    past = dart.asof_date()
     try:
-        acts = dart.corporate_actions(corp_code, items)
+        acts = dart.actions_now(corp_code) if past else dart.corporate_actions(corp_code, items)
     except Exception:
         acts = []
         notes.append("주식병합·분할 이력을 읽지 못해 주가·주식 수를 조정하지 못했습니다.")
-    closes = [(d, c / dart.price_divisor_after(acts, d, today)[0]) for d, c in rows]
+    until = None if past else today
+    closes = [(d, c / dart.price_divisor_after(acts, d, until)[0]) for d, c in rows]
     if rows and _days(rows[0][0], today) > 7:
         notes.append(f"마지막 종가가 {rows[0][0]}입니다 — 거래정지 중일 수 있습니다.")
     shares, asof, sh_ev = _share_count(corp_code, annual, interim)
     if not shares:
         return closes, [], acts, "정기보고서에서 발행주식 수를 받지 못해 시가총액을 계산하지 못했습니다.", first
+    unit = shares / dart.price_divisor_after(acts, asof, until)[0]
+    caps = [(d, c * unit) for d, c in rows]
+    acts = [a for a in acts if not past or (a.get("listing") or a.get("effective") or "9999") <= today]
     now = shares / dart.price_divisor_after(acts, asof, today)[0]
-    caps = [(d, c * now) for d, c in rows]
     cut = asof.replace("-", "")
     more = sum(1 for d in items if d["rcept_dt"] > cut and dart.own(d.get("report_nm") or "") and _NEW_SHARES.search(re.sub(r"\s+", "", d.get("report_nm") or "")))
     note = (f"시가총액 = 종가 × 보통주 {now:,.0f}주 ({asof} 정기보고서 기준, 추정)."
@@ -1254,7 +1283,7 @@ def criteria(today=None):
     by_fy = _rev_by_fy(fy)
     cap = _step(CAP_STEPS, today)[0]
     cap_next = _later(CAP_STEPS, today)
-    on = today >= PRICE_FROM
+    on, strict = today >= PRICE_FROM, today >= PEN_CUT
     won = f"{PRICE_MIN:,}원"
     rows = [
         {"key": "rev", "name": "매출액", "basis": "별도 · 지주회사는 연결",
@@ -1272,7 +1301,7 @@ def criteria(today=None):
                    "기술성장기업(우량기업부 제외)은 상장한 사업연도부터 3개, 이익미실현기업은 5개 사업연도 동안 적용하지 않음"]},
         {"key": "erosion", "name": "자본잠식률", "basis": "연결 · 비지배지분 제외",
          "watch": ["최근 사업연도 말 자본잠식률 [[50% 이상]]"], "next": "",
-         "review": ["지정 다음 해에도 50% 이상", "반기보고서에서 자본전액잠식"], "delist": ["최근 사업연도 말 [[자본전액잠식]]"],
+         "review": ["지정 다음 해에도 50% 이상"] + (["반기보고서에서 자본전액잠식"] if today >= HALF_FROM else []), "delist": ["최근 사업연도 말 [[자본전액잠식]]"],
          "notes": ["자본잠식률 = (자본금 − 자기자본) ÷ 자본금"]},
         {"key": "equity", "name": "자기자본", "basis": "연결 · 비지배지분 제외",
          "watch": [f"최근 사업연도 말 자기자본 [[{_eok(EQUITY_MIN)} 미만]]"], "next": "",
@@ -1283,14 +1312,15 @@ def criteria(today=None):
          "delist": ["최근 사업연도 감사의견 [[비적정]] (부적정·의견거절·범위제한 한정)", "2년 연속이면 이의신청 없이 바로 폐지"], "notes": []},
         {"key": "mcap", "name": "시가총액", "basis": "보통주",
          "watch": [f"시가총액 [[{_eok(cap)} 미만]]이 [[{RUN}거래일 연속]]"], "next": f"앞으로 {cap_next}" if cap_next else "",
-         "review": [], "delist": [f"지정 뒤 {CURE_SPAN}일 안에 '{CURE_RUN}일 연속 기준 이상'을 채우지 못함"], "notes": []},
+         "review": [], "delist": [f"지정 뒤 {CURE_SPAN}일 안에 {_cure(today)}을 채우지 못함"], "notes": []},
         {"key": "price", "name": "주가 (동전주)", "basis": "종가",
          "watch": [f"종가 [[{won} 미만]]이 [[{RUN}거래일 연속]]"], "next": "" if on else f"앞으로 {_ym(PRICE_FROM)}부터 시행",
          "review": [], "delist": [f"지정 뒤 {CURE_SPAN}일 안에 '{CURE_RUN}일 연속 {won} 이상'을 채우지 못함"],
          "notes": [f"지정 뒤 {CURE_SPAN}일 안에 주식병합·감자를 마쳐 요건을 채웠더라도, 지정 전 1년 안에 병합·감자가 있었거나 합친 비율이 10:1을 넘으면 상장폐지"]},
         {"key": "penalty", "name": "불성실공시 벌점", "basis": "최근 1년",
-         "watch": [], "next": "",
-         "review": [f"최근 1년 누계 벌점 [[{PENALTY_MAX}점 이상]]", "중대하고 고의적인 공시 위반"], "delist": [], "notes": []},
+         "watch": [], "next": "" if strict else f"앞으로 {_ym(PEN_CUT)}부터 {PEN_STEPS[-1][1]}점 · 중대하고 고의적인 공시 위반도 추가",
+         "review": [f"최근 1년 누계 벌점 [[{_step(PEN_STEPS, today)[0]}점 이상]]"] + (["중대하고 고의적인 공시 위반"] if strict else []), "delist": [],
+         "notes": [f"{_ym(PEN_CUT)} 전에 받은 벌점은 3분의 2로 환산해 더함 (코스닥시장 상장규정 제2440호 부칙 제5조)"] if strict else []},
         {"key": "filing", "name": "정기보고서 제출", "basis": "분기·반기·사업보고서",
          "watch": ["법정 기한 안에 내지 않음"], "next": "",
          "review": [], "delist": ["[[2년 동안 3번 이상]] 미제출", "사업보고서를 기한 뒤 10일 안에도 미제출", "미제출로 지정된 상태에서 또 미제출"],

@@ -1086,58 +1086,175 @@ def _so_blocks(rc, report_nm="", date=None):
         return out
 
 
-def _rate_pct(x):
-    """'4.8238%' · '연 7.48%' · '0.0275'(범위 표의 소수) → 연 %. 'CD+1.5' 같은 변동금리는 None."""
-    t = (x or "").replace(",", "").strip()
-    m = re.fullmatch(r"(?:연\s*)?(\d{1,2}(?:\.\d+)?)\s*%?", t)
+_RATE = re.compile(r"(?:연\s*)?(\d{1,2}(?:\.\d+)?)\s*%?\s*(?:[~∼～〜–-]\s*(?:연\s*)?(\d{1,2}(?:\.\d+)?)\s*%?)?\s*(?:\(\*?[^)]{0,12}\))?")
+_FLOAT = re.compile(r"CD|CP|COFIX|SOFR|LIBOR|MOR|KORIBOR|EURIBOR|TIBOR|Prime|기준\s*금리|금융채|은행채|국고채|통안채|\+", re.I)
+_RATE_COL = re.compile(r"이자율|연\s*이율|금리")
+_RATE_NOT = re.compile(r"위험|표시|표면|액면|보장|기준\s*이자율|이자율\s*(?:유형|스왑|위험|변동)|통화이자율|고정\s*이자율|변동\s*이자율|증분|자본화|할인율|전\)?\s*(?:분|반)?\s*기|조정|리스")
+_NOW_COL = re.compile(r"당\)?\s*\d?\s*(?:분|반)?\s*기|금\s*액|장부|잔\s*액|차입금|기말|제\s*\d+\s*기|\d{4}")
+_NOW_NOT = re.compile(r"전\)?\s*\d?\s*(?:분|반)?\s*기(?!타)|한\s*도|약\s*정|만\s*기|차입일|상환|담\s*보|이자율|금리|명\s*칭|종\s*류|구\s*분|차입처|조건|비고")
+_LENDER_COL = re.compile(r"차\s*입\s*처|대출\s*기관|금융\s*기관|차입\s*기관|은행명|기관명|대여자|거래\s*상대방")
+_KIND_COL = re.compile(r"구\s*분|종\s*류|내\s*역|용\s*도|명\s*칭|대출명|내\s*용")
+_BOND = re.compile(r"(?:전환|교환|신주인수권부?|회|사모|공모|상환전환)\s*사\s*채(?!\s*포함)|발행회사|증권종류")
+_GENERIC = re.compile(r"차입금\s*명칭(?:\s*합계)?|거래\s*상대방(?:\s*합계)?|범위(?:\s*합계)?|하위\s*범위|상위\s*범위|합계|공시\s*금액|")
+_WON = re.compile(r"단위\s*[:：]?\s*[^)\]]{0,12}?(백만\s*원|천\s*원|억\s*원|원)")
+_TIMES = {"원": 1, "천원": 1e3, "백만원": 1e6, "억원": 1e8}
+
+
+def grid(tx):
+    """표 XML → 줄마다 칸 글. ROWSPAN·COLSPAN을 펴서 같은 칸 번호에 같은 칸이 오게 한다."""
+    rows, carry = [], {}
+    for i, tr in enumerate(re.findall(r"<TR\b.*?</TR>", tx, re.S | re.I)):
+        out = []
+        for _, attrs, body in re.findall(r"<(TD|TE|TU|TH)\b([^>]*)>(.*?)</\1>", tr, re.S | re.I) + [(None, None, None)]:
+            while (i, len(out)) in carry:
+                out.append(carry.pop((i, len(out))))
+            if attrs is None:
+                break
+            span = lambda k: min(int((re.search(rf'{k}="(\d+)"', attrs, re.I) or [0, 1])[1]), 300)
+            text, down = _cell(body).strip(), span("ROWSPAN")
+            for _ in range(span("COLSPAN")):
+                for d in range(1, down):
+                    carry[(i + d, len(out))] = text
+                out.append(text)
+        rows.append(out)
+    return rows
+
+
+def _rate_range(t, pct):
+    """'5.66~7.09%' · '연 4.34' · '0.0275'(새 표준 양식의 소수) → (낮은 쪽, 높은 쪽) 연 %. 기준금리에 얹는 변동금리('CD+1.5')는 None."""
+    m = _RATE.fullmatch((t or "").strip())
     if not m:
         return None
-    v = float(m.group(1))
-    if "%" not in t and v < 1:
-        v *= 100
-    return round(v, 4) if 0.3 <= v <= 30 else None
+    lo, hi = sorted((float(m.group(1)), float(m.group(2) or m.group(1))))
+    if not pct and "%" not in t and hi < 0.3:
+        lo, hi = lo * 100, hi * 100
+    return (round(lo, 4), round(hi, 4)) if hi <= 30 else None
+
+
+def _loan_col(G, h, mult, add, floating):
+    """이자율이 열에 있는 표 (머리글 줄 = h)."""
+    w = max(len(r) for r in G)
+    lab = [" ".join(dict.fromkeys(r[j] for r in G[:h + 1] if j < len(r) and r[j] and len(set(r)) > 1)) for j in range(w)]
+    cols = [j for j in range(w) if _RATE_COL.search(lab[j]) and not _RATE_NOT.search(lab[j])]
+    if not cols:
+        return
+    c, first = cols[0], next((j for j in range(w) if lab[j]), 0)
+    now = [j for j in range(w) if j != c and j >= first and _NOW_COL.search(lab[j]) and not _NOW_NOT.search(lab[j])]
+    now = [j for j in now if re.search(r"차입금|유동", lab[j])] or now[:1]
+    who = next((j for j in range(w) if _LENDER_COL.search(lab[j])), None)
+    what = next((j for j in range(w) if j != who and j < c and _KIND_COL.search(lab[j])), None)
+    held = None
+    for r in G[h + 1:]:
+        r = r + [""] * (w - len(r))
+        if _BOND.search(" ".join(r[:c])) or len(set(r)) <= 1:
+            continue
+        left = [x for x in r[:min([c, first or c])] if x]
+        step = next((x for x in left if re.fullmatch(r"하위\s*범위|상위\s*범위|범위\s*합계", x)), None)
+        amts = [v for v in (num(r[j]) if re.fullmatch(r"\(?[\d,]+\)?", r[j]) else None for j in now) if v]
+        total = sum(amts) * mult if amts and mult else None
+        rate = _rate_range(r[c], "%" in lab[c])
+        if step:
+            name = next((x for x in reversed(left) if not _GENERIC.fullmatch(x)), "")
+            if not held or held["lender"] != name:
+                held = {"lender": name, "kind": "", "lo": [], "text": [], "done": False}
+            if rate:
+                held["lo"] += rate
+                held["text"].append(r[c])
+            if "합계" in step and held["lo"] and (amts or not now):
+                add(held["lender"], "", min(held["lo"]), max(held["lo"]), "~".join(held["text"]), total)
+                held = None
+            continue
+        if now and not amts:
+            continue
+        lender = r[who] if who is not None else (next((x for x in reversed(left) if not re.fullmatch(r"[\d.,\-~ ]*", x)), "") if first else next(
+            (x for x in r[:c] if re.search(r"은행|금융|캐피탈|증권|보험|공사|공단|진흥|기금|저축|\(주\)|㈜|농협|수협", x)), r[0]))
+        kind = r[what] if what is not None else ""
+        if re.search(r"^(?:합|소|총)\s*계|차입금\s*(?:합\s*)?계|합\s*계$", lender or kind):
+            continue
+        if rate:
+            add(lender if lender not in ("", "-") else kind, kind, *rate, r[c], total)
+        elif _FLOAT.search(r[c]):
+            floating.append(r[c][:60])
+
+
+def _loan_row(G, i, mult, add, floating):
+    """이자율이 줄에 있는 표 (이자율 줄 = i) — 열이 차입처이고, 하위범위 · 상위범위로 나뉘기도 한다."""
+    name = re.sub(r",?\s*(?:연\s*)?이자율.*$", "", G[i][0]).strip()
+    groups = {}
+    for j, t in enumerate(G[i][1:], 1):
+        key = tuple(dict.fromkeys(r[j] for r in G[:i] if j < len(r) and not _GENERIC.fullmatch(r[j])))
+        groups.setdefault(key, []).append((j, t))
+    for key, cells in groups.items():
+        js = [j for j, _ in cells]
+        got = [(t, _rate_range(t, "%" in G[i][0])) for _, t in cells if t]
+        if any(v is None and _FLOAT.search(t) for t, v in got):
+            floating.append(next(t for t, v in got if v is None and _FLOAT.search(t))[:60])
+        got = [(t, v) for t, v in got if v]
+        if not got:
+            continue
+        cell = lambda pat, bad=None: [r[j] for r in G[i + 1:] for j in js if r and j < len(r) and re.search(pat, r[0]) and not (bad and re.search(bad, r[0])) and r[j]]
+        amts = {num(t) for t in cell(r"차입금", r"이자율|만기|기술|할인|명칭|담보|한도|약정|비용|조정|전\s*(?:분|반)?\s*기") if re.fullmatch(r"[\d,]+", t)} - {0, None}
+        who = cell(r"차입처|거래\s*상대방")
+        add((who or [key[-1] if key else name])[0], key[-1] if who and key else "", min(v[0] for _, v in got), max(v[1] for _, v in got),
+            "~".join(dict.fromkeys(t for t, _ in got)), amts.pop() * mult if len(amts) == 1 and mult else None)
+
+
+def loan_rates(x, a=0, b=None):
+    """원문 XML(의 a~b 자리)에서 차입금 이자율 → {items: [{kind, lender, low, rate(높은 쪽), text(적힌 글), amount(원), pos}], n, min, max, median, floating}.
+    '이자율' 칸이 있는 차입금 표만 읽는다 — 구성비(%) · 민감도 · 자본화이자율 · 리스 · 사채는 차입이자율이 아니다. 기말에 남은 금액이 없는 줄(갚은 차입금)과 작년 표는 뺀다."""
+    items, seen, floating = [], set(), []
+    b = len(x) if b is None else b
+    ends = a
+    cap = ""
+    for m in re.finditer(r"<TABLE\b.*?</TABLE>", x[a:b], re.S | re.I):
+        tx, at = m.group(0), a + m.start()
+        before = _cell(x[max(ends, at - 3000):at])
+        ends = a + m.end()
+        G = [r for r in grid(tx) if any(r)]
+        flat = " ".join(t for r in G for t in r)
+        if len(G) <= 2 and len(flat) < 60 and not _RATE_COL.search(flat):
+            cap = (cap if not before.strip() else "") + " " + before[-200:] + " " + flat
+            continue
+        cap, said = "", (cap + " " + before)[-600:]
+        if not _RATE_COL.search(flat) or not re.search(r"차입|금융기관|은행|대출", flat):
+            continue
+        when = re.findall(r"(?<![가-힣])(당|전)\s*(?:분|반)?\s*기", said[-80:])
+        if when and "당" not in when:
+            continue
+        unit = _WON.search(" ".join(t for r in G[:2] for t in r)) or (list(_WON.finditer(said)) or [None])[-1]
+        mult = _TIMES[re.sub(r"\s", "", unit.group(1))] if unit else None
+
+        def add(lender, kind, lo, hi, text, amount):
+            key = (lender, kind, lo, hi, amount)
+            if key not in seen:
+                seen.add(key)
+                items.append({"kind": kind, "lender": lender, "low": lo, "rate": hi, "text": text, "amount": amount, "pos": at})
+
+        h = None
+        for i, r in enumerate(G[:6]):
+            if any(_RATE_COL.search(t) and len(t) < 30 and not _RATE_NOT.search(t) for t in r[1:]) and not any(re.fullmatch(r"[\d,]{5,}", t) for t in r):
+                h = i
+                j = next(j for j, t in enumerate(r) if j and _RATE_COL.search(t) and len(t) < 30 and not _RATE_NOT.search(t))
+                while h + 1 < len(G) and j < len(G[h + 1]) and G[h + 1][j] == r[j]:
+                    h += 1
+                break
+            if r and re.search(r"^(?:(?:단기|장기|유동성?|비유동성?)?\s*(?:장기|단기)?\s*차입금,?\s*(?:의\s*)?|연\s*)?(?:연\s*)?이자율", r[0]):
+                break
+        if h is not None:
+            _loan_col(G, h, mult, add, floating)
+            continue
+        for i, r in enumerate(G):
+            if r and re.fullmatch(r"(?:(?:단기|장기|유동성?|비유동성?)?\s*(?:장기|단기)?\s*차입금,?\s*(?:의\s*)?)?(?:연\s*)?이자율\s*(?:\(%\))?", r[0]) and "차입금" in flat and not _BOND.search(" ".join(t for q in G[:i] for t in q)):
+                _loan_row(G, i, mult, add, floating)
+    paid = [i for i in items if i["rate"] > 0]
+    tops = sorted(i["rate"] for i in paid)
+    return {"items": items[:60], "n": len(items), "min": min((i["low"] or i["rate"] for i in paid), default=None), "max": tops[-1] if tops else None,
+            "median": tops[len(tops) // 2] if tops else None, "floating": list(dict.fromkeys(floating))[:10]}
 
 
 def borrow_rates(rc):
-    """정기보고서 주석의 차입금 이자율 — 차입처별 행('4.82%')과 '이자율 범위' 표(0.0275~0.0748).
-    사채 표(CB·BW 표면이율)는 차입원가가 아니므로 뺀다. 연결·별도 주석 중복은 한 번만."""
-    out, seen = [], set()
-    for t in xml_tables(rc):
-        rows = t["rows"]
-        body = " ".join(c["t"] for r in rows for c in r)
-        if "이자율" not in body or not re.search(r"차입|금융기관|은행", body):
-            continue
-        if re.search(r"발행회사|증권종류|표시\s*이자율|전환사채|신주인수권|교환사채|회사채", body):
-            continue
-        head = " ".join(c["t"] for c in rows[0])
-        kind_all = "장기" if "장기" in head else ("단기" if "단기" in head else "")
-        for r in rows:
-            cells = [c["t"].strip() for c in r]
-            lab = cells[0] if cells else ""
-            if re.search(r"차입금.*이자율", lab) and len(cells) >= 3:
-                lo, hi = _rate_pct(cells[1]), _rate_pct(cells[2])
-                for v in (lo, hi):
-                    if v is not None:
-                        key = ("범위", lab, v)
-                        if key not in seen:
-                            seen.add(key)
-                            out.append({"kind": "장기" if "장기" in lab else "단기", "lender": "이자율 범위", "rate": v, "amount": None})
-                continue
-            rates = [_rate_pct(x) for x in cells if re.search(r"%", x)]
-            rates = [v for v in rates if v is not None]
-            if not rates:
-                continue
-            lender = next((x for x in cells if re.search(r"은행|금융|캐피탈|증권|보험|공사|공단|진흥|기금|저축|\(주\)|㈜|농협|수협", x)), "")
-            amts = [num(x) for x in cells if re.fullmatch(r"\(?[\d,]{4,}\)?", x)]
-            kind = "장기" if any("장기" in x for x in cells) else ("단기" if any("단기" in x for x in cells) else kind_all)
-            key = (lender, rates[0], amts[0] if amts else None)
-            if key in seen:
-                continue
-            seen.add(key)
-            out.append({"kind": kind, "lender": lender or (cells[1] if len(cells) > 1 else ""), "rate": rates[0], "amount": amts[0] if amts else None})
-    vals = sorted(x["rate"] for x in out)
-    return {"items": out[:40], "n": len(vals), "min": vals[0] if vals else None, "max": vals[-1] if vals else None,
-            "median": vals[len(vals) // 2] if vals else None}
+    """정기보고서 주석의 차입금 이자율 (연결 · 별도 주석을 함께, 같은 줄은 한 번만)."""
+    return loan_rates(document_xml(rc))
 
 
 DERIV_RE = r"파생\s*(?:상품|금융)?\s*(?:금융)?\s*부채|파생상품부채|파생금융부채|내재파생"

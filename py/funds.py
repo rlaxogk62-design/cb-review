@@ -30,7 +30,8 @@ RI_CAP = 16
 RESULT_CAP = 10
 
 PURPOSE = (("fclt", "시설자금"), ("bsninh", "영업양수자금"), ("op", "운영자금"), ("dtrp", "채무상환자금"), ("ocsa", "타법인 증권 취득자금"), ("etc", "기타자금"))
-PNAME = dict(PURPOSE)
+USES = PURPOSE + (("loan", "대여"), ("own", "자기주식 취득"), ("fin", "금융상품·펀드"))
+PNAME = dict(USES)
 RI_CODE = {"fclt": "FND_USE1", "bsninh": "FND_USE_SQ", "op": "FND_USE2", "dtrp": "FND_USE_RD", "ocsa": "ANC_ACQ_AMT", "etc": "FND_USE3"}
 KIND_NAME = {"CB": "전환사채", "BW": "신주인수권부사채", "EB": "교환사채", "RI": "유상증자", "IPO": "상장 공모", "ETC": "기타 조달"}
 TONE = {"good": 0, "na": 1, "info": 2, "warn": 3, "bad": 4}
@@ -43,7 +44,10 @@ _CAT = (("ocsa", r"타\s*법인|증권\s*취득|지분\s*(?:취득|인수|투자
         ("bsninh", r"영업\s*양수"),
         ("dtrp", r"채무|상환|차입금|대출금"),
         ("fclt", r"시설|설비|공장|건물|토지|부지|유형\s*자산|증설|건설|기계"),
-        ("op", r"운영|운전|원재료|원자재|자재|인건비|급여|연구|개발|R\s*&\s*D|임상|마케팅|경상|판관비|구입\s*대금|매입|유동성"))
+        ("op", r"운영|운전|원재료|원자재|(?<!기)자재|인건비|급여|연구|개발|R\s*&\s*D|임상|마케팅|경상|판관비|구입\s*대금|(?<!자사주)(?<!자사주\s)(?<!자기주식)(?<!자기주식\s)매입|유동성"),
+        ("loan", r"대여(?!금?\s*(?:상환|회수))"),
+        ("own", r"자기\s*주식|자사주"),
+        ("fin", r"금융\s*상품|펀드|수익\s*증권|투자\s*조합|가상\s*자산|암호\s*화폐|비트코인"))
 OUT = (("타법인 출자", r"타법인주식및출자증권(?:취득|양수)결정|주권관련사채권(?:의)?(?:취득|양수)결정"),
        ("금전대여", r"금전대여결정"),
        ("유형자산 취득", r"유형자산(?:취득|양수)결정|신규시설투자"),
@@ -135,6 +139,7 @@ def bond_raises(corp_code, since, memo, names=None):
     except Exception as ex:
         memo.append(f"CB·BW·EB 발행결정 목록을 받지 못했습니다: {ex}")
         return []
+    memo += [dart.skip_note(allx)] if dart.skip_note(allx) else []
     groups = {}
     for it in allx:
         groups.setdefault((it["kind"], (it.get("bd_tm") or "").lstrip("0") or it["rcept_no"]), []).append(it)
@@ -182,7 +187,7 @@ def rights_raises(items, since, memo, codes=None):
     정정으로 주식 수·금액이 바뀌어도 같은 결정이다. 처음 공시가 둘 이상이면(같은 날 따로 결의한 증자) 정정본을 그때 가장 닮은 쪽에 붙인다."""
     codes = codes or (lambda rc: notes._codes(rc)[0])
     floor = _add_year(since, -1).replace("-", "")
-    docs = [d for d in items if _RI.search(d.get("report_nm") or "") and dart.own(d["report_nm"]) and d["rcept_dt"] >= floor]
+    docs = [d for d in items if _RI.search(d.get("report_nm") or "") and dart.own(d["report_nm"]) and not dart.attach_only(d["report_nm"]) and d["rcept_dt"] >= floor]
     vers, later, left, failed = [], [], RI_CAP, []
 
     def load(d):
@@ -286,11 +291,11 @@ def _won(raw, unit):
 
 
 def parse_uses(x):
-    """정기보고서 원문 XML → {'found', 'base', 'rows': [사용내역 행], 'idle': [미사용자금 운용 행], 'idle_sum', 'foot', 'unread'(있을 때)}.
+    """정기보고서 원문 XML → {'found', 'base', 'rows': [사용내역 행], 'idle': [미사용자금 운용 행], 'idle_sum', 'foot', 'notes': {표: [주석]}, 'unread'(있을 때)}.
     표준 양식이라 칸마다 꼬리표가 있다: FUND(공모)·FUND_SA(사모) — PO_TYPE 구분 · MO_SEQ 회차 · PYM_DT 납입일 · PLA_USE/PLA_AMT 계획 ·
     BRK_CON/BRK_AMT 실제 사용 · PS_MNY_PL 금액 차이 사유 · PS_USE_PL 용도 차이 사유. UNS_HIY(미사용자금) — UNS_KND 종류 · UNS_NAM 상품 · UNS_MNY 원금.
     꼬리표 없이 회사가 칸을 직접 그린 표는 `_free_uses`가 머리글로 읽는다."""
-    out = {"found": False, "base": None, "rows": [], "idle": [], "idle_sum": None, "foot": []}
+    out = {"found": False, "base": None, "rows": [], "idle": [], "idle_sum": None, "foot": [], "notes": {}}
     for g in _GROUP.finditer(x):
         kind, unit, prev = g.group(1), 1.0, None
         out["found"] = True
@@ -324,12 +329,8 @@ def parse_uses(x):
             elif kind == "UNS_HIY" and ("UNS_NAM" in d or "UNS_MNY" in d) and (_has(t("UNS_NAM")) or _has(t("UNS_MNY"))):
                 out["idle"].append({"kind": t("UNS_KND"), "name": t("UNS_NAM"), "raw": t("UNS_MNY"), "amt": _won(t("UNS_MNY"), unit),
                                     "term": _text(t("UNS_PER"), 30), "held": _text(t("UNS_TRM"), 20)})
-        for para in re.split(r"</P>", re.split(r"<TABLE\b|<TITLE\b", x[g.end():g.end() + 3000], maxsplit=1)[0], flags=re.I):
-            s = notes._cell(para)
-            if s and not re.match(r"\(?\s*주\s*[\d*)]|※|\*", s):
-                break
-            if s and _text(s, 200) not in out["foot"]:
-                out["foot"].append(_text(s, 200))
+        sec = re.split(r"<TABLE-GROUP\b|<TITLE\b", x[g.end():g.end() + 12000], maxsplit=1)[0]
+        _notes_after(sec, 0, [(m.start(), m.end(), m.group(0)) for m in _TBL.finditer(sec)], 0, out, {"FUND": "pub", "FUND_SA": "priv"}.get(kind, "idle"))
     _free_uses(x, out)
     return out
 
@@ -466,7 +467,7 @@ def _free_uses(x, out):
                 return r[c][0] if c is not None and c < len(r) and (ident or r[c][1]) else ""
             typ, seq, pay_raw = v("type", True), v("seq", True), v("pay", True)
             if _NOTE.match(typ):
-                _foot(out, " ".join(t for t, org in r if org and t))
+                _foot(out, " ".join(t for t, org in r if org and t), where)
                 continue
             money = _has(v("plan")) or _has(v("used"))
             if not _has(typ) or _sq(typ) in _SUMS or {_sq(v("plan_use")), _sq(v("use"))} & _SUMS or not (money or _has(v("plan_use"))):
@@ -481,33 +482,42 @@ def _free_uses(x, out):
                 keys.append(key)
                 out["rows"].append(row)
         seen.update(keys)
-        _notes_after(sec, e, tables, i + 1, out)
+        _notes_after(sec, e, tables, i + 1, out, where)
     if why:
         out["unread"] = " · ".join(dict.fromkeys(why))
 
 
-def _foot(out, s):
-    s = _text(s, 200)
+def _foot(out, s, where=""):
+    """주석 하나 → out['foot'](화면용, 앞 200자)와 out['notes'][표](전체 글 — 공모·사모 표가 같은 번호를 다시 쓰므로 표마다 따로)."""
+    full, s = re.sub(r"\s+", " ", s or "").strip(), _text(s, 200)
+    if full and full not in out["notes"].setdefault(where, []):
+        out["notes"][where].append(full)
     if s and s not in out["foot"]:
         out["foot"].append(s)
 
 
-def _notes_after(sec, e, tables, k, out):
-    """표 바로 아래의 주석 — 글로 적었든, 주석만 적은 작은 표로 적었든 → out['foot']. 주석이 아닌 글이나 표가 나오면 멈춘다."""
+def _foot_for(table, where):
+    """그 표(where = pub·priv) 아래의 주석들 — 없으면 다른 표 아래의 것."""
+    n = (table or {}).get("notes") or {}
+    return n.get(where) or [x for xs in n.values() for x in xs] or (table or {}).get("foot") or []
+
+
+def _notes_after(sec, e, tables, k, out, where=""):
+    """표 바로 아래의 주석 — 글로 적었든, 주석만 적은 작은 표로 적었든 → out['foot']·out['notes']. 주석이 아닌 글이나 표가 나오면 멈춘다."""
     while True:
         nxt = tables[k] if k < len(tables) else None
         for para in re.split(r"</P>", sec[e:nxt[0] if nxt else len(sec)], flags=re.I):
             s = notes._cell(para)
             if s and not _NOTE.match(s):
                 return
-            _foot(out, s)
+            _foot(out, s, where)
         if not nxt:
             return
         rows = [r for r in (" ".join(t for t, org in r if org and t) for r in _grid(nxt[2])) if r]
         if not rows or not all(_NOTE.match(r) for r in rows):
             return
         for r in rows:
-            _foot(out, r)
+            _foot(out, r, where)
         e, k = nxt[1], k + 1
 
 
@@ -610,39 +620,114 @@ def _split(text, total, unit):
     return got if len(got) >= 2 and total and abs(sum(got.values()) - total) <= total * 0.02 else None
 
 
-def _why(text, foot):
-    """'(주*)'처럼 주석 번호만 적힌 사유는 표 아래 주석의 글로 바꾼다."""
-    if text and re.fullmatch(r"\(?\s*주\s*[\d*]*\s*\)?", text.strip()):
-        return next((_text(f, 110) for f in foot or [] if _sq(f).startswith(_sq(text))), text)
-    return text
+_MARK = re.compile(r"[(\[]?\s*주\s*(?:\d+(?:\s*[,·~∼]\s*\d+)*|\*+)?\s*[)\]]|[※*]\s*\d*\)?")
 
 
-def table_state(g, base):
-    """표에 적힌 계획·실제 사용 → (상태, 남은 돈, 용도가 달라 보이는 행 설명들)."""
+def _nums(mark):
+    ns = [int(n) for n in re.findall(r"\d+", mark)]
+    return set(range(ns[0], ns[1] + 1)) if len(ns) == 2 and re.search(r"[~∼]", mark) and ns[0] < ns[1] < ns[0] + 20 else set(ns)
+
+
+def _split_notes(s):
+    """표 아래 주석 글 → [(번호 묶음, 그 번호부터의 글)]. 한 문단에 '(주1) … (주2) …'로 이어 적은 것을 번호마다 뗀다 (번호가 커질 때만 — 글 속에서 앞 번호를
+    다시 부른 자리에서는 자르지 않는다). '주1)주2) …'처럼 붙은 번호는 같은 글을 나눠 갖고, 번호 없는 '주)'·'(주*)'·'※'는 빈 묶음이다."""
+    cuts = []
+    for m in _MARK.finditer(s):
+        k = _nums(m.group(0))
+        if cuts and k and not s[cuts[-1][2]:m.start()].strip():
+            cuts[-1][1] |= k
+            cuts[-1][2] = m.end()
+        elif not cuts and m.start() == 0 or cuts and k and min(k) > max(cuts[-1][1] or {0}):
+            cuts.append([m.start(), k, m.end()])
+    return [(k, s[a:cuts[i + 1][0] if i + 1 < len(cuts) else len(s)].strip()) for i, (a, k, _) in enumerate(cuts)]
+
+
+def _why(text, foot, n=110):
+    """사유 칸의 글 — '(주1)'·'(주4,5)'처럼 주석 번호만 적었으면 표 아래 주석의 글로 바꾸고, 글과 번호를 같이 적었으면 뒤에 붙인다. 주석을 못 찾으면 적힌 그대로."""
+    if not text:
+        return text
+    marks = _MARK.findall(text)
+    want, bare = set().union(*map(_nums, marks)) if marks else set(), not re.sub(r"[\s,·.]", "", _MARK.sub("", text))
+    if not marks or not (want or bare):
+        return text
+    xs = [x for f in foot or [] for x in _split_notes(f)]
+    hit = [next((t for k, t in xs if w in k), None) for w in sorted(want)] if want else [next((t for k, t in xs if not k), None)]
+    got = " ".join(dict.fromkeys(t for t in hit if t))
+    return text if not got else _text(got, n) if bare else f"{text} · {_text(got, n)}"
+
+
+_STAY = re.compile(r"미사용|미집행|미도래|미지급|잔액|잔여|예치|운용|보관|보유|향후|예정(?!이었)|계획(?:입니다|임)|차이[^.]{0,14}(?:없|않|아니)")
+_DID = re.compile(r"(?:사용|집행|상환|취득|대여|지출|투자|출자|매입|신축|충당|지급|투입)(?:[^.]{0,14}(?:하였|했|되었|됐|함|됨|하게)|\s*$)")
+_INTO = re.compile(r"([가-힣A-Za-z&·\s]{2,20}?)(?:으로|로|에)\s*[^.,]{0,8}?(?:사용|집행|충당|전용|지출|투입)")
+
+
+def _swapped(why, plan, use=True):
+    """사유 글이 '계획과 다른 데 썼다'고 말하는 문장 (없으면 None). 다른 갈래의 '…으로 사용', 또는 '… 대신 …'. use = 용도 차이 칸의 글인가(금액 차이 칸이면 '대신'은 보지 않는다)."""
+    for p in re.split(r"(?<=[가-힣])\s*\.\s*|;", _MARK.sub(" ", why or "")):
+        p = re.sub(r"\s+", " ", p).strip()
+        if not p or _STAY.search(p) or not _DID.search(p):
+            continue
+        if any(_cats(m.group(1)) - plan - {"etc"} for m in _INTO.finditer(p)) or (use and "대신" in p):
+            return p
+    return None
+
+
+_OPEN = re.compile(r"자금\s*외(?![가-힣])|\S\s+외\s*$")
+_PLAIN = re.compile(r"(?:운영|운전|기타|일반|회사)*(?:자금)?(?:등|사용)?")
+
+
+def _vague(row):
+    """표만으로 알 수 없는 것을 그 줄에 적는 말 — 실제 사용을 '운영자금'이라고만 적은 줄, 계획이 '기타자금'·'… 외'였던 줄 (없으면 빈 글)."""
+    if not (row["used"] or 0) > 0 or not _has(row["use"]):
+        return ""
+    if _PLAIN.fullmatch(_sq(row["use"])):
+        return "구체적인 사용처는 적혀 있지 않음"
+    if _cats(row["plan_use"]) == {"etc"}:
+        return "계획이 '기타자금'이어서 계획한 용도인지는 표로 알 수 없음"
+    return "계획에 '외'가 있어 계획한 용도인지는 표로 알 수 없음" if _OPEN.search(row["plan_use"] or "") else ""
+
+
+def table_state(g, base, foot=None):
+    """표에 적힌 계획·실제 사용 → (상태, 남은 돈, 용도가 달라 보이는 행 설명들). foot = 그 표 아래의 주석들.
+    '다르게 사용'은 실제로 쓴 용도가 다를 때만이다 — 사유 칸에 글이 있다는 것만으로는 아니다 (안 쓴 돈의 '사용 예정', '차이 없음', 쓴 내용을 풀어 적은 글이 많다)."""
     plan, used = g["plan"], g["used"]
     left = max(plan - used, 0.0)
     if left < max(plan * 0.005, 1.0):
         left = 0.0
     diff = []
+    allplan, alluse = (set().union(*(_cats(r[k]) for r in g["rows"])) for k in ("plan_use", "use"))
     for r in g["rows"]:
         a, b = _cats(r["plan_use"]), _cats(r["use"])
-        extra, lost = b - a - {"etc"}, a - b - {"etc"}
+        extra, lost = b - a - {"etc"}, a - alluse - {"etc"}
+        if _OPEN.search(r["plan_use"] or "") and a & b:
+            extra = set()
         spent = (r["used"] or 0) > 0
-        if r["why_use"]:
-            diff.append(f"용도 차이 사유가 적혀 있습니다: {r['why_use']}")
-        elif extra and spent and a - {"etc"}:
-            diff.append(f"계획 '{_text(r['plan_use'], 30)}'에 없던 용도({' · '.join(PNAME[k] for k in sorted(extra))})가 실제 사용 '{_text(r['use'], 30)}'에 있습니다")
+        bar = max((r["plan"] or 0) * 0.1, 1e8)
+        why = _why(r["why_use"], foot, 160)
+        new = b - allplan - {"etc"} if allplan and not a and not r.get("merged") else set()
+        if spent and extra and a - {"etc"}:
+            x = f"계획 '{_text(r['plan_use'], 30)}'에 없던 용도({' · '.join(PNAME[k] for k in sorted(extra))})가 실제 사용 '{_text(r['use'], 30)}'에 있습니다"
+        elif spent and new:
+            x = f"계획에 없던 용도({' · '.join(PNAME[k] for k in sorted(new))})로 {_amt(r['used'])}을 썼습니다 ('{_text(r['use'], 30)}')"
         elif lost and b - {"etc"} and spent and (r["used"] or 0) >= (r["plan"] or 0) * 0.995:
-            diff.append(f"계획에 있던 용도({' · '.join(PNAME[k] for k in sorted(lost))})가 실제 사용 '{_text(r['use'], 30)}'에는 보이지 않습니다")
+            x = f"계획에 있던 용도({' · '.join(PNAME[k] for k in sorted(lost))})가 실제 사용 '{_text(r['use'], 30)}'에는 보이지 않습니다"
+        elif r["plan"] == 0 and (r["used"] or 0) >= (1e8 if why else max(plan * 0.1, 1e8)):
+            x = f"계획이 0원이던 '{_text(r['plan_use'], 30) or _text(r['use'], 30)}'에 {_amt(r['used'])}을 썼습니다"
         else:
+            x = None
             pa, pb = _split(r["plan_use"], r["plan"], r.get("unit") or 1.0), _split(r["use"], r["used"], r.get("unit") or 1.0)
-            bar = max((r["plan"] or 0) * 0.1, 1e8)
-            more = [k for k, _ in PURPOSE if pa and pb and pb.get(k, 0.0) - pa.get(k, 0.0) >= bar]
-            less = [k for k, _ in PURPOSE if more and (r["used"] or 0) >= (r["plan"] or 0) * 0.995 and pa.get(k, 0.0) - pb.get(k, 0.0) >= bar]
+            more = [k for k, _ in USES if pa and pb and pb.get(k, 0.0) - pa.get(k, 0.0) >= bar]
+            less = [k for k, _ in USES if more and (r["used"] or 0) >= (r["plan"] or 0) * 0.995 and pa.get(k, 0.0) - pb.get(k, 0.0) >= bar]
             if more:
-                diff.append("목적별 금액이 계획과 다릅니다: " + " · ".join(f"{PNAME[k]} {_amt(pa.get(k, 0.0))} → {_amt(pb.get(k, 0.0))}" for k in more + less))
+                x = "목적별 금액이 계획과 다릅니다: " + " · ".join(f"{PNAME[k]} {_amt(pa.get(k, 0.0))} → {_amt(pb.get(k, 0.0))}" for k in more + less)
+        if x:
+            diff.append(x + (f" — 회사가 적은 사유: {why}" if why else ""))
+        elif spent and a - {"etc"}:
+            say = _swapped(_why(r["why_use"], foot, 900), a) or _swapped(_why(r.get("why_amt"), foot, 900), a, use=False)
+            if say:
+                diff.append(f"회사가 적은 용도 차이 사유: {_text(say, 160)}")
     if diff:
-        return "diff", left, diff
+        return "diff", left, list(dict.fromkeys(diff))
     if not plan or any(r["plan"] is None and not r.get("merged") for r in g["rows"]):
         return "noplan", None, []
     if left and g["pay"] and base and _days(g["pay"], base) > STALE_DAYS:
@@ -1006,7 +1091,7 @@ def build(raises, table, rep, outs, items, today, since, read=None, memo=None):
         if r is None:
             pairs[i] = (g, match_group(g, raises, loose=True))
     for g, r in pairs:
-        state, left, diff = table_state(g, base)
+        state, left, diff = table_state(g, base, _foot_for(table, g["where"]))
         if r is None:
             if (g["pay"] or "") < since and not left:
                 older += 1
@@ -1061,10 +1146,13 @@ def build(raises, table, rep, outs, items, today, since, read=None, memo=None):
                 states.append(state)
                 for row in g["rows"]:
                     real = f"실제 '{_text(row['use'], 40) or '-'}' {_amt(row['used'])}" if row["used"] is not None else "실제 사용은 아직 없음 (표의 금액 칸이 비어 있음)"
-                    why = _why(row["why_amt"], table["foot"])
-                    plan = "(윗줄과 같은 계획)" if row.get("merged") else _amt(row["plan"])
-                    _line(r, f"회사가 밝힌 사용 ({base} 기준): 계획 '{_text(row['plan_use'], 40) or '-'}' {plan} → {real}"
-                          + (f" · 금액 차이 사유: {why}" if why else ""), _row_ev(rep, row))
+                    foot = _foot_for(table, g["where"])
+                    why, use = _why(row["why_amt"], foot), _why(row["why_use"], foot)
+                    lone = use and use == row["why_use"] and not re.sub(r"[\s,·.]", "", _MARK.sub("", use))
+                    plan, vague = "(윗줄과 같은 계획)" if row.get("merged") else _amt(row["plan"]), _vague(row)
+                    _line(r, f"회사가 밝힌 사용 ({base} 기준): 계획 '{_text(row['plan_use'], 40) or '-'}' {plan} → {real}" + (f" ({vague})" if vague else "")
+                          + (f" · 금액 차이 사유: {why}" if why else "")
+                          + (f" · 용도 차이 사유: {use}" + (" (표 아래에서 이 주석을 찾지 못함 — 원문 확인)" if lone else "") if use else ""), _row_ev(rep, row))
                 for x in diff:
                     _line(r, x)
                 if left:

@@ -5,6 +5,7 @@
 화면은 원문에서 label을 찾고 그 뒤에 나오는 text에 형광펜을 칠한다.
 """
 import calendar
+import contextlib
 import datetime as dt
 import math
 import html
@@ -12,6 +13,7 @@ import io
 import json
 import os
 import re
+import threading
 import time
 import zipfile
 import xml.etree.ElementTree as ET
@@ -95,7 +97,53 @@ def _json(path, **params):
     j = _get(path, **params).json()
     if j.get("status") not in ("000", "013"):
         raise RuntimeError(f"DART {path}: {j.get('status')} {j.get('message')}")
+    if asof_date() and isinstance(j.get("list"), list):
+        j["list"] = [r for r in j["list"] if _by_asof(r.get("rcept_no"), r.get("rcept_dt"))]
     return j
+
+
+_view = threading.local()
+
+
+class AfterAsOf(RuntimeError):
+    """기준일 뒤에 접수된 공시를 읽으려 했다."""
+
+
+@contextlib.contextmanager
+def asof(date, market=None):
+    """with dart.asof("2023-01-13", market="K"): — 이 안에서는 그날까지 접수된 공시만 보인다 (다른 요청에는 영향 없음).
+    목록·구조화 자료는 뒤의 것을 빼고, 원문은 뒤의 것이면 AfterAsOf 오류를 낸다 (조용히 섞이지 않게).
+    market = 그때의 시장 구분(Y·K·N). DART 기업개황은 지금 것만 주므로(상장폐지되면 E) 모르면 None으로 둔다. date=None이면 잠깐 푼다."""
+    if date is not None:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(date)):
+            raise ValueError("기준일 형식 오류 (예: 2023-01-13)")
+        dt.date.fromisoformat(date)
+    old = getattr(_view, "at", None), getattr(_view, "market", None)
+    _view.at, _view.market = date, market or (old[1] if date else None)
+    try:
+        yield
+    finally:
+        _view.at, _view.market = old
+
+
+def asof_date():
+    """지금 보는 기준일 ('YYYY-MM-DD'). 기준일 보기가 아니면 None."""
+    return getattr(_view, "at", None)
+
+
+def company_market():
+    """기준일 보기에서 쓰는 그때의 시장 구분 (모르면 None)."""
+    return getattr(_view, "market", None)
+
+
+def _today():
+    return dt.date.fromisoformat(asof_date()) if asof_date() else dt.date.today()
+
+
+def _by_asof(*days):
+    """접수번호·접수일(YYYYMMDD…)이 모두 기준일까지인가."""
+    at = asof_date()
+    return not at or all(str(d)[:8] <= at.replace("-", "") for d in days if d)
 
 
 def num(s):
@@ -205,20 +253,28 @@ def company(corp_code):
     if corp_code not in _company_cache:
         j = _json("company.json", corp_code=corp_code)
         _company_cache[corp_code] = {k: j.get(k) for k in ("corp_name", "corp_cls", "stock_code", "adres", "est_dt", "acc_mt", "induty_code")}
+    if asof_date():
+        return dict(_company_cache[corp_code], corp_cls=company_market())
     return _company_cache[corp_code]
 
 
 def latest(corp_code, since_days=45):
     """최근 공시 목록 (새 공시 확인용). DART는 접수 즉시 목록에 올라온다."""
-    end = dt.date.today()
+    end = _today()
     j = _json("list.json", corp_code=corp_code, bgn_de=(end - dt.timedelta(days=since_days)).strftime("%Y%m%d"),
               end_de=end.strftime("%Y%m%d"), page_count=100)
     return [{"rcept_no": d["rcept_no"], "date": _iso(d["rcept_dt"]), "report_nm": d["report_nm"].strip()} for d in j.get("list") or []]
 
 
+class NoFile(RuntimeError):
+    """DART에 원문 파일이 없다 (status 014 — 옛 정정 공시에서 가끔 있다)."""
+
+
 def document_xml(rcept_no):
     if not re.fullmatch(r"\d{14}", str(rcept_no)):
         raise ValueError("접수번호 형식 오류")
+    if not _by_asof(rcept_no):
+        raise AfterAsOf(f"기준일({asof_date()}) 뒤인 {_iso(rcept_no[:8])}에 접수된 공시라 읽지 않았습니다.")
     p = os.path.join(CACHE, f"{rcept_no}.xml")
     if os.path.exists(p):
         return open(p, encoding="utf-8").read()
@@ -228,8 +284,8 @@ def document_xml(rcept_no):
     except zipfile.BadZipFile:
         st = re.search(rb'"status"\s*:\s*"(\d+)"|<status>\s*(\d+)\s*</status>', body[:400])
         code = (st.group(1) or st.group(2)).decode() if st else "?"
-        raise RuntimeError("DART 하루 호출 한도(020)에 걸려 원문을 받지 못했습니다 — 내일 다시 하거나 여유 키를 넣으세요."
-                           if code == "020" else f"DART가 원문 대신 오류 답을 보냈습니다 (status {code})") from None
+        raise (NoFile if code == "014" else RuntimeError)("DART 하루 호출 한도(020)에 걸려 원문을 받지 못했습니다 — 내일 다시 하거나 여유 키를 넣으세요."
+                                                          if code == "020" else f"DART가 원문 대신 오류 답을 보냈습니다 (status {code})") from None
     names = sorted(z.namelist(), key=lambda n: (len(n), n))
     raw = z.read(names[0])
     t = None
@@ -343,7 +399,72 @@ SHARES_KEY = {"CB": ("cvisstk_cnt", "cvisstk_tisstk_vs"), "BW": ("nstk_isstk_cnt
 LABEL = {"CB": ("전환가액", "전환청구기간"), "BW": ("행사가액", "권리행사기간"), "EB": ("교환가액", "교환청구기간")}
 
 
+_DECIDE = {"CB": re.compile(r"전환사채권?\s*발행\s*결정"), "BW": re.compile(r"신주인수권부\s*사채권?\s*발행\s*결정"), "EB": re.compile(r"교환사채권?\s*발행\s*결정")}
+_DOC_CODE = re.compile(r'<(T[DEUH])\b[^>]*\bA(?:CODE|UNIT)="([A-Z0-9_]+)"[^>]*>(.*?)</\1>', re.S)
+_RAW_ALL = {"bd_tm": "SEQ_NO", "bd_knd": "PL_KND", "bd_fta": "DNM_SUM", "fdpp_fclt": "FND_USE1", "fdpp_bsninh": "FND_USE_SQ", "fdpp_op": "FND_USE2",
+            "fdpp_dtrp": "FND_USE_RD", "fdpp_ocsa": "ANC_ACQ_PRC", "fdpp_etc": "FND_USE3", "bd_intr_ex": "PRFT_RATE", "bd_intr_sf": "LST_RTN_RT",
+            "bd_mtd": "EXP_DT", "bdis_mthn": "ISSU_MTH", "sbd": "SBSC_DT", "pymd": "PYM_DT", "rpmcmp": "CHF_AGN", "grint": "WTY_ORG", "bddd": "DRC_DT"}
+_RAW_KIND = {"CB": {"cv_rt": "EXE_RT", "cv_prc": "EXE_PRC", "cvisstk_knd": "STK_KND", "cvisstk_cnt": "STK_CNT", "cvisstk_tisstk_vs": "STK_RT",
+                    "cvrqpd_bgd": "SB_BGN_DT", "cvrqpd_edd": "SB_END_DT", "act_mktprcfl_cvprc_lwtrsprc": "MIN_PRC"},
+             "BW": {"ex_rt": "EXE_RT", "ex_prc": "EXE_PRC", "nstk_isstk_knd": "STK_KND", "nstk_isstk_cnt": "STK_CNT", "nstk_isstk_tisstk_vs": "STK_RT",
+                    "expd_bgd": "SB_BGN_DT", "expd_edd": "SB_END_DT", "act_mktprcfl_cvprc_lwtrsprc": "MIN_PRC"},
+             "EB": {"ex_rt": "EXE_RT", "ex_prc": "EXE_PRC", "extg": "STK_KND", "extg_stkcnt": "STK_CNT", "extg_tisstk_vs": "STK_RT",
+                    "exrqpd_bgd": "SB_BGN_DT", "exrqpd_edd": "SB_END_DT"}}
+
+
+def decision_raw(rcept_no, kind):
+    """발행결정 원문의 꼬리표 붙은 칸 → 구조화 자료(cvbdIsDecsn 등)와 같은 모양. 구조화 자료는 최종 정정본만 줘서,
+    발행 당시에 알 수 있던 판이 필요할 때 쓴다."""
+    x, g = document_xml(rcept_no), {}
+    for _, code, body in _DOC_CODE.findall(x):
+        g.setdefault(code, re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", body.replace("&cr;", " ")))).strip())
+    nm = re.search(r'<COMPANY-NAME[^>]*AREGCIK="(\d+)"[^>]*>(.*?)</COMPANY-NAME>', x, re.S)
+    raw = {"rcept_no": rcept_no, "corp_code": nm and nm.group(1), "corp_name": nm and re.sub(r"<[^>]+>|\s+", " ", nm.group(2)).strip()}
+    raw.update({k: g.get(c) for k, c in {**_RAW_ALL, **_RAW_KIND[kind]}.items()})
+    return raw
+
+
+def attach_only(title):
+    """첨부만 고치거나 더한 공시('[첨부정정]…' · '[첨부추가]…')인가 — 본문은 앞 판 그대로이고, DART가 원문 파일을 주지 않는 일이 많다(status 014)."""
+    return bool(re.match(r"\s*\[\s*첨부\s*(?:정정|추가)\s*\]", title or ""))
+
+
+def _cb_list_asof(corp_code):
+    """기준일까지 나온 CB·BW·EB 발행결정의 모든 판 (cb_list와 같은 모양, 최신순)."""
+    rows, page = [], 1
+    while True:
+        j = _json("list.json", corp_code=corp_code, bgn_de="20150101", end_de=_today().strftime("%Y%m%d"), pblntf_ty="B", page_no=page, page_count=100)
+        rows += j.get("list") or []
+        if page >= min(int(j.get("total_page") or 1), 10):
+            break
+        page += 1
+    out, skipped = Listing(), []
+    for d in rows:
+        for kind in (k for k, pat in _DECIDE.items() if pat.search(d["report_nm"]) and own(d["report_nm"]) and not attach_only(d["report_nm"])):
+            try:
+                raw = dict(decision_raw(d["rcept_no"], kind), corp_cls=None)
+            except NoFile:
+                skipped.append((d["rcept_no"], d["report_nm"].strip()))
+                continue
+            out.append({"kind": kind, "rcept_no": d["rcept_no"], "bd_tm": (raw.get("bd_tm") or "").strip(), "corp_cls": None, "bd_knd": raw.get("bd_knd"),
+                        "bd_fta": raw.get("bd_fta"), "bddd": raw.get("bddd"), "price": raw.get(PRICE_KEY[kind]), "mtd": raw.get("bd_mtd"), "raw": raw})
+    out.sort(key=lambda r: r["rcept_no"], reverse=True)
+    out.skipped = skipped
+    return out
+
+
+def skip_note(items):
+    """기준일 발행결정 목록에서 원문 파일이 없어 뺀 판이 있으면 알릴 글, 아니면 None."""
+    s = getattr(items, "skipped", None)
+    if not s:
+        return None
+    return (f"DART가 원문 파일을 주지 않아(status 014) 읽지 못한 발행결정 공시 {len(s)}건은 빼고 보았습니다: "
+            + " · ".join(f"{_iso(rc[:8])} {t}" for rc, t in s[:5]) + (" 외" if len(s) > 5 else ""))
+
+
 def cb_list(corp_code):
+    if asof_date():
+        return _cb_list_asof(corp_code)
     out = []
     for kind, path in (("CB", "cvbdIsDecsn.json"), ("BW", "bdwtIsDecsn.json"), ("EB", "exbdIsDecsn.json")):
         try:
@@ -386,7 +507,7 @@ def sections_at(p):
                 continue
             heads.append((q, kind))
             break
-    heads = [h for h in heads if not _NO_OPT.search(re.split(r"(?<=다)\.\s|\.\s", p[h[0]:h[0] + 160], maxsplit=1)[0])]
+    heads = [h for h in heads if not _no_option(re.split(r"(?<=다)\.\s|\.\s", p[h[0]:h[0] + 160], maxsplit=1)[0], h[1])]
     heads.sort()
     puts, calls = [], []
     for k, (pos, kind) in enumerate(heads):
@@ -402,8 +523,20 @@ def sections_at(p):
     return puts, calls
 
 
-_NO_OPT = re.compile(r"(?:청구권|옵션|Op\w*on)\s*(?:\([^)]{0,20}\))?\s*(?:등\s*옵션에\s*관한\s*사항)?\s*(?:은|는|이)\s*(?:해당\s*사항\s*)?없"
+_NO_OPT = re.compile(r"(?:청구권|옵션|Op\w*on)\s*(?:\([^)]{0,20}\)|\))?\s*(?:등\s*옵션에\s*관한\s*사항)?\s*(?:은|는|이)\s*(?:해당\s*사항\s*)?없"
                      r"|에\s*관한\s*사항\s*(?:은|:)?\s*(?:해당\s*사항\s*없|없음|미해당)", re.I)
+_BARE = r"\s*(?:\([^)]{0,20}\)|\))?\s*"
+_CANNOT = {"put": re.compile(rf"(?:조기\s*상환\s*청구권|풋\s*옵션|Put\s*Option){_BARE}(?:(?:을|를|이|은)?\s*(?:행사\s*할\s*수\s*없|부여(?:되지|하지)\s*않)|및[^.]{{0,60}}?부여(?:되지|하지)\s*않)"
+                              r"|중도\s*상환을?\s*요구할\s*수\s*없", re.I),
+           "call": re.compile(rf"(?:매도\s*청구권|콜\s*옵션|Call\s*Option){_BARE}(?:을|를|이|은)?\s*(?:행사\s*할\s*수\s*없|(?:부여되지|부여하지|정하지)\s*않)", re.I)}
+_CANNOT_YET = re.compile(r"까지|이전|동안|기간|초과|이내|한도|경우에는|경우\s*(?!에도)")
+
+
+def _no_option(sent, kind):
+    """그 문장이 '이 권리(put · call)는 없다'는 말인가."""
+    return bool(_NO_OPT.search(sent) or (_CANNOT[kind].search(sent) and not _CANNOT_YET.search(sent)))
+
+
 _PUT_KW = re.compile(r"조기\s*상환|Put|풋\s*옵션", re.I)
 _CALL_KW = re.compile(r"매도\s*청구|매매\s*(?:일|대금|완결)|매수\s*(?:대금|일|청구)|중도\s*상환|콜\s*옵션|Call", re.I)
 
@@ -412,7 +545,7 @@ def table_runs(p):
     """원문 전체의 일정표 덩어리 → [(시작 위치, 'put'|'call'|None, 표)]. 종류는 표 바로 앞 200자 표머리에서 표에 가장 가까운
     옵션 낱말로 정한다 ('구분 조기상환 청구기간 조기상환일 조기상환율' → put, '매도청구권 행사기간 매매일 수익율' → call).
     구간 나누기로 표를 못 찾았을 때 쓴다 (표가 '※ 조기상환기일 및 조기상환율' 같은 소제목 아래나 머리에서 먼 곳에 있는 경우)."""
-    rows = sorted(list(TABLE_ROW.finditer(p)) + list(TABLE_ROW_LOOSE.finditer(p)), key=lambda m: m.start())
+    rows = sorted([m for pat in (TABLE_ROW, TABLE_ROW_LOOSE, TABLE_ROW_WHOLE) for m in pat.finditer(p)], key=lambda m: m.start())
     groups, cur = [], []
     for m in rows:
         if cur and m.start() - cur[-1].end() > 250:
@@ -447,6 +580,8 @@ def sections(p):
 
 _BODY_HEAD = re.compile(r"금융위원회[^가-힣]{0,5}(?:한국거래소)?\s*귀\s*중")
 _DROP_TAIL = r"(?:\s*\(\s*(?:Put|Call)\s*Option\s*\))?(?:\s*에\s*관한\s*사항)?(?:\s*(?:관련\s*)?(?:조항|내용))?\s*(?:삭제|소멸|폐지)(?![가-힣])"
+_PUT_AFTER = re.compile(r"발행일\s*(?:의?\s*(?:다음\s*날|익일))?\s*(?:로부터|부터|이후)\s*(?:기산하여\s*)?(?:(?=\d)(?:(\d+)\s*년)?\s*(?:(\d+)\s*개월)?\s*(?:이|가)?\s*"
+                        r"(?:되는|경과한|경과하는|경과된|지난)\s*날|매\s*(\d+)\s*개월\s*(?:이|에)?\s*(?:되는|해당되는|해당하는)\s*날)([^.]{0,220})")
 _PUT_DROPPED = re.compile(r"(?:조기\s*상환\s*청구권|풋\s*옵션|Put\s*Option)" + _DROP_TAIL, re.I)
 _CALL_DROPPED = re.compile(r"(?:매도\s*청구권|중도\s*상환\s*청구권|콜\s*옵션|Call\s*Option)" + _DROP_TAIL, re.I)
 
@@ -460,6 +595,7 @@ def quoted(word):
 
 TABLE_ROW = re.compile(rf"((?:\d+\s*차\s+)?(?:{DATE}[\s:]+){{1,3}}(?:[가-힣()]{{0,12}}의\s*)?)(\d{{2,3}}\.\d+)\s*%")
 TABLE_ROW_LOOSE = re.compile(rf"(\d+\s*차\s+(?:{DATE}[\s:]+){{1,3}})(\d{{2,3}}\.\d+)(?![\d.])(?!\s*%)")
+TABLE_ROW_WHOLE = re.compile(rf"(\d+\s*차\s+(?:{DATE}[\s:]+){{1,3}}(?:[가-힣()]{{0,12}}의\s*)?)(\d{{3}})\s*%")
 _TABLE_LINE = re.compile(r"\d+\s*차\s+\d{4}[^%]{0,200}?%")
 
 
@@ -481,11 +617,13 @@ def exercise_table(sec, loose=False):
     청구기간은 지급일보다 앞서므로 한 줄에서 가장 늦은 날짜를 지급일로 본다."""
     rows = []
     sec = re.sub(r"(?<![\d,.])(\d{3})\s+(\d)(?=\s*[-.]\s*\d{1,2}\s*[-.]\s*\d)", r"\1\2", sec)
-    for mm in (TABLE_ROW_LOOSE if loose else TABLE_ROW).finditer(sec):
+    found = list((TABLE_ROW_LOOSE if loose else TABLE_ROW).finditer(sec))
+    whole = [] if loose else list(TABLE_ROW_WHOLE.finditer(sec))
+    for mm in found + (whole if len(found) + len(whole) >= 2 else []):
         ds = [kdate(x) for x in re.findall(DATE, mm.group(1))]
         ds = [d for d in ds if d]
         rate = float(mm.group(mm.lastindex))
-        if not ds or not (90 <= rate <= 250):
+        if not ds or not (90 <= rate <= 250) or (mm.re is TABLE_ROW_WHOLE and max(ds) not in (ds[0], ds[-1])):
             continue
         rows.append((max(ds), rate / 100, mm.group(0).strip()))
     seen, out = set(), []
@@ -521,6 +659,46 @@ def rate_text(sec):
         if re.search(r"복리|단리|연\s*\d", t):
             return t
     return None
+
+
+_OPT_RATE = re.compile(r"(\s*\d+(?:\.\d+)?\s*%\s*의?\s*(?:금리|이자율|이율)\s*(?:를|을)?\s*(?:\d+\s*개월|분기)\s*(?:단위|마다)\s*(?:연\s*)?(?:복리|단리)"
+                       r"|(?:(?:\d+\s*개월|분기)\s*(?:(?:단위|마다)\s*|(?=(?:연\s*)?(?:복리|단리))))?(?:연\s*)?(?:복리|단리)?\s*(?:연\s*)?[\[［]?\s*\d+(?:\.\d+)?\s*%\s*[\]］]?"
+                       r"(?:\s*\((?:연)?\s*(?:복리|단리)\))?(?:\s*\(\s*(?:\d+\s*개월|분기)\s*(?:단위|복리|단리)[^)]{0,8}\))?)")
+_LATE = re.compile(r"연체|지연\s*(?:이자|배상|손해)|지체|지급하지\s*(?:아니|않)\S{0,3}\s*(?:경우|때)|실제[^.]{0,20}지급하는\s*날|기한\s*의?\s*이익")
+
+
+def option_rate(sec):
+    """Put · Call 조항의 이율 문구 — 일정표의 상환율(102.35%)과 늦게 줄 때 무는 이자는 빼고 찾는다."""
+    s, good, late = _TABLE_LINE.sub(" ", sec), [], set()
+    for m in _OPT_RATE.finditer(s):
+        t = m.group(1).strip()
+        if not re.search(r"복리|단리|연\s*[\[［]?\s*\d", t):
+            continue
+        a = max(0, m.start() - 300)
+        cut = [x.end() for x in re.finditer(r"다\.|\.\s", s[a:m.start()])]
+        said, y = s[a + (cut[-1] if cut else 0):m.start()], parse_rate(t)[0]
+        if _LATE.search(said) or re.match(r"[^,.]{0,24}?(?:연체|지연)", s[m.end():]):
+            late.add(y)
+        else:
+            good.append((t, y, bool(re.search(r"상환|매매|매도|매수|수익률|가산|YT[PC]", said + s[m.end():m.end() + 12]))))
+    return next((t for t, y, own_ in good if own_ or y not in late), None)
+
+
+_DEAL = re.compile(r"(?:매매|매도|매수)\s*(?:금액|대금|가격|가액)\s*(?:은|는|:|：)")
+
+
+def deal_rate(p):
+    """'마. 매매금액: … 연 2.5%의 이율을 적용한 금액' — 조항을 나누다 잘려 나간 뒤쪽 문장에 적힌 매도청구 이율 (구간에서 못 찾았을 때만 쓴다)."""
+    return next((t for m in _DEAL.finditer(p) if (t := option_rate(re.split(r"다\.", p[m.start():m.start() + 400], maxsplit=1)[0]))), None)
+
+
+def table_rate(tab, issue):
+    """일정표의 상환율에서 거꾸로 센 연복리 이율 — 첫 줄과 마지막 줄이 같은 이율(0.25%p 안)일 때만. 한 이율로 셀 수 없으면 None."""
+    if not tab or not issue:
+        return None
+    years = lambda d: (dt.date.fromisoformat(d) - dt.date.fromisoformat(issue)).days / 365
+    ys = [r ** (1 / years(d)) - 1 for d, r, *_ in (tab[0], tab[-1]) if years(d) > 0]
+    return ys[0] if len(ys) == 2 and abs(ys[0] - ys[1]) <= 0.0025 else None
 
 
 def parse_rate(t):
@@ -650,6 +828,22 @@ def parse_cb(raw, kind="CB", text=None):
         cand = ([x for x in ok if x[0] >= b0] if fixed else []) or ok
         return max(cand, key=lambda x: len(x[1]))[1] if cand else []
 
+    def put_after(secs):
+        """날짜 없이 '발행일로부터 N년이 되는 날'로만 적힌 시작일 → (시작일, 주기 개월·모르면 None, 원문 글, 원문에 날짜가 있나) 또는 None."""
+        d0, d1 = f["발행일"]["value"], f["만기일"]["value"]
+        for sec in secs if d0 and d1 else []:
+            for s in ((latest(sec), sec) if fixed else (sec,)):
+                for q in _PUT_AFTER.finditer(s):
+                    y, n, each, tail = q.groups()
+                    if not re.search(r"상환", tail) or re.match(r"\s*까지", tail) or re.search(r"전환\s*청구|전환권\s*(?:을|은|의|행사)|매도\s*청구|교환\s*청구", s[max(0, q.start() - 60):q.start()] + tail[:60]):
+                        continue
+                    every = re.search(r"매\s*(\d+)\s*개월", tail[:90])
+                    wrote = re.match(rf"\s*(?:\(|인\s*)?\s*{DATE}", tail)
+                    start = kdate(wrote.group(1)) if wrote else add_months(d0, int(each) if each else int(y or 0) * 12 + int(n or 0))
+                    if start and d0 < start < d1:
+                        return start, int(each) if each else int(every.group(1)) if every else None, (q.group(0)[:q.start(4) - q.start()] + tail[:60]).strip(), bool(wrote)
+        return None
+
     put_rule = rf"{DATE}[^.]{{0,40}}?이후\s*매\s*(\d+)\s*개월"
     ptab = pick_table(bputs)
     m = first_rule(bputs, put_rule)
@@ -689,6 +883,19 @@ def parse_cb(raw, kind="CB", text=None):
         while d and f["만기일"]["value"] and d < f["만기일"]["value"]:
             last, d = d, add_months(d, step)
         put("Put말일", last, None, note="Put 초일부터 주기대로 셌을 때 만기 전 마지막 날(자동 계산). 원문과 대조하세요.", conf="mid")
+    elif puts and (found := put_after(bputs) or (put_after(puts) if fixed else None)):
+        start, every, said, wrote = found
+        if wrote:
+            put("Put초일", start, ev(rc, "Put Option", said))
+        else:
+            put("Put초일", start, ev(rc, "Put Option", said), conf="mid",
+                note=f"원문에 날짜 없이 {quoted(said[:60])} 적혀 있어 발행일({f['발행일']['value']})에서 세었습니다. 하루 이틀 다를 수 있으니 원문과 대조하세요.")
+        if every:
+            put("Put연회수", 12 / every, ev(rc, "Put Option", said))
+        last, d = None, start
+        while d < f["만기일"]["value"]:
+            last, d = d, add_months(d, every or 1)
+        put("Put말일", last, None, note="Put 초일부터 주기대로 셌을 때 만기 전 마지막 날(자동 계산). 원문과 대조하세요.", conf="mid")
     elif puts:
         put("Put초일", None, None, note="조기상환 조항은 있는데 시작일을 찾지 못했습니다. 원문을 확인하세요.", conf="low")
     if "Put연회수" not in f and puts and not put_cut:
@@ -697,7 +904,7 @@ def parse_cb(raw, kind="CB", text=None):
     t = None
     for sec in [] if put_cut else sorted(bputs, key=len, reverse=True) + (sorted(puts, key=len, reverse=True) if fixed else []):
         for s in ((latest(sec), sec) if fixed else (sec,)):
-            t = rate_text(_TABLE_LINE.sub(" ", s))
+            t = option_rate(s)
             if t:
                 break
         if t:
@@ -786,11 +993,15 @@ def parse_cb(raw, kind="CB", text=None):
             put("Call연회수", 12 / cgap, None, note=f"일정표 간격 {cgap}개월로 계산", conf="mid")
         else:
             put("Call연회수", 12, None, note="주기 표시 없음 → 12 (Temp 기준)", conf="low")
-        t = find_in(lambda s: rate_text(_TABLE_LINE.sub(" ", s)))
+        t = find_in(option_rate) or (deal_rate(p[b0:]) if fixed else None) or (deal_rate(p[heads_c[0]:]) if heads_c else None)
         if t:
             y, comp, months, note = parse_rate(t)
             put("YTC", y, ev(rc, "매매가액", t), note=note)
             put("YTC복리", comp, ev(rc, "매매가액", t), note=note)
+        elif (y := table_rate(ctab, f["발행일"]["value"])) is not None:
+            note = f"이율 문구가 없어 일정표의 상환율({ctab[0][0]} {ctab[0][1]:.4%})에서 거꾸로 센 연복리입니다. 원문과 대조하세요."
+            put("YTC", y, ev(rc, "매도청구권", ctab[0][2]), note=note, conf="mid")
+            put("YTC복리", "연복리", None, note=note, conf="mid")
         else:
             put("YTC", 0, None, note="매도청구 이율 문구가 없습니다 (내용 없으면 0).", conf="low")
             put("YTC복리", "연복리", None, conf="low")
@@ -896,13 +1107,15 @@ def parse_cb(raw, kind="CB", text=None):
 
 
 class Listing(list):
-    """공시 목록 (최신순). cut = (전체 건수, 받은 것 가운데 가장 이른 접수일) — 8쪽(800건)에서 잘랐을 때만."""
+    """공시 목록 (최신순). cut = (전체 건수, 받은 것 가운데 가장 이른 접수일) — 8쪽(800건)에서 잘랐을 때만.
+    skipped = [(접수번호, 제목)] — 기준일 발행결정 목록에서 원문 파일이 없어 뺀 판."""
     cut = None
+    skipped = ()
 
 
 def disclosures(corp_code, years=6):
     """최근 years년 공시 목록 (최신순). 하루 호출 한도 때문에 8쪽(800건)까지만 받고, 자르면 .cut에 적는다 (cut_note로 알린다)."""
-    end = dt.date.today()
+    end = _today()
     bgn = end - dt.timedelta(days=365 * years)
     out, page = Listing(), 1
     while True:
@@ -1480,6 +1693,13 @@ def reconcile_terms(fields, hist, acts, price_date, val_date):
     return acts_v, warns
 
 
+def actions_now(corp_code):
+    """기준일 보기에서 주가 단위를 맞출 때만 쓴다 — 야후·네이버 종가는 오늘까지의 병합·분할로 소급돼 있어, 기준일 뒤의 사건도 알아야 그때 종가로 되돌린다."""
+    years = max(6, dt.date.today().year - int((asof_date() or dt.date.today().isoformat())[:4]) + 1)
+    with asof(None):
+        return corporate_actions(corp_code, disclosures(corp_code, years=years))
+
+
 def price_divisor_after(acts, val_date, today=None):
     """평가기준일 뒤에 상장(권리락)된 병합·분할 → 야후·RAS 주가는 소급조정돼 있으므로 나눌 배율."""
     today = today or dt.date.today().isoformat()
@@ -1541,7 +1761,7 @@ RULES = [
     (r"손익구조|매출액또는손익", "info", "매출·손익구조 30% 이상 변동", "영업손실 전환·확대 여부를 보고 신용등급 판단에 반영하세요."),
     (r"감사보고서", "info", "감사보고서 제출", "감사의견·계속기업 불확실성 문단을 확인하세요 (아래 재무·감사 요약)."),
     (r"조회공시", "info", "조회공시 요구", "주가 급등락 사유를 확인하세요. 평가기준일 주가의 대표성 문제예요."),
-    (r"대표이사\s*변경", "info", "대표이사 변경", "지배구조 변동이 주가·신용에 미친 영향을 참고하세요."),
+    (r"대표이사\s*(?:\([^)]*\))?\s*변경", "info", "대표이사 변경", "지배구조 변동이 주가·신용에 미친 영향을 참고하세요."),
 ]
 
 

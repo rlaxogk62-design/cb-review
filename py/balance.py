@@ -81,12 +81,23 @@ def _sections(labels):
     return out
 
 
+_BARE = ("자산", "부채", "자본")
+
+
+def _bare_totals(rows, labels):
+    """합계 줄을 '총계' 없이 '자산'·'부채'·'자본'이라고만 적은 재무상태표 → 금액이 적힌 그 줄의 이름을 '…총계'로 고친 이름들
+    (같은 이름의 머리 줄에는 금액이 없다). 현금 줄이 없는 표 — 주석에 실린 종속기업 요약표 따위 — 는 그대로 둔다."""
+    if not any(s.startswith("현금") for s in labels):
+        return labels
+    return [s + "총계" if s in _BARE and any(_money(c["t"]) for c in r[1:]) else s for r, s in zip(rows, labels)]
+
+
 def balance_tables(rc):
     """정기보고서 원문의 재무상태표 [{scope: 별도·연결, unit, k, cols, rows, pos}] (요약재무정보 표는 뺀다)."""
     x = dart.document_xml(rc)
     out = []
     for t in notes.xml_tables(rc):
-        labels = [_norm(r[0]["t"]) if r else "" for r in t["rows"]]
+        labels = _bare_totals(t["rows"], [_norm(r[0]["t"]) if r else "" for r in t["rows"]])
         if not (any(re.match(r"자산총계", s) for s in labels) and any(re.match(r"부채총계", s) for s in labels)):
             continue
         before = _strip(x[max(0, t["pos"] - 2500):t["pos"]])
@@ -152,13 +163,27 @@ def _drop_children(rows, xs):
     return [r for r in xs if id(r) not in kids]
 
 
+_CASH_ROW = re.compile(r"현금(?:및|과|$|성)")
+
+
+def main_table(ts, scope):
+    """그 범위(별도·연결)의 진짜 재무상태표 하나. 보고서에는 '재무상태표'라고 적힌 작은 표(요약, 오류를 고치기 전과 뒤, 종속기업 처분)가 같이 있다 —
+    당기·전기 칸과 현금 줄이 있는 표 가운데 줄이 가장 많은 것. 그런 표가 없으면 유동자산·유동부채 줄이 있는 첫 표, 그다음 칸이 있는 첫 표."""
+    xs = [t for t in ts if t["scope"] == scope]
+    real = [t for t in xs if t["cols"] and any(r["section"] == "자산" and r["cur"] and _CASH_ROW.match(r["norm"]) for r in t["rows"])]
+    if real:
+        return max(real, key=lambda t: len(t["rows"]))
+    return (next((t for t in xs if t["cols"] and any(re.match(r"비?유동(?:자산|부채)", r["norm"]) for r in t["rows"])), None)
+            or next((t for t in xs if t["cols"]), None) or (xs[0] if xs else None))
+
+
 def balance_sheet(rc):
     """재무상태표의 파생상품 관련 줄 (원). 별도 재무상태표를 쓰고 없으면 연결을 쓴다.
     → {scope, unit, foreign, cols, lines: {구분: [{label, cur, prior}]}, total: {구분: (당기말, 전기말)}, assets, pos} / 표가 없으면 None"""
     ts = balance_tables(rc)
     if not ts:
         return None
-    pick = next((t for t in ts if t["scope"] == "별도" and t["cols"]), None) or next((t for t in ts if t["scope"] == "별도"), None) or ts[0]
+    pick = main_table(ts, "별도") or main_table(ts, "연결")
     kk = pick["k"] or 1
     out = {"scope": pick["scope"], "unit": pick["unit"], "cols": pick["cols"], "pos": pick["pos"], "lines": {}, "total": {},
            "foreign": pick["k"] is None and pick["unit"] is not None}
