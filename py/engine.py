@@ -801,6 +801,61 @@ def so_value(p):
     return {"result": {"옵션1개당": V[0], "BS유럽형": bs}, "info": info}
 
 
+def so_lattice(p, trace=None, nodes=None):
+    """주식선택권 1주당 가치 — Temp SO 시트를 같은 격자로 (탭 ⑧). 기초자산(X유형) '주식' = 행사가 고정, 콜, 무위험이자율(Rf) 할인.
+    탭 ①의 so_value는 Temp에 없는 조건(풋·Rd 할인·이율로 커지는 행사가)까지 받는 계산이라 따로 둔다.
+    p는 붙여 넣은 행의 칸 이름을 그대로 쓴다: S 주가 · conv_price 행사가 · conv_start·conv_end 행사기간 · maturity · sigma · rf_curve · steps_per_year · (div_yield).
+      단계 수 N = ROUND(잔존일수 ÷ 365 × 연간step, 0) (Input!C12) · u = ROUND(EXP(ROUND(σ√Δt, 9)), 9) · pu = (a − d) ÷ (u − d), a = EXP(그 step의 Rf 선도 − 배당)
+      행사 step: 처음 = MAX(ROUND((행사시작일 − 평가기준일) ÷ 365 × 연간step), 1) (E11) · 끝 = ROUND((행사종료일 − 평가기준일) ÷ 365 × 연간step) (E12)
+      끝 step의 열 = MAX(S − 행사가, 0) · 그 앞 = MAX(행사기간이면 S − 행사가, 다음 step 기대값 × EXP(−Rf 선도))
+    끝 step이 만기보다 앞이면 그 사이 열은 Temp처럼 비고(None), 만기 열은 MAX(S − 행사가, 0)이 적히지만 값에는 쓰이지 않는다.
+    trace·nodes(dict)는 Backdata 엑셀용 — nodes["V"] = {단계: [상승 횟수 0..단계] 또는 None}. → (1주당 가치, 정보)"""
+    val, mat = _d(p["val_date"]), _d(p["maturity"])
+    if mat <= val:
+        raise ValueError("평가기준일이 만기일 이후입니다.")
+    spy = float(p.get("steps_per_year") or 52)
+
+    def step(d):
+        return int(xround((_d(d) - val).days / 365 * spy))
+
+    N, ex_from, ex_to = step(mat), max(step(p["conv_start"]), 1), max(step(p["conv_end"]), 0)
+    if N < 1:
+        raise ValueError(f"만기까지 남은 기간이 짧아 단계 수가 0입니다 (Temp C12 = ROUND(잔존일수 {(mat - val).days}일 ÷ 365 × 연간 step {spy:g}, 0)) — 계산하지 않았습니다.")
+    if not 1 <= ex_to <= N:
+        raise ValueError("행사 종료일이 평가기준일과 만기일 사이에 있지 않아 계산하지 않았습니다.")
+    dtt = 1.0 / spy
+    rf = temp_rates(temp_spots(RF_TENORS, p["rf_curve"], spy, N), N)
+    sig, S0, K = float(p["sigma"]), float(p["S"]), float(p["conv_price"])
+    u = round(math.exp(round(sig * math.sqrt(dtt), 9)), 9)
+    dn = 1 / u
+    q = float(p.get("div_yield") or 0)
+    qs = ((1 + q) ** dtt - 1) if q else 0.0
+
+    def pay(i):
+        return [max(S0 * u ** (2 * j - i) - K, 0.0) for j in range(i + 1)]
+
+    grid = {N: pay(N)}
+    V = grid[ex_to] = pay(ex_to)
+    for i in range(ex_to - 1, -1, -1):
+        pu = (math.exp(rf[i] * dtt - qs) - dn) / (u - dn)
+        if not 0 < pu < 1:
+            raise ValueError("격자 확률이 0~1을 벗어났습니다. 연 Step 수를 늘리거나 변동성을 확인하세요.")
+        df, pd = math.exp(-rf[i] * dtt), 1 - pu
+        V = [(pu * V[j + 1] + pd * V[j]) * df for j in range(i + 1)]
+        if i >= ex_from:
+            V = [max(a, b) for a, b in zip(pay(i), V)]
+        if nodes is not None:
+            grid[i] = V
+    if nodes is not None:
+        nodes["V"] = {i: grid.get(i) for i in range(N + 1)}
+    if trace is not None:
+        rd = p.get("rd_curve")
+        EU = temp_spots(RD_TENORS, rd, spy, N) if rd else [0.0] * (N + 1)
+        trace.update(N=N, spy=spy, dt=dtt, u=u, S0=S0, x0=K, sigma=sig, qs=qs, rf=rf, ex_from=ex_from, ex_to=ex_to, temp_rate=True,
+                     DF=[1.0] + [(1 + EU[k]) ** (-k / spy) for k in range(1, N + 1)], coupon=[0.0] * (N + 1), R=0.0, put_px={})
+    return V[0], {"N": N, "u": u, "ex_from": ex_from, "ex_to": ex_to, "kind": "SO", "refix": False, "put_dates": 0, "call_dates": 0}
+
+
 def implied_conv_at_issue(res, issue_amount):
     """발행일 평가(전체FV = 발행금액 기준): 전환권을 끼워맞춤 값으로 바꾼다 (리뷰 양식 1.2)."""
     r = dict(res)

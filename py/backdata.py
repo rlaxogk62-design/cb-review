@@ -1,18 +1,21 @@
 """Backdata 엑셀 — 붙여 넣은 Temp DW 행 한 건을 Temp가 내려 주는 Backdata 파일과 같은 시트·같은 칸 자리에 값으로 적는다 (수식 없음).
 
-시트 11장 (순서도 같다)
+시트 11장 (순서도 같다. 주식선택권은 아래 7장)
   결과값     B2:I18 가정사항·FV 표(탭 ⑧ 리뷰 표와 같은 값) · K6:N30 계약조건
   YTM        출처 세 줄
   S_vol      유사기업(pcode1~12) 일별 주가표와 변동성 — 주가는 야후 수정종가(배당 반영)를 받아 Temp S_vol 방식으로 다시 계산한다
   Bootstrap  step별 금리(Rf·Rd: YTM → 현물 → 선도) · 할인계수 · 현금흐름 · Put · a·u·d·pu·pd
   BackData   빈 시트
   CB·S·X·HV·VB·VE  격자 노드 값 (2행 날짜, 3행 step, B열 하락 횟수)
+주식선택권(상품 SO)은 Temp가 내려 주는 대로 7장: 결과값 · YTM · S_vol · Bootstrap · BackData · SO(옵션 가치 격자) · S(주가 격자).
+  행에 없는 칸(신용등급·Rd·Put 날짜 등)은 Temp가 0으로 적으므로 여기서도 0이고, N18 글도 Temp 식(0 ≥ 0)대로 붙는다.
+  Temp에서 나누기 오류(#DIV/0!)가 나는 Bootstrap 주부채 CF의 마지막 칸만 0으로 적는다 (주식선택권에는 주부채가 없다).
 
-값은 대시보드 엔진(engine.lattice)이 낸 것이다. 이 화면(붙여넣기)에서 시세를 부르는 곳은 이 파일의 S_vol뿐이다.
+값은 대시보드 엔진(engine.lattice · 주식선택권은 engine.so_lattice)이 낸 것이다. 이 화면(붙여넣기)에서 시세를 부르는 곳은 이 파일의 S_vol뿐이다.
 설명 칸 (결과값 M14 · N18 · N25~N28): Temp 양식(Input 시트 GG3:GJ25)이 적는 글과 같다 — 어느 회사 행이든 같은 규칙이다.
   M14 행사자산 · N25 주가 · N27 신용등급 · N28 이자율은 양식에 적혀 있는 글(TEXTS)이고, 화면에서 고쳐 적으면 그 글을 넣는다 (비우면 빈칸).
   N18은 Put 시작일이 Put말일과 같거나 늦을 때만, N26은 행의 유사기업 이름(proxy1~12)으로 적는다.
-만들지 않는 건: Call이 있는 건(Temp가 어느 격자를 내려 주는지 확인하지 못했다) · 읽지 못한 칸이 있는 줄 · 주식선택권·옵션.
+만들지 않는 건: Call이 있는 건(Temp가 어느 격자를 내려 주는지 확인하지 못했다) · 읽지 못한 칸이 있는 줄 · 풋·콜옵션.
 """
 import datetime as dt
 import io
@@ -28,6 +31,8 @@ from calcbook import MAX_N, _esc, _letters
 
 SHEETS = ("결과값", "YTM", "S_vol", "Bootstrap", "BackData", "CB", "S", "X", "HV", "VB", "VE")
 GRIDS = (("CB", "▣전환상품"), ("S", "▣주가"), ("X", "▣전환가"), ("HV", "▣보유가치"), ("VB", "▣부채가치"), ("VE", "▣지분가치"))
+GRIDS_SO = (("SO", "▣SO"), ("S", "▣주가"))
+SHEETS_SO = SHEETS[:5] + tuple(nm for nm, _ in GRIDS_SO)
 WINDOW = 180
 PRICE_MONTHS = 13
 _EPOCH = dt.date(1899, 12, 30)
@@ -370,13 +375,14 @@ def _result(d, p, R, x, tr, rates, name, say, names):
     ws.heights = {2: 19.2, 18: 18}
     vol_text = VOL_TEXT + ",".join(names) if any(names) else ""
     ws.widths = {13: _wide(22.9, name), 14: _wide(119.1, say["price"], vol_text, say["grade"], say["rate"])}
-    c, L, N = d["cond"], d["lines"], tr["N"]
+    c, L, N, so = d["cond"], d["lines"], tr["N"], x["so"]
+    grade = c["grade"] or (0 if so else "")
     val = p["val_date"]
     ws.at("B2", f"[{d['company']}]", X_CO)
     ws.at("B3", name, X_NAME)
     ws.at("B6", "가정사항", X_SEC)
     ws.at("K6", "계약조건", X_SEC)
-    for k, (lab, v, s) in enumerate((("평가일", val, X_C_DATE), ("잔여발행총액", c["total"], X_C_MILW), ("신용등급", c["grade"], X_C_TEXT),
+    for k, (lab, v, s) in enumerate((("평가일", val, X_C_DATE), ("잔여발행총액", c["total"], X_C_MILW), ("신용등급", grade, X_C_TEXT),
                                      ("연Step", c["steps"], X_C_INT), ("Refix효과", c["refix"], X_C_TEXT), ("주가", c["S"], X_C_NUM),
                                      ("변동성(연)", c["sigma"], X_C_PCT), ("현조정행사가격", c["conv_price"], X_C_NUM))):
         ws.set(8, 2 + k, lab, X_HEAD)
@@ -402,6 +408,8 @@ def _result(d, p, R, x, tr, rates, name, say, names):
         ws.set(r, 14, note, X_K_HEAD if head else X_N)
 
     at, au, ao = R.text("AT"), R.text("AU"), R.num("AO")
+    if so and (not au or au in pasterow._DASH):
+        au = "0"
     bits = ([f"{at}향조건"] if at else []) + ([f"최저가:{au.replace(',', '')}원"] if au else []) + ([f"최초전환가: {_num_text(ao)}원"] if ao else [])
     put_on = bool(p.get("put_start"))
     line(8, "구분", "", name, X_K_HEAD, "비고", head=True)
@@ -414,16 +422,17 @@ def _result(d, p, R, x, tr, rates, name, say, names):
     line(15, "", "행사시작일", p["conv_start"], X_M_DATE)
     line(16, "", "행사종료일", p["conv_end"] or p["maturity"], X_M_DATE)
     line(17, "", "행사가격(원)", c["conv_price"], X_M_ACC, ", ".join(bits))
-    line(18, "Put", "행사시작일", p["put_start"] if put_on else "N/A", X_M_DATE, PUT_TEXT if put_blocked(p, R) else "")
-    line(19, "", "행사종료일", (p["put_end"] or p["maturity"]) if put_on else "N/A", X_M_DATE)
-    line(20, "", "YTP", p["ytp"] if put_on else "N/A", X_M_PCT)
+    none = 0 if so else "N/A"
+    line(18, "Put", "행사시작일", p["put_start"] if put_on else none, X_M_DATE, PUT_TEXT if so or put_blocked(p, R) else "")
+    line(19, "", "행사종료일", (p["put_end"] or p["maturity"]) if put_on else none, X_M_DATE)
+    line(20, "", "YTP", p["ytp"] if put_on else none, X_M_PCT)
     line(21, "Call", "행사시작일", "N/A", X_M_DATE)
     line(22, "", "행사종료일", "N/A", X_M_DATE)
     line(23, "", "YTC", p["ytc"], X_M_PCT, f"Call한도: {p['call_ratio'] * 100:g}%")
     line(24, "평가기준일", "", val, X_M_HDATE, "변수 산출 방법", head=True)
     line(25, "주가(원)", "", c["S"], X_M_ACC, say["price"])
     line(26, "연간 주가변동성", "", c["sigma"], X_M_PCT, vol_text)
-    line(27, "신용등급", "", c["grade"], X_K2, say["grade"])
+    line(27, "신용등급", "", grade, X_K2, say["grade"])
     line(28, "위험이자율", "", rates["rd_y"][N], X_M_P3, say["rate"])
     line(29, "무위험이자율", "", rates["rf_y"][N], X_M_P3)
     line(30, "잔여Time Step(n)", "", N, X_M_ACC, f"연간Step: {c['steps']}")
@@ -535,8 +544,9 @@ def _bootstrap(p, tr, rf, rd):
     return ws
 
 
-def _grid(name, title, N, val, spy, node, col0_blank):
-    """격자 시트 한 장. node(i, k) = step i, 하락 k번 노드 값. 대각선 아래는 0 (col0_blank면 C열 아래는 비운다)."""
+def _grid(name, title, N, val, spy, node, col0_blank, last=None):
+    """격자 시트 한 장. node(i, k) = step i, 하락 k번 노드 값. 대각선 아래는 0 (col0_blank면 C열 아래는 비운다).
+    last = 값이 적히는 마지막 step (주식선택권의 행사 종료 step). 만기보다 앞이면 그 뒤 열과 그 아래 줄은 Temp처럼 비우고 만기 열만 끝까지 적는다."""
     ws = _Sheet(name)
     ws.at("A1", title, X_TITLE)
     ws.set(2, 2, "Date", X_G_LAB)
@@ -553,8 +563,12 @@ def _grid(name, title, N, val, spy, node, col0_blank):
             r = 4 + k
             out = [f'<row r="{r}"><c r="B{r}" s="{X_G_NODE}"><v>{k}</v></c>']
             first = 1 if (k and col0_blank) else 0
-            out.extend(f"{pre[i]}{r}{mid}0</v></c>" for i in range(first, k))
-            out.extend(f"{pre[i]}{r}{mid}{node(i, k)!r}</v></c>" for i in range(k, N + 1))
+            if last is None or last >= N:
+                out.extend(f"{pre[i]}{r}{mid}0</v></c>" for i in range(first, k))
+                out.extend(f"{pre[i]}{r}{mid}{node(i, k)!r}</v></c>" for i in range(k, N + 1))
+            else:
+                cols = [*(range(first, last + 1) if k <= last else ()), N]
+                out.extend(f"{pre[i]}{r}{mid}{node(i, k) if i >= k else 0!r}</v></c>" for i in cols)
             out.append("</row>")
             yield "".join(out)
 
@@ -581,18 +595,22 @@ def make(body, fetch=None):
         raise ValueError(f"Backdata 엑셀을 만들지 못했습니다 ({type(ex).__name__}).") from None
     if R.errors:
         raise ValueError("이 줄에는 읽지 못한 칸이 있어 Backdata 엑셀을 만들 수 없습니다. 화면의 알림을 먼저 확인해 주세요.")
-    if x["per_share"] != ("CPS" in x["kind"].upper()):
-        raise ValueError("명칭에 SO·Call·Put 글자가 든 건은 Backdata 엑셀을 만들지 않습니다 (주당 기준은 RCPS·CPS만).")
+    so = x["so"]
+    if not so and x["per_share"] != ("CPS" in x["kind"].upper()):
+        raise ValueError("명칭에 SO·Call·Put 글자가 든 건은 Backdata 엑셀을 만들지 않습니다 (주당 기준은 RCPS·CPS와 상품이 SO인 주식선택권만).")
     d = pasterow.deal(rows[i])
     if not d.get("ok"):
         raise ValueError("이 줄은 계산되지 않아 Backdata 엑셀을 만들 수 없습니다. 화면의 알림을 먼저 확인해 주세요.")
     try:
-        pp, has_put, has_call, _, _ = engine.prepare(p)
-        if has_call:
-            raise ValueError("Call이 있는 건은 아직 Backdata 엑셀을 만들지 않습니다 (Temp가 어느 격자를 내려 주는지 확인하지 못했습니다). "
-                             "계산 과정 엑셀을 받아 주세요.")
         tr, nd = {}, {}
-        top = engine.lattice(pp, has_put, True, False, trace=tr, nodes=nd)[0]
+        if so:
+            pp, top = p, engine.so_lattice(p, trace=tr, nodes=nd)[0]
+        else:
+            pp, has_put, has_call, _, _ = engine.prepare(p)
+            if has_call:
+                raise ValueError("Call이 있는 건은 아직 Backdata 엑셀을 만들지 않습니다 (Temp가 어느 격자를 내려 주는지 확인하지 못했습니다). "
+                                 "계산 과정 엑셀을 받아 주세요.")
+            top = engine.lattice(pp, has_put, True, False, trace=tr, nodes=nd)[0]
         N, spy = tr["N"], tr["spy"]
         if not tr["temp_rate"]:
             raise ValueError("이 줄은 Temp 방식 금리로 계산되지 않아 Backdata 엑셀을 만들 수 없습니다.")
@@ -639,18 +657,23 @@ def make(body, fetch=None):
         notes.append(f"S_vol: 야후 수정종가로 다시 계산한 변동성 — 평균연 vol {sv['avg_year'] * 100:.2f}% · 연변환vol {sv['conv'] * 100:.2f}% / "
                      f"행의 변동성(DT열) {sig * 100:.2f}% (차이 {(sv['avg_year'] - sig) * 100:+.2f}%p). 격자는 행의 변동성으로 계산했습니다.")
 
-    S0, u, x0, Xl = tr["S0"], tr["u"], tr["x0"], nd["X"]
-    E, D, H = nd["E"], nd["D"], nd["H"]
-    nodes = {"CB": lambda i, k: E[i][i - k] + D[i][i - k], "S": lambda i, k: S0 * u ** (i - 2 * k),
-             "X": (lambda i, k: Xl[i][i - k]) if Xl is not None else (lambda i, k: x0),
-             "HV": lambda i, k: H[i][i - k], "VB": lambda i, k: D[i][i - k], "VE": lambda i, k: E[i][i - k]}
-    if abs(top - (E[0][0] + D[0][0])) > 1e-9 * max(1.0, abs(top)):
+    S0, u = tr["S0"], tr["u"]
+    nodes = {"S": lambda i, k: S0 * u ** (i - 2 * k)}
+    if so:
+        V = nd["V"]
+        nodes["SO"], first = lambda i, k: V[i][i - k], V[0][0]
+    else:
+        x0, Xl, E, D, H = tr["x0"], nd["X"], nd["E"], nd["D"], nd["H"]
+        first = E[0][0] + D[0][0]
+        nodes.update({"CB": lambda i, k: E[i][i - k] + D[i][i - k], "X": (lambda i, k: Xl[i][i - k]) if Xl is not None else (lambda i, k: x0),
+                      "HV": lambda i, k: H[i][i - k], "VB": lambda i, k: D[i][i - k], "VE": lambda i, k: E[i][i - k]})
+    if abs(top - first) > 1e-9 * max(1.0, abs(top)):
         raise ValueError("Backdata 엑셀을 만들지 못했습니다 (격자 값이 맞지 않습니다).")
     back = _Sheet("BackData")
     back.heights = {}
     sheets = [_result(d, p, R, x, tr, {"rf_y": rf["y"], "rd_y": rd["y"]}, name, say, names), _ytm(), _svol_sheet(sv, val, d, R.text("D"), name),
               _bootstrap(p, tr, rf, rd), back]
-    sheets += [_grid(nm, title, N, val, spy, nodes[nm], nm not in ("CB", "HV")) for nm, title in GRIDS]
+    sheets += [_grid(nm, title, N, val, spy, nodes[nm], nm not in ("CB", "HV"), tr["ex_to"] if nm == "SO" else None) for nm, title in (GRIDS_SO if so else GRIDS)]
     try:
         data = _save(sheets)
     except Exception as ex:

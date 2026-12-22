@@ -2587,9 +2587,10 @@ function ptDealHtml(d, i) {
   return `<div class="card ptdeal"><div class="cardhead">${title}<span class="muted">계산 ${(d.ms / 1000).toFixed(2)}초 · 격자 ${d.steps}단계</span></div>
     ${notes.length ? `<ul class="ptnotes">${notes.join('')}</ul>` : ''}
     <div class="scroll">${ptTable(d.tables[pt.fmt])}</div>
-    <div class="scbar"><button data-copy="${i}">표 복사</button><button data-calc="${i}">계산 과정 엑셀 받기</button><button data-bd="${i}">Backdata 엑셀 받기</button>
-      <span class="muted">계산 과정 엑셀 = 이항격자를 엑셀 수식으로 다시 푼 파일(탭 ①과 같은 것) · 격자 ${d.steps}단계${d.steps > 300 ? ' — 만드는 데 수십 초, 파일이 큽니다' : ''}
-        · Backdata 엑셀 = Temp가 내려 주는 Backdata 양식(결과값·S_vol·Bootstrap·격자 6장, 값만) — Call이 없는 건만</span></div>
+    <div class="scbar"><button data-copy="${i}">표 복사</button>${d.so ? '' : `<button data-calc="${i}">계산 과정 엑셀 받기</button>`}<button data-bd="${i}">Backdata 엑셀 받기</button>
+      <span class="muted">${d.so ? 'Backdata 엑셀 = Temp가 주식선택권에 내려 주는 Backdata 양식(결과값·S_vol·Bootstrap·SO 격자·주가 격자, 값만)'
+    : `계산 과정 엑셀 = 이항격자를 엑셀 수식으로 다시 푼 파일(탭 ①과 같은 것) · 격자 ${d.steps}단계${d.steps > 300 ? ' — 만드는 데 수십 초, 파일이 큽니다' : ''}
+        · Backdata 엑셀 = Temp가 내려 주는 Backdata 양식(결과값·S_vol·Bootstrap·격자 6장, 값만) — Call이 없는 건만`}</span></div>
     <ul class="ptnotes hidden" data-bdnotes="${i}"></ul>
     ${cmp}
     <details><summary>이 행에서 읽은 값 ${d.inputs.length}칸 (DW 열 글자 · 머리글 · 값)</summary>

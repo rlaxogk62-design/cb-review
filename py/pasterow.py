@@ -6,6 +6,9 @@ Temp_v530 DW 시트의 한 행(A~FZ)을 붙여 넣으면 그 값만으로 평가
   ①에서 리뷰 보고서에 쓰지 않는 칸(전환onCall·Put간1·회제이적용)과 줄(할인코드·기타코드·전체-주부채)은 넣지 않는다.
 엑셀로 받으면 리뷰 보고서 양식(제목 띠 → 회차 묶음 → 평가기준일별 표를 나란히)으로 나오고, 건마다 이항격자 계산 과정 엑셀도 받을 수 있다.
 
+- 상품(E열)이 SO인 행은 주식선택권으로 계산한다(engine.so_lattice) — Temp에서 X유형을 '주식'으로 두고 CALL_PUT_SO 단추로 얻는 값과 같은 방식:
+  행사가(AN) 고정, 행사기간(AQ~AR) 안에서만 조기행사, Rf 할인. 전체가치에만 값이 있고 일반사채·Put·전환권·Call은 0이다.
+  풋·콜옵션과 행사가가 이율로 커지는 옵션(X유형 'CB')은 계산하지 않는다.
 - DART·사내 서버·시세를 부르지 않는다. 주가·변동성·신용등급·Rf·Rd는 모두 붙여 넣은 행에 들어 있다. (Backdata 엑셀의 S_vol 주가표만 backdata.py가 야후에서 받는다.)
 - 붙여 넣은 값과 결과를 어디에도 저장하지 않는다.
 - 칸을 읽지 못하면 어느 칸(열 글자·머리글)이 왜 안 읽혔는지 돌려준다. 행 내용이 서버 기록에 남지 않도록
@@ -335,6 +338,7 @@ LOOK = {
     "Call": "Call초일·말일(BC·BD) · YTC(BE) · Call연회수(BG) · Call한도(BH) · Call순위(BI)",
     "전체가치": "위 네 항목 가운데 차이가 난 칸",
 }
+LOOK_SO = "주가(DS) · 변동성(DT) · 현조정행사가격(AN) · 행사기간(AQ·AR) · 만기일(AG) · Rf 곡선(DV~EK) · 발행총액(AE)"
 
 
 def _mround(x):
@@ -358,8 +362,15 @@ def build(R):
     name = R.text("A")
     if not name:
         name = f"{R.text('C')}{kind}{R.text('F')}" + (f"_{val:%y%m%d}" if val else "") + R.text("H")
-    if re.search(r"SO|CALL|PUT|주식선택권|옵션", kind, re.I):
-        R.err("E", "주식선택권·옵션 행은 이 화면에서 계산하지 않습니다. 탭 ① 회차 리뷰에서 계산해 주세요")
+    so = bool(re.match(r"SO(?![A-Z])", re.sub(r"\s+", "", kind), re.I))
+    if so:
+        if re.search(r"PUT|CALL", name, re.I):
+            R.err("A", "명칭에 Put·Call 글자가 든 옵션은 이 화면에서 계산하지 않습니다. 탭 ① 회차 리뷰에서 계산해 주세요")
+        for c in ("AZ", "BE"):
+            if (R.rate(c, 1.0) or 0) > 0:
+                R.err(c, "이율이 적혀 있어 행사가가 시간에 따라 커지는 옵션(Temp X유형 'CB')으로 보입니다. 이 화면은 행사가가 고정된 주식선택권(X유형 '주식')만 계산합니다")
+    elif re.search(r"SO|CALL|PUT|주식선택권|옵션", kind, re.I):
+        R.err("E", "풋·콜옵션 행은 이 화면에서 계산하지 않습니다. 탭 ① 회차 리뷰에서 계산해 주세요 (주식선택권은 Temp처럼 상품을 'SO'로 적은 행만 계산합니다)")
     for col, v in (("G", val), ("AF", issue), ("AG", mat)):
         if v is None and not any(e["cell"] == col for e in R.errors):
             R.err(col, "비어 있습니다")
@@ -403,8 +414,11 @@ def build(R):
         return v
 
     up = name.upper()
-    per_share = any(k in up for k in ("SO", "CALL", "PUT", "CPS"))
-    if per_share and "CPS" not in up and "CPS" not in kind.upper():
+    per_share = so or any(k in up for k in ("SO", "CALL", "PUT", "CPS"))
+    if so:
+        if "SO" not in up:
+            R.note("warn", "A", "명칭에 SO 글자가 없습니다. Temp는 명칭을 보고 기준을 정하므로 이 건을 권당(10,000원) 기준으로 다룹니다. 이 화면은 주당 기준으로 계산했습니다.")
+    elif per_share and "CPS" not in up and "CPS" not in kind.upper():
         R.note("warn", "A", "명칭에 SO·Call·Put 글자가 들어 있어 Temp는 이 건을 옵션처럼 다룹니다(주당 기준, 일반사채 0 — Input!T17·R22). "
                             "이 화면은 일반사채를 계산하므로 Temp와 다릅니다.")
     unit = conv_price if per_share else 10000.0
@@ -415,7 +429,7 @@ def build(R):
         code = {"steps": 52.0, "refix": None, "cv": None, "put1": "N", "hoeje": "N", "call_net": "Y"}
         R.note("warn" if code_text else "info", "AA",
                ("기타코드(AA열)를 읽지 못해 " if code_text else "기타코드(AA열)가 비어 있어 ")
-               + "연Step 52 · Put간1 N · 회제이적용 N · Call 미차감 Y로 계산했습니다.")
+               + ("연Step 52로 계산했습니다." if so else "연Step 52 · Put간1 N · 회제이적용 N · Call 미차감 Y로 계산했습니다."))
     ver = R.num("Z")
     if ver is not None and ver != 3:
         R.note("warn", "Z", f"할인코드(Z열)가 {ver:g}입니다. 이 화면은 할인코드 3 방식만 계산하므로 Temp 저장값과 다를 수 있습니다.")
@@ -427,7 +441,11 @@ def build(R):
         floor = None
     au_text = R.text("AU")
     refix = "Y"
-    if at == "일반" or "공모" in at or (R.has("AU") and floor is None):
+    if so:
+        refix = "N"
+        if at and at != "일반":
+            R.note("warn", "AT", f"상하향 조정(AT열)이 '{at}'이지만 Temp의 SO 계산처럼 행사가 조정을 반영하지 않았습니다.")
+    elif at == "일반" or "공모" in at or (R.has("AU") and floor is None):
         refix = "N"
     elif not floor or floor <= 0:
         refix = "N"
@@ -435,11 +453,11 @@ def build(R):
             R.note("warn", "AU", f"상하향 조정(AT열)은 '{at}'인데 Refix최소(AU열)가 비어 있어 리픽싱 없이 계산했습니다. Temp 결과와 다를 수 있습니다.")
     elif not at:
         R.note("warn", "AT", "상하향 조정(AT열)이 비어 있고 Refix최소(AU열)는 숫자입니다. '하'(하향만)로 보고 리픽싱을 반영했습니다.")
-    if "공모" in at:
+    if "공모" in at and not so:
         R.note("warn", "AT", f"상하향 조정(AT열)이 '{at}'입니다. Temp와 같이 리픽싱(Refix효과)을 반영하지 않았습니다(Input!Q18). "
                              "공모가에 따라 전환가가 바뀌는 조건(AU열)은 이 계산에 들어 있지 않으니 따로 확인하세요.")
 
-    av, aw, ax = R.date("AV"), R.date("AW"), R.date("AX")
+    av, aw, ax = (None, None, None) if so else (R.date("AV"), R.date("AW"), R.date("AX"))
     if av is None:
         av = max([x for x in (ax, aw) if x], default=None) if "RCPS" in kind.upper() else ax
     put_end = R.date("AY")
@@ -451,22 +469,35 @@ def build(R):
     for c, v in zip(PT_COLS, tbl):
         if v is not None and v > 5:
             R.err(c, "Put_Table 값이 5를 넘습니다. 원금 대비 비율(예: 1.0824)이어야 합니다")
-    if any(R.has(c) for c in CT_COLS):
+    if any(R.has(c) for c in CT_COLS) and not so:
         R.note("info", "CO", "Call_Table(CO~DR열)은 Temp와 같이 쓰지 않았습니다. Call 금액은 YTC로 계산합니다.")
 
-    cst, cend = R.date("BC"), R.date("BD")
+    cst, cend = (None, None) if so else (R.date("BC"), R.date("BD"))
     h = R.rate("BH", 1.0)
     if cst and h is None:
         R.note("warn", "BH", "Call한도(BH열)가 비어 있어 100%로 계산했습니다 (Temp 입력 안내: 한도 비율이 없으면 100%).")
     cv_on_call = "N" if R.text("BI") == "선순위" else "Y"
-    conv_end = R.date("AR")
-    if not conv_end:
+    conv_start, conv_end = R.date("AQ"), R.date("AR")
+    if so:
+        for c, v in (("AQ", conv_start), ("AR", conv_end)):
+            if v is None and not any(e["cell"] == c for e in R.errors):
+                R.err(c, "비어 있습니다 (주식선택권의 행사기간)")
+        if conv_end and val and conv_end <= val:
+            R.err("AR", "행사 종료일이 평가기준일(G열)과 같거나 그보다 이릅니다")
+        elif conv_end and mat and conv_end > mat:
+            R.err("AR", "행사 종료일이 만기일(AG열)보다 늦습니다")
+        elif conv_start and conv_end and conv_start > conv_end:
+            R.err("AQ", "행사 시작일이 행사 종료일(AR열)보다 늦습니다")
+        R.note("info", "AN", "주식선택권(SO)은 행사가 고정(Temp X유형 '주식'), 행사기간 안에서만 조기행사, Rf 할인, 배당수익률 0%(Temp Input!K21 기본값)로 계산했습니다.")
+    elif not conv_end:
         R.note("warn", "AR", "전환말일(AR열)이 비어 있어 만기일까지 전환할 수 있다고 보고 계산했습니다. Temp 결과와 다를 수 있습니다.")
 
     rf, rd = [R.curve(c) for c in RF_COLS], [R.curve(c) for c in RD_COLS]
     for label, first, xs in (("Rf 곡선(DV~EK열)", "DV", rf), ("Rd 곡선(EM~EZ열)", "EM", rd)):
         got = [x for x in xs if x is not None]
-        if not got and not any(e["cell"] in (RF_COLS if first == "DV" else RD_COLS) for e in R.errors):
+        if so and first == "EM" and not got:
+            xs[:] = [0.0] * len(xs)
+        elif not got and not any(e["cell"] in (RF_COLS if first == "DV" else RD_COLS) for e in R.errors):
             R.err(first, f"{label}이 비어 있습니다")
         elif len(got) == 1:
             xs[:] = [got[0]] * len(xs)
@@ -485,7 +516,7 @@ def build(R):
         val_date=val, issue_date=issue, maturity=mat, face=unit,
         coupon=R.rate("AH", 1.0) or 0, coupon_freq=R.freq("AK") or 1,
         ytm=R.rate("AJ", 1.0) or 0, ytm_comp=R.text("AL") or "연복리", redem_ratio=R.num("AM", "r"),
-        conv_price=conv_price, conv_start=R.date("AQ") or issue, conv_end=conv_end,
+        conv_price=conv_price, conv_start=conv_start or issue, conv_end=conv_end,
         put_start=av, put_end=put_end, put_freq=R.freq("BB") or 12, put_table=tbl if any(tbl) else None,
         ytp=R.rate("AZ", 1.0) or 0, ytp_comp=R.text("BA") or "연복리",
         call_start=cst, call_end=cend, call_freq=R.freq("BG") or 12,
@@ -500,7 +531,7 @@ def build(R):
     steps = code["steps"]
     refix_show = f"Y,{at}" if refix == "Y" else "N"
     x = {
-        "name": name, "company": company, "kind": kind, "round": R.text("F"), "appraiser": R.text("I"),
+        "name": name, "company": company, "kind": kind, "round": R.text("F"), "appraiser": R.text("I"), "so": so,
         "total": tot, "unit": unit, "per_share": per_share, "scale": scale,
         "call_net": code["call_net"], "hoeje": code["hoeje"], "put1": code["put1"], "refix": refix,
         "cond": {
@@ -594,6 +625,15 @@ def _show(kind, v):
     return str(v)
 
 
+def _price(p, x):
+    """행 한 건의 권당·주당 값 → (전체가치·일반사채·Put·전환권·Call, 안내 정보). 주식선택권은 전체가치 하나만 있다."""
+    if not x["so"]:
+        res = engine.value(p)
+        return res["result"], res["info"]
+    v, info = engine.so_lattice(p)
+    return {"전체가치": v, "일반사채": 0.0, "Put": 0.0, "전환권": 0.0, "Call": 0.0}, info
+
+
 def deal(cells, paste_notes=()):
     """한 줄을 평가해 화면에 줄 결과로. 실패해도 예외를 던지지 않는다."""
     R = Row(cells)
@@ -607,19 +647,17 @@ def deal(cells, paste_notes=()):
             return out
         t0 = time.perf_counter()
         try:
-            res = engine.value(p)
+            r, info = _price(p, x)
         except ValueError as ex:
             R.errors.append({"cell": None, "head": None, "text": str(ex)})
             return out
         ms = (time.perf_counter() - t0) * 1000
-        r = res["result"]
         per = {"전체가치": r["전체가치"] - r["Call"] if x["call_net"] == "Y" else r["전체가치"],
                "일반사채": r["일반사채"], "Put": r["Put"], "전환권": r["전환권"], "Call": r["Call"]}
         lines, has_co = _lines(per, x)
         if not has_co:
             R.note("info", "N", "회사(평가사) 값(N~R열)이 비어 있어 회사·차이·발행가대비 칸은 비워 두었습니다.")
-        info = res["info"]
-        out.update(ok=True, company=x["company"], kind=x["kind"], round=x["round"], appraiser=x["appraiser"], cond=x["cond"],
+        out.update(ok=True, so=x["so"], company=x["company"], kind=x["kind"], round=x["round"], appraiser=x["appraiser"], cond=x["cond"],
                    unit_label="FV(주당)" if x["per_share"] else "FV(권당)", unit=x["unit"], count=x["total"] / x["unit"],
                    lines=lines, ms=round(ms), steps=info.get("N"), refix_on=bool(info.get("refix")),
                    put_dates=info.get("put_dates"), call_dates=info.get("call_dates"), redem_ratio=info.get("redem_ratio"))
@@ -633,7 +671,7 @@ def deal(cells, paste_notes=()):
                 continue
             ours = lines[k]["fv"]
             cmp_rows.append({"name": k, "ours": ours, "temp": s, "diff": ours - s, "pct": (ours - s) / s if s else None,
-                             "same": _mround(ours) == _mround(s), "look": LOOK[k]})
+                             "same": _mround(ours) == _mround(s), "look": LOOK_SO if x["so"] else LOOK[k]})
         out["temp"] = {"has": bool(cmp_rows), "rows": cmp_rows, "exact": x["saved_exact"],
                        "same": bool(cmp_rows) and all(c["same"] for c in cmp_rows)}
         out["tables"] = tables(out)
@@ -741,6 +779,9 @@ def solve_deal(cells, paste_notes=()):
     try:
         p, x = build(R)
         out["name"] = x["name"]
+        if x["so"]:
+            R.errors[:] = [{"cell": "E", "head": HEAD_OF["E"], "text": "주식선택권(SO) 행은 역산하지 않습니다. 발행 때 주고받은 가격이 없어 전체가치를 발행총액에 맞출 수 없습니다"}]
+            return out
         had_s = bool(p.get("S") and p["S"] > 0)
         if not had_s:
             R.errors[:] = [e for e in R.errors if not (e["cell"] == "DS" and e["text"].endswith(_NO_DS))]
@@ -1059,6 +1100,8 @@ def calc(body):
         raise ValueError(f"계산 과정 엑셀을 만들지 못했습니다 ({type(ex).__name__}).") from None
     if R.errors:
         raise ValueError("이 줄에는 읽지 못한 칸이 있어 계산 과정 엑셀을 만들 수 없습니다. 화면의 알림을 먼저 확인해 주세요.")
+    if x["so"]:
+        raise ValueError("주식선택권(SO) 건은 계산 과정 엑셀을 만들지 않습니다. Backdata 엑셀(SO·S 격자)을 받아 주세요.")
     if x["per_share"] != ("CPS" in x["kind"].upper()):
         raise ValueError("명칭에 SO·Call·Put 글자가 든 건은 계산 과정 엑셀을 만들지 않습니다 (주당 기준은 RCPS·CPS만).")
     p = dict(p, face=x["total"])
