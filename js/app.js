@@ -2289,16 +2289,17 @@ async function doExport(kind) {
 }
 
 /** 서버가 만든 파일(엑셀)을 내려받는다 */
-async function saveFile(r, fallback) {
-  const blob = await r.blob();
-  const cd = r.headers.get('content-disposition') || '';
-  const m = cd.match(/filename\*=UTF-8''([^;]+)/);
-  const name = m ? decodeURIComponent(m[1]) : fallback;
+function fileNameOf(r, fallback) {
+  const m = (r.headers.get('content-disposition') || '').match(/filename\*=UTF-8''([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : fallback;
+}
+function saveBlob(blob, name, keep = 1000) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
-  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, keep);
   toast(`${name} 저장`);
 }
+async function saveFile(r, fallback) { saveBlob(await r.blob(), fileNameOf(r, fallback)); }
 
 /** 변동성 계산 과정 엑셀 — 상장사는 자기 종목, 비상장은 유사기업 코드로 (화면과 같은 측정기간·측정일수) */
 async function exportVol() {
@@ -2347,7 +2348,9 @@ function ptHtmlGrid(html) {
   return grid.length ? grid : null;
 }
 function ptTextGrid(text) {
-  return (text || '').replace(/\r/g, '').split('\n').filter((l) => l.trim() !== '').map((l) => l.split('\t').slice(0, 400));
+  const lines = (text || '').replace(/\r/g, '').split('\n');
+  while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();     // 사이의 빈 줄은 남긴다 — RAS 추정치 엑셀이 붙여 넣은 자리를 지키게
+  return lines.map((l) => l.split('\t').slice(0, 400));
 }
 
 function ptInit() {
@@ -2370,6 +2373,12 @@ function ptInit() {
   document.querySelectorAll('#ptFmt button').forEach((b) => { b.onclick = () => { pt.fmt = b.dataset.fmt; ptRender(); }; });
   $('#ptCopyAll').onclick = () => ptCopy(null);
   $('#ptXlsx').onclick = ptXlsx;
+  $('#ptBdAll').onclick = ptBdAll;
+  $('#ptRas').onclick = ptRas;
+  $('#ptSay').addEventListener('input', (e) => {
+    const k = e.target.dataset.say, g = e.target.dataset.group;
+    if (g) pt.say.price[g] = e.target.value; else if (k) pt.say.text[k] = e.target.value;
+  });
   $('#ptDeals').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-copy]'), c = e.target.closest('button[data-calc]'), k = e.target.closest('button[data-bd]');
     if (b) ptCopy(Number(b.dataset.copy));
@@ -2385,6 +2394,7 @@ function ptClear() {
   $('#ptResult').classList.add('hidden');
   $('#ptRun').disabled = false;
   pt.sseq++; pt.solved = null; $('#ptSolve').disabled = false;
+  pt.say = null; ptBulkStop(); ptGetNotes([]); $('#ptGetProg').textContent = '';
   ptSolveRender();
   $('#ptBox').focus();
 }
@@ -2395,6 +2405,7 @@ async function ptRun() {
   const my = ++pt.seq, t0 = performance.now(), exact = !!pt.grid;
   $('#ptProg').textContent = '계산 중…';
   $('#ptRun').disabled = true;
+  ptBulkStop(); ptGetNotes([]); $('#ptGetProg').textContent = '';
   try {
     const out = await api('/api/paste', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows }) });
     if (my !== pt.seq) return;
@@ -2482,7 +2493,7 @@ function ptSolveRender() {
   $('#ptSolveCopy').classList.toggle('hidden', !okN);
   $('#ptSolveProg').textContent = s.busy
     ? `${s.n ? s.n + '건 가운데 ' : ''}${s.deals.length + 1}번째 건 역산 중…`
-    : `${s.deals.length}건 가운데 ${okN}건 역산 · ${(s.took / 1000).toFixed(1)}초` + (s.skipped ? ` · ${s.skipped}줄은 넘겼습니다 (한 번에 20건)` : '');
+    : `${s.deals.length}건 가운데 ${okN}건 역산 · ${(s.took / 1000).toFixed(1)}초` + (s.skipped ? ` · ${s.skipped}줄은 넘겼습니다 (한 번에 60건)` : '');
 }
 
 /** 표 모양(text/html)과 탭으로 나눈 글자(text/plain)를 함께 클립보드에 담는다 → 담았는지 */
@@ -2595,16 +2606,152 @@ async function ptBackdata(i, btn) {
   btn.disabled = true; btn.textContent = '만드는 중…';
   if (d.steps > 300) toast(`격자가 ${d.steps}단계라 파일이 큽니다. 유사기업 주가를 받아 만드는 데 수십 초 걸릴 수 있습니다.`, false, 6000);
   try {
-    const r = await api('/api/paste/backdata', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: pt.rows, index: i }) });
-    let said = [];
-    try { said = JSON.parse(decodeURIComponent(r.headers.get('x-notes') || '[]')); } catch (e) { /* 알림 없이 파일만 받는다 */ }
+    const r = await ptBackdataOf(pt.rows, i, ptSayFor(d));
+    const said = ptSaid(r);
     await saveFile(r, 'backdata.xlsx');
     if (box) {
-      box.innerHTML = said.map((t) => `<li class="${/받지 못했|읽지 못해|뿐입니다|비워 두었/.test(t) ? 'warn' : ''}"><b>Backdata</b>${esc(t)}</li>`).join('');
+      box.innerHTML = said.map((t) => `<li class="${PT_WARN.test(t) ? 'warn' : ''}"><b>Backdata</b>${esc(t)}</li>`).join('');
       box.classList.toggle('hidden', !said.length);
     }
   } catch (e) { toast(e.message, true, 8000); }
   btn.disabled = false; btn.textContent = label;
+}
+
+/* ---- ⑧ 전 건 한 번에 받기: Backdata ZIP · RAS 추정치 엑셀 */
+const PT_WARN = /받지 못했|읽지 못해|뿐입니다|비워 두었/;
+const ptBackdataOf = (rows, index, texts) => api('/api/paste/backdata', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows, index, texts }) });
+function ptSaid(r) {
+  try { return JSON.parse(decodeURIComponent(r.headers.get('x-notes') || '[]')); } catch (e) { return []; }      // 알림 없이 파일만 받는다
+}
+const ptOkDeals = () => ((pt.out || {}).deals || []).map((d, i) => ({ d, i })).filter((x) => x.d.ok);
+/** 건 → 묶음 이름 (평가기준일이 발행일이면 발행일 측정, 아니면 그 날짜의 후속측정) */
+const ptGroupOf = (d) => (d.cond.val_date === d.cond.issue_date ? '발행일 측정' : `${d.cond.val_date} 후속측정`);
+const ptGroups = (list) => {
+  const m = new Map();
+  list.forEach(({ d }) => m.set(ptGroupOf(d), (m.get(ptGroupOf(d)) || 0) + 1));
+  return [...m].sort(([a], [b]) => (a === '발행일 측정' ? -1 : b === '발행일 측정' ? 1 : a < b ? -1 : 1));
+};
+
+/** Backdata 설명 글 칸. 적은 글은 pt.say에만 두고, 발행회사가 바뀌면 양식의 글로 되돌린다 — 앞 회사에 적은 글이 다음 회사 파일에 들어가지 않게 */
+function ptSayRender() {
+  const list = ptOkDeals(), base = (pt.out || {}).texts || {};
+  const who = [...new Set(list.map(({ d }) => d.company || d.name))].sort().join('|');
+  if (!pt.say || pt.say.who !== who) {
+    pt.say = { who, text: { asset: base.asset || '', grade: base.grade || '', rate: base.rate || '', drop: '' }, price: {} };
+    $('#ptSayBox').open = list.length > 1;             // 한 건이면 접어 두고, 여러 건이면 펴서 묶음마다 다른 글을 보게 한다
+  }
+  const line = (label, cell, attr, value, hint) => `<label><span>${esc(label)}<i>${cell}</i></span>
+    <input type="text" ${attr} value="${esc(value)}" maxlength="500" autocomplete="off" spellcheck="false" placeholder="${esc(hint || '비우면 빈칸으로 둡니다')}"></label>`;
+  const t = pt.say.text;
+  $('#ptSay').innerHTML = line('행사자산', 'M14', 'data-say="asset"', t.asset)
+    + ptGroups(list).map(([g, n]) => line(`주가 · ${g} ${n}건`, 'N25', `data-group="${esc(g)}"`, pt.say.price[g] ?? base.price ?? '')).join('')
+    + line('신용등급', 'N27', 'data-say="grade"', t.grade)
+    + line('이자율', 'N28', 'data-say="rate"', t.rate)
+    + line('명칭에서 뺄 글자', '파일 이름 · B3 · M8', 'data-say="drop"', t.drop, '예: _검토용 (명칭에 붙여 둔 메모를 빼고 싶을 때만)');
+}
+const ptSayFor = (d) => ({ ...pt.say.text, price: pt.say.price[ptGroupOf(d)] ?? ((pt.out || {}).texts || {}).price ?? '' });
+
+/** 알림 — [건 이름, 글, 종류] 목록. 같은 글은 한 줄로 묶고, 확인할 것이 아닌 안내는 접어 둔다 */
+function ptGetNotes(items, total) {
+  const seen = new Map();
+  items.forEach(([who, text, cls]) => {
+    const key = cls + '|' + text;
+    if (!seen.has(key)) seen.set(key, { cls, text, who: [] });
+    if (who) seen.get(key).who.push(who);
+  });
+  const li = (x) => `<li class="${x.cls}">${esc(x.text)} <span class="muted">${x.who.length > 1 && x.who.length === total ? '모든 건' : esc(x.who.join(', '))}</span></li>`;
+  const all = [...seen.values()], first = all.filter((x) => x.cls), rest = all.filter((x) => !x.cls);
+  const box = $('#ptGetNotes');
+  box.innerHTML = first.sort((a, b) => (a.cls < b.cls ? -1 : a.cls > b.cls ? 1 : 0)).map(li).join('')
+    + (rest.length ? `<li><details><summary>만든 파일의 안내 ${rest.length}가지</summary><ul class="ptnotes">${rest.map(li).join('')}</ul></details></li>` : '');
+  box.classList.toggle('hidden', !all.length);
+}
+
+const PT_CRC = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+/** 파일 여러 개 → ZIP 하나. 안에 든 엑셀은 이미 압축돼 있어 그대로 담는다 (이름은 UTF-8) */
+function ptZip() {
+  const enc = new TextEncoder(), parts = [], dir = [], names = new Set(), now = new Date();
+  const time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+  const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  const head = (sig, size, fill) => { const b = new DataView(new ArrayBuffer(size)); b.setUint32(0, sig, true); fill(b); return new Uint8Array(b.buffer); };
+  const z = {
+    count: 0, size: 0,
+    add(name, u8) {
+      const dot = name.lastIndexOf('.'), stem = name.slice(0, dot), ext = name.slice(dot);
+      for (let k = 2; names.has(name.toLowerCase()); k++) name = `${stem} (${k})${ext}`;                     // 명칭이 같은 건
+      names.add(name.toLowerCase());
+      let crc = 0xFFFFFFFF;
+      for (let i = 0; i < u8.length; i++) crc = PT_CRC[(crc ^ u8[i]) & 255] ^ (crc >>> 8);
+      crc = (crc ^ 0xFFFFFFFF) >>> 0;
+      const nm = enc.encode(name), at = z.size;
+      const body = (b, o) => {
+        [20, 0x0800, 0, time, date].forEach((v, k) => b.setUint16(o + 2 * k, v, true));
+        [crc, u8.length, u8.length].forEach((v, k) => b.setUint32(o + 10 + 4 * k, v, true));
+        b.setUint16(o + 22, nm.length, true);
+      };
+      parts.push(head(0x04034b50, 30, (b) => body(b, 4)), nm, new Blob([u8]));
+      dir.push(head(0x02014b50, 46, (b) => { b.setUint16(4, 20, true); body(b, 6); b.setUint32(42, at, true); }), nm);
+      z.size += 30 + nm.length + u8.length; z.count++;
+    },
+    blob() {
+      const len = dir.reduce((n, x) => n + x.length, 0);
+      const end = head(0x06054b50, 22, (b) => { b.setUint16(8, z.count, true); b.setUint16(10, z.count, true); b.setUint32(12, len, true); b.setUint32(16, z.size, true); });
+      return new Blob([...parts, ...dir, end], { type: 'application/zip' });
+    },
+  };
+  return z;
+}
+const ptStamp = () => {
+  const d = new Date(), p = (n) => String(n).padStart(2, '0');
+  return p(d.getFullYear() % 100) + p(d.getMonth() + 1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+};
+const ptTook = (ms) => (ms < 60000 ? `${Math.max(1, Math.round(ms / 1000))}초` : `${Math.floor(ms / 60000)}분 ${Math.round((ms % 60000) / 1000)}초`);
+function ptBulkStop() { if (pt.bulk) pt.bulk.stop = true; }
+
+/** 계산된 건 모두 → Backdata 엑셀 한 건씩 만들어 ZIP 하나로. 만드는 중에 다시 누르면 멈춘다 */
+async function ptBdAll() {
+  if (pt.bulk) return ptBulkStop();
+  const list = ptOkDeals(), rows = pt.rows, btn = $('#ptBdAll'), prog = $('#ptGetProg');
+  if (!rows || !list.length) return toast('Backdata 엑셀을 만들 건이 없습니다.', true);
+  const texts = list.map(({ d }) => ptSayFor(d)), drop = texts[0].drop;               // 누른 때의 글로 끝까지 만든다
+  if (drop && !list.some(({ d }) => d.name.includes(drop))) return toast(`'${drop}' 글자가 든 명칭이 없습니다. '명칭에서 뺄 글자' 칸을 확인해 주세요.`, true, 6000);
+  const job = pt.bulk = { stop: false }, label = btn.textContent, t0 = performance.now();
+  const zip = ptZip(), notes = [], folders = ptGroups(list).length > 1;
+  btn.textContent = '멈추기';
+  ptGetNotes([]);
+  for (let k = 0; k < list.length && !job.stop; k++) {
+    const { d, i } = list[k], left = k ? (performance.now() - t0) / k * (list.length - k) : 0;
+    prog.textContent = `${list.length}건 가운데 ${k + 1}번째 만드는 중…` + (k > 1 ? ` · 약 ${ptTook(left)} 남음` : '');
+    try {
+      const r = await ptBackdataOf(rows, i, texts[k]);
+      const u8 = new Uint8Array(await (await r.blob()).arrayBuffer());
+      zip.add((folders ? ptGroupOf(d) + '/' : '') + fileNameOf(r, 'backdata.xlsx'), u8);
+      ptSaid(r).filter((t) => !t.startsWith('결과값 시트의 설명 글')).forEach((t) => notes.push([d.name, t, PT_WARN.test(t) ? 'warn' : '']));
+    } catch (e) { notes.push([d.name, `만들지 못했습니다 — ${e.message}`, 'err']); }
+  }
+  btn.textContent = label;
+  pt.bulk = null;
+  if (job.stop) { if (pt.out && pt.rows === rows) prog.textContent = '멈췄습니다. 파일은 받지 않았습니다.'; return; }
+  ptGetNotes(notes, zip.count);
+  prog.textContent = `${list.length}건 가운데 ${zip.count}건 · ${(zip.size / 1e6).toFixed(0)}MB · ${ptTook(performance.now() - t0)}`;
+  if (!zip.count) return toast('만든 파일이 없습니다. 아래 알림을 확인해 주세요.', true, 6000);
+  saveBlob(zip.blob(), `Backdata_${zip.count}건_${ptStamp()}.zip`, 60000);
+}
+
+/** RAS 추정치 엑셀 — 화면이 계산한 값을 Temp DW U~AA열 차례로. 붙여 넣은 줄 순서·빈 줄 자리를 지킨다 */
+async function ptRas() {
+  const deals = (pt.out || {}).deals || [], btn = $('#ptRas');
+  if (!pt.rows || !deals.some((d) => d.ok)) return toast('RAS 추정치 엑셀로 받을 건이 없습니다.', true);
+  btn.disabled = true;
+  try {
+    const done = deals.map((d) => (d.ok ? { fv: ['전체가치', '일반사채', 'Put', '전환권', 'Call'].map((k) => d.lines[k].fv), code: d.cond.code } : null));
+    await saveFile(await api('/api/paste/ras', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: pt.rows, deals: done }) }), 'RAS추정치.xlsx');
+  } catch (e) { toast(e.message, true, 8000); }
+  btn.disabled = false;
 }
 
 function ptRender() {
@@ -2614,10 +2761,12 @@ function ptRender() {
   const deals = out.deals || [], okN = deals.filter((d) => d.ok).length;
   $('#ptProg').textContent = out.error ? '' : `${deals.length}건 가운데 ${okN}건 계산 · ${(pt.took / 1000).toFixed(1)}초`
     + (pt.exact ? ' · 엑셀 칸의 실제 값으로 계산' : ' · 상자에 보이는 글자로 계산') + (out.header ? ' · 머리글 이름으로 칸을 맞춤' : '')
-    + (out.skipped ? ` · ${out.skipped}줄은 넘겼습니다 (한 번에 20건)` : '');
+    + (out.skipped ? ` · ${out.skipped}줄은 넘겼습니다 (한 번에 60건)` : '');
   $('#ptResult').classList.remove('hidden');
   $('#ptBar').classList.toggle('hidden', !okN);
   $('#ptCopyAll').classList.toggle('hidden', okN < 2);
+  $('#ptGet').classList.toggle('hidden', !okN);
+  ptSayRender();
   $('#ptDeals').innerHTML = out.error
     ? `<div class="card ptdeal"><div class="cardhead">읽지 못했습니다 <span class="tag bad">계산하지 못함</span></div><ul class="ptnotes"><li class="err">${esc(out.error)}</li></ul></div>`
     : deals.map(ptDealHtml).join('');

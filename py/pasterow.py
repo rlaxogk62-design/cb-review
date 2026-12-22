@@ -21,7 +21,7 @@ import time
 import calcbook
 import engine
 
-MAX_DEALS = 20
+MAX_DEALS = 60
 
 
 def col_name(i):
@@ -271,8 +271,14 @@ def _fits(c, fn):
 
 def split_rows(grid):
     """격자 → ([{열 글자: 칸}, …], 머리글 줄이 있었는가, 안내 글). 머리글 줄이 있으면 이름으로, 없으면 자리로 맞춘다."""
+    return _split(grid)[:3]
+
+
+def _split(grid):
+    """split_rows + 줄마다 붙여 넣은 격자의 몇 번째 줄이었는가 (빈 줄을 빼기 전 자리)."""
     rows = [[cell(c) for c in (r or [])] for r in (grid or [])]
-    rows = [r for r in rows if any(t != "" or n is not None for t, n in r)]
+    where = [i for i, r in enumerate(rows) if any(t != "" or n is not None for t, n in r)]
+    rows = [rows[i] for i in where]
     if not rows:
         raise Bad("붙여 넣은 내용이 없습니다. Temp DW 시트에서 행을 복사해 붙여 넣어 주세요.")
     notes = []
@@ -290,7 +296,7 @@ def split_rows(grid):
         out = [{cmap[i]: c for i, c in enumerate(r) if i in cmap} for r in rows[hi + 1:]]
         if not out:
             raise Bad("머리글 줄만 있고 값이 있는 줄이 없습니다. 머리글 줄 아래의 행도 같이 복사해 주세요.")
-        return out, True, notes
+        return out, True, notes, [i - where[hi] - 1 for i in where[hi + 1:]]
     best, best_k = -1, 0
     for k in sorted(range(-3, 7), key=abs):
         sc = 0
@@ -316,7 +322,7 @@ def split_rows(grid):
             if 1 <= j <= len(COLS):
                 d[COLS[j - 1]] = c
         out.append(d)
-    return out, False, notes
+    return out, False, notes, [i - where[0] for i in where]
 
 
 _ITEMS = ("전체가치", "일반사채", "Put", "전환권", "Call")
@@ -939,6 +945,100 @@ def xlsx(body):
     bio = io.BytesIO()
     wb.save(bio)
     return bio.getvalue(), f"리뷰표_{len(done)}건_{dt.datetime.now():%y%m%d_%H%M%S}.xlsx"
+
+
+RAS_COLS = ("U", "V", "W", "X", "Y", "Z", "AA")
+_RAS_ITEMS = ("전체가치", "일반사채", "Put", "전환권", "Call")
+_KEEP = "원래 값 그대로 (이 화면에서 계산하지 못한 줄)"
+_LOST = "빈칸 — 원래 값을 읽지 못했으니 이 줄은 빼고 붙이세요"
+
+
+def _ras_line(cells, done):
+    """한 줄 → (U~AA 값 일곱, 비고). done = 화면이 계산한 줄이면 {"fv": [다섯 값], "code": 기타코드}, 아니면 None(행에 있던 값을 그대로 돌려준다)."""
+    if done:
+        return [*done["fv"], 3, done["code"]], ""
+    R, out, lost = Row(cells), [], False
+    for c in RAS_COLS:
+        t, n = cells.get(c, ("", None))
+        if c in ("Z", "AA"):
+            v = n if n is not None else (R.num(c) if c == "Z" and _NUM.match(t) else t or None)
+            out.append(int(v) if isinstance(v, float) and v.is_integer() else v)
+            continue
+        v = R.num(c) if t or n is not None else None
+        if v and not R.exact(c) and abs(v) < 1e6:
+            v, lost = None, True
+        out.append(v)
+    if lost or R.errors:
+        return [None] * len(RAS_COLS), _LOST
+    return out, _KEEP if any(v is not None for v in out) else ""
+
+
+def ras_xlsx(body):
+    """POST /api/paste/ras — {"rows": …, "deals": [화면이 이미 계산한 줄 결과 {"fv", "code"} 또는 null, …]} → Temp DW U~AA열에 되붙일 엑셀.
+    줄 순서·빈 줄 자리는 붙여 넣은 그대로다. deals를 주지 않으면 여기서 계산한다. 다른 칸(수식)을 덮지 않게 일곱 칸만 준다."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
+    none = "RAS 추정치 엑셀로 받을 건이 없습니다. 먼저 행을 붙여 넣어 계산해 주세요."
+    body = body or {}
+    try:
+        rows, _, _, where = _split(body.get("rows"))
+    except (Bad, TypeError):
+        raise ValueError(none) from None
+    got = body.get("deals")
+    if got is None:
+        got = [{"fv": [d["lines"][k]["fv"] for k in _RAS_ITEMS], "code": d["cond"]["code"]} if d.get("ok") else None for d in run(body)["deals"]]
+    try:
+        if len(got) != min(len(rows), MAX_DEALS):
+            raise ValueError
+        got = [d and {"fv": [float(v) for v in d["fv"]], "code": str(d["code"])[:20]} for d in got]
+        if any(d and len(d["fv"]) != len(_RAS_ITEMS) for d in got):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("화면의 계산 결과와 붙여 넣은 줄이 맞지 않습니다. [계산]을 다시 누른 뒤 받아 주세요.") from None
+    if not any(got):
+        raise ValueError(none)
+
+    face, thin = "맑은 고딕", Side(style="thin", color="7F7F7F")
+    line = Border(left=thin, right=thin, top=thin, bottom=thin)
+    head, soft = PatternFill("solid", fgColor="1F3864"), PatternFill("solid", fgColor="F2F2F2")
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "RAS추정치"
+    ws["A1"] = "RAS추정치 — Temp DW 시트 U~AA열에 붙일 값"
+    ws["A1"].font = Font(name=face, size=12, bold=True)
+    ws["A2"] = (f"C6부터 I{5 + where[len(got) - 1] + 1}까지 복사해, Temp DW 시트에서 웹에 붙였던 첫 건의 U열에 '값 붙여넣기'를 합니다. "
+                "줄 순서는 웹에 붙인 순서와 같습니다. 필터로 걸렀거나 떨어진 줄을 골라 복사했으면 명칭을 보고 줄마다 붙입니다.")
+    ws["A3"] = "웹 화면이 계산한 값입니다(원 단위, 백만 단위로 보임). Temp와 백만 원 단위까지 맞춘 계산이라 원 단위는 Temp와 다를 수 있습니다."
+    ws["A2"].font = Font(name=face, size=10)
+    ws["A3"].font = Font(name=face, size=9, color="737B8A")
+    labels = ["명칭", "평가기준일", *(HEAD_OF[c] for c in RAS_COLS), "비고"]
+    for c, (col, lab) in enumerate(zip(["A", "G", *RAS_COLS, ""], labels), 1):
+        a, b = ws.cell(4, c, f"{col}열" if col else None), ws.cell(5, c, lab)
+        a.font = Font(name=face, size=9, color="737B8A")
+        b.font, b.fill = Font(name=face, size=10, bold=True, color="FFFFFF"), head
+        a.alignment = b.alignment = Alignment(horizontal="center", vertical="center")
+        b.border = line
+    for cells, at, done in zip(rows, where, got):
+        R = Row(cells)
+        vals, memo = _ras_line(cells, done)
+        for c, v in enumerate([R.text("A") or None, R.date("G"), *vals, memo or None], 1):
+            k = ws.cell(6 + at, c, v)
+            k.font, k.border = Font(name=face, size=10), line
+            if c == 2:
+                k.number_format = "yyyy-mm-dd"
+            if 3 <= c <= 7:
+                k.number_format = _FMT["mil"]
+            k.alignment = Alignment(horizontal="left" if c in (1, 10) else "right" if 3 <= c <= 7 else "center", vertical="center")
+            if memo:
+                k.fill = soft
+    for c, w in zip("ABCDEFGHIJ", (46, 13, 13, 13, 13, 13, 13, 10, 13, 48)):
+        ws.column_dimensions[c].width = w
+    ws.freeze_panes = "C6"
+    ws.sheet_view.showGridLines = False
+    bio = io.BytesIO()
+    wb.save(bio)
+    return bio.getvalue(), f"RAS추정치_{sum(1 for d in got if d)}건_{dt.datetime.now():%y%m%d_%H%M%S}.xlsx"
 
 
 def calc(body):

@@ -9,13 +9,16 @@
   CB·S·X·HV·VB·VE  격자 노드 값 (2행 날짜, 3행 step, B열 하락 횟수)
 
 값은 대시보드 엔진(engine.lattice)이 낸 것이다. 이 화면(붙여넣기)에서 시세를 부르는 곳은 이 파일의 S_vol뿐이다.
-비워 두는 칸: 결과값 M14(행사자산) · N18(Put 비고) · N25~N28(변수 산출 방법 설명 글) — 행에 근거 값이 없다.
+설명 칸 (결과값 M14 · N18 · N25~N28): Temp 양식(Input 시트 GG3:GJ25)이 적는 글과 같다 — 어느 회사 행이든 같은 규칙이다.
+  M14 행사자산 · N25 주가 · N27 신용등급 · N28 이자율은 양식에 적혀 있는 글(TEXTS)이고, 화면에서 고쳐 적으면 그 글을 넣는다 (비우면 빈칸).
+  N18은 Put 시작일이 Put말일과 같거나 늦을 때만, N26은 행의 유사기업 이름(proxy1~12)으로 적는다.
 만들지 않는 건: Call이 있는 건(Temp가 어느 격자를 내려 주는지 확인하지 못했다) · 읽지 못한 칸이 있는 줄 · 주식선택권·옵션.
 """
 import datetime as dt
 import io
 import math
 import re
+import time
 import zipfile
 
 import engine
@@ -28,6 +31,14 @@ GRIDS = (("CB", "▣전환상품"), ("S", "▣주가"), ("X", "▣전환가"), (
 WINDOW = 180
 PRICE_MONTHS = 13
 _EPOCH = dt.date(1899, 12, 30)
+TEXTS = {"asset": "보통주",
+         "price": "시가 또는 DCF법 평가액을 기초로 산정된 주가(완전희석화)",
+         "grade": "Nice Bizline 신용평가 모형등급 (B-이하는 사모부B-로 보정)",
+         "rate": "잔여만기YTM 대표치 기재. Kisline YTM정보를 각 Time Step별 Bootsrapping 및 기대가설을 이용하여 Spot 및 Forward 금리를 추출하여 "
+                 "각 평가방법별로 할인 적용"}
+VOL_TEXT = f"대용기업의 과거 {WINDOW}일 역사적 변동성 평균값  *대용기업:"
+PUT_TEXT = "배당가능이익 고려"
+TEXT_MAX = 500
 
 _FONTS = ['<sz val="11"/>', '<b/><sz val="12"/>', '<b/><sz val="10"/>', '<b/><sz val="9"/><color rgb="FF203764"/>', '<b/><sz val="9"/>',
           '<sz val="9"/>', '<sz val="10"/>', '<sz val="10"/><color rgb="FFFF0000"/>', '<b/><sz val="10"/><color rgb="FFFFFFFF"/>',
@@ -220,12 +231,12 @@ def adj_rows(res, dday):
     return rows
 
 
-def fetch_adj(code, dday):
+def fetch_adj(code, dday, months=PRICE_MONTHS + 2):
     """종목코드 한 개 → ([(날짜, 수정종가)] 최신순, 야후가 알려 준 종목 이름). 거래소를 몰라 코스피(KS)·코스닥(KQ) 순으로 본다."""
     why = []
     for mk in ("Y", "K"):
         try:
-            res, _ = market.yahoo_chart(code, mk, dday, months=PRICE_MONTHS + 2)
+            res, _ = market.yahoo_chart(code, mk, dday, months=months)
             rows = adj_rows(res, dday)
             if rows:
                 meta = res.get("meta") or {}
@@ -287,19 +298,82 @@ def svol(peers, val, fetch):
     return out, notes
 
 
+_PX, _PX_MAX, _PX_SEC = {}, 60, 1800
+
+
+def _spans(rows):
+    """붙여 넣은 줄 전체 → {종목코드: (가장 이른 평가기준일, 가장 늦은 평가기준일)}. 같은 종목을 줄마다 다시 받지 않으려고 기간을 합친다."""
+    out = {}
+    for cells in rows:
+        try:
+            R = pasterow.Row(cells)
+            val = R.date("G")
+            codes = {peer_code(R.text(c)) for c in pasterow.COLS[pasterow.col_no("FM") - 1:pasterow.col_no("FX")]} - {None} if val else ()
+        except Exception:
+            continue
+        for c in codes:
+            a, b = out.get(c, (val, val))
+            out[c] = (min(a, val), max(b, val))
+    return out
+
+
+def shared_fetch(rows, fetch):
+    """fetch(종목코드, 평가기준일, 개월 수)를 종목마다 한 번만 부르는 받기 함수. 넓게 받은 뒤 그 줄의 평가기준일까지로 자른다."""
+    spans = _spans(rows)
+
+    def get(code, val):
+        now = time.monotonic()
+        lo, hi = spans.get(code, (val, val))
+        lo, hi = min(lo, val), max(hi, val)
+        need = market.edate(lo, -(PRICE_MONTHS + 2))
+        hit = _PX.get(code)
+        if not hit or hit[0] > need or hit[1] < hi or now - hit[4] > _PX_SEC:
+            got, name = fetch(code, hi, (hi.year - need.year) * 12 + hi.month - need.month + 1)
+            hit = (need, hi, got, name, now)
+            if got:
+                while len(_PX) >= _PX_MAX:
+                    _PX.pop(next(iter(_PX)))
+                _PX.pop(code, None)
+                _PX[code] = hit
+        first = market.edate(val, -(PRICE_MONTHS + 2))
+        return [x for x in hit[2] if first <= x[0] <= val], hit[3]
+
+    return get
+
+
 def _num_text(v):
     return f"{int(v)}" if float(v).is_integer() else f"{v:.6f}".rstrip("0").rstrip(".")
 
 
-def _result(d, p, R, x, tr, rates):
-    """결과값 시트."""
+def _wide(least, *texts):
+    """가장 긴 글이 잘리지 않는 열 너비 (9pt 굵은 글자: 한글 11.5 · 나머지 7.5픽셀로 보고, 너비 1 = 8픽셀)."""
+    return round(max([least] + [(sum(11.5 if ord(ch) > 0x2E7F else 7.5 for ch in t) + 12) / 8 for t in texts if t]), 1)
+
+
+def _say(body):
+    """화면에서 적은 설명 글 → {asset, price, grade, rate, drop}. 보내지 않은 칸은 양식의 글, 빈 글로 보낸 칸은 빈칸."""
+    got = (body or {}).get("texts")
+    got = got if isinstance(got, dict) else {}
+    out = {}
+    for k in (*TEXTS, "drop"):
+        v = got.get(k, TEXTS.get(k, ""))
+        v = v if isinstance(v, str) else ""
+        out[k] = re.sub(r"[\x00-\x1f\x7f]+", " ", v)[:TEXT_MAX]
+        if k != "drop":
+            out[k] = out[k].strip()
+    return out
+
+
+def _result(d, p, R, x, tr, rates, name, say, names):
+    """결과값 시트. name = 명칭(뺄 글자를 뺀 것), say = 설명 글, names = 유사기업 이름 12칸(빈칸 포함)."""
     ws = _Sheet("결과값")
     ws.heights = {2: 19.2, 18: 18}
-    ws.widths = {13: 22.9, 14: 119.1}
+    vol_text = VOL_TEXT + ",".join(names) if any(names) else ""
+    ws.widths = {13: _wide(22.9, name), 14: _wide(119.1, say["price"], vol_text, say["grade"], say["rate"])}
     c, L, N = d["cond"], d["lines"], tr["N"]
     val = p["val_date"]
     ws.at("B2", f"[{d['company']}]", X_CO)
-    ws.at("B3", d["name"], X_NAME)
+    ws.at("B3", name, X_NAME)
     ws.at("B6", "가정사항", X_SEC)
     ws.at("K6", "계약조건", X_SEC)
     for k, (lab, v, s) in enumerate((("평가일", val, X_C_DATE), ("잔여발행총액", c["total"], X_C_MILW), ("신용등급", c["grade"], X_C_TEXT),
@@ -330,32 +404,38 @@ def _result(d, p, R, x, tr, rates):
     at, au, ao = R.text("AT"), R.text("AU"), R.num("AO")
     bits = ([f"{at}향조건"] if at else []) + ([f"최저가:{au.replace(',', '')}원"] if au else []) + ([f"최초전환가: {_num_text(ao)}원"] if ao else [])
     put_on = bool(p.get("put_start"))
-    line(8, "구분", "", d["name"], X_K_HEAD, "비고", head=True)
+    line(8, "구분", "", name, X_K_HEAD, "비고", head=True)
     line(9, "발행금액", "", c["total"], X_M_NUM)
     line(10, "발행일", "", p["issue_date"], X_M_DATE)
     line(11, "만기일", "", p["maturity"], X_M_DATE)
     line(12, "표면이율", "", p["coupon"], X_M_PCT)
     line(13, "만기보장금리", "", p["ytm"], X_M_PCT)
-    line(14, "전환", "행사자산", "", X_K)
+    line(14, "전환", "행사자산", say["asset"], X_K)
     line(15, "", "행사시작일", p["conv_start"], X_M_DATE)
     line(16, "", "행사종료일", p["conv_end"] or p["maturity"], X_M_DATE)
     line(17, "", "행사가격(원)", c["conv_price"], X_M_ACC, ", ".join(bits))
-    line(18, "Put", "행사시작일", p["put_start"] if put_on else "N/A", X_M_DATE,
-         "")
+    line(18, "Put", "행사시작일", p["put_start"] if put_on else "N/A", X_M_DATE, PUT_TEXT if put_blocked(p, R) else "")
     line(19, "", "행사종료일", (p["put_end"] or p["maturity"]) if put_on else "N/A", X_M_DATE)
     line(20, "", "YTP", p["ytp"] if put_on else "N/A", X_M_PCT)
     line(21, "Call", "행사시작일", "N/A", X_M_DATE)
     line(22, "", "행사종료일", "N/A", X_M_DATE)
     line(23, "", "YTC", p["ytc"], X_M_PCT, f"Call한도: {p['call_ratio'] * 100:g}%")
     line(24, "평가기준일", "", val, X_M_HDATE, "변수 산출 방법", head=True)
-    line(25, "주가(원)", "", c["S"], X_M_ACC)
-    line(26, "연간 주가변동성", "", c["sigma"], X_M_PCT)
-    line(27, "신용등급", "", c["grade"], X_K2)
-    line(28, "위험이자율", "", rates["rd_y"][N], X_M_P3)
+    line(25, "주가(원)", "", c["S"], X_M_ACC, say["price"])
+    line(26, "연간 주가변동성", "", c["sigma"], X_M_PCT, vol_text)
+    line(27, "신용등급", "", c["grade"], X_K2, say["grade"])
+    line(28, "위험이자율", "", rates["rd_y"][N], X_M_P3, say["rate"])
     line(29, "무위험이자율", "", rates["rf_y"][N], X_M_P3)
     line(30, "잔여Time Step(n)", "", N, X_M_ACC, f"연간Step: {c['steps']}")
     ws.merges = [f"K{r}:L{r}" for r in list(range(8, 14)) + list(range(24, 31))] + ["K14:K17", "K18:K20", "K21:K23"]
     return ws
+
+
+def put_blocked(p, R):
+    """배당가능초일(AW) 때문에 Put 시작일이 Put말일과 같거나 늦어져 Put을 행사할 날이 없는가.
+    양식 식(Input!GJ13)은 날짜만 견주어 Put이 없는 건이나 하루짜리 Put에도 글이 붙는다 — 여기서는 배당가능초일이 시작일을 민 건만 적는다."""
+    st, end, aw, ax = p.get("put_start"), p.get("put_end") or p["maturity"], R.date("AW"), R.date("AX")
+    return bool(st and aw and aw == st and (ax is None or aw > ax) and st >= end)
 
 
 def _ytm():
@@ -366,7 +446,7 @@ def _ytm():
     return ws
 
 
-def _svol_sheet(sv, val, d, city):
+def _svol_sheet(sv, val, d, city, name):
     ws = _Sheet("S_vol")
     ws.widths = {2: 16.7}
     ws.at("A1", "▣S_vol", X_TITLE)
@@ -381,7 +461,7 @@ def _svol_sheet(sv, val, d, city):
     ws.at("E4", "발행회사", X_PLAIN)
     ws.at("F4", d["company"], X_V_IN)
     ws.at("G4", "상품명", X_V_PLAIN)
-    ws.at("H4", d["name"], X_V_IN)
+    ws.at("H4", name, X_V_IN)
     ws.at("B5", "Pcode사용", X_V_LAB)
     ws.at("C5", "Y" if sv["cols"] else "", X_V_IN)
     ws.at("E5", "소재시군", X_PLAIN)
@@ -483,7 +563,8 @@ def _grid(name, title, N, val, spy, node, col0_blank):
 
 
 def make(body, fetch=None):
-    """POST /api/paste/backdata — {"rows": …, "index": i} → (파일 내용, 파일 이름, 알림 글 목록).
+    """POST /api/paste/backdata — {"rows": …, "index": i, "texts": 설명 글} → (파일 내용, 파일 이름, 알림 글 목록).
+    texts = {"asset", "price", "grade", "rate": 결과값 M14·N25·N27·N28에 적을 글, "drop": 명칭에서 뺄 글자}. 없는 칸은 양식의 글(TEXTS).
     fetch(종목코드, 평가기준일) → ([(날짜, 수정종가)] 최신순, 수집한 종목 이름). 주지 않으면 야후에서 받는다 (시험은 지어낸 주가를 준다)."""
     none = "Backdata 엑셀을 만들 건이 없습니다. 먼저 행을 붙여 넣어 계산해 주세요."
     try:
@@ -524,10 +605,21 @@ def make(body, fetch=None):
     except Exception as ex:
         raise ValueError(f"Backdata 엑셀을 만들지 못했습니다 ({type(ex).__name__}).") from None
 
-    notes = ["결과값 시트의 M14(행사자산), N18(Put 비고), N25~N28(변수 산출 방법 설명)은 행에 근거 값이 없어 비워 두었습니다."]
+    say, name = _say(body), d["name"]
+    if say["drop"]:
+        name = re.sub(r"\s+", " ", name.replace(say["drop"], "")).strip() or d["name"]
     val = p["val_date"]
     peers, seen = [], set()
     c0, n0 = pasterow.col_no("FM") - 1, pasterow.col_no("FA") - 1
+    names = [R.text(pasterow.COLS[n0 + k]) for k in range(12)]
+    empty = [f"{ref}({lab})" for k, ref, lab in (("asset", "M14", "행사자산"), ("price", "N25", "주가"), ("grade", "N27", "신용등급"), ("rate", "N28", "이자율")) if not say[k]]
+    notes = ["결과값 시트의 설명 글: M14·N25·N27·N28은 화면의 설명 글 칸, N26은 행의 유사기업 이름(FA~FL열)으로 적었습니다."]
+    if empty:
+        notes.append("설명 글이 비어 있는 칸은 비워 두었습니다: " + ", ".join(empty))
+    if not any(names):
+        notes.append("유사기업 이름(FA~FL열 proxy1~12)이 비어 있어 N26(변동성 설명)을 비워 두었습니다.")
+    if put_blocked(p, R):
+        notes.append(f"배당가능초일(AW열)이 Put말일보다 빠르지 않아 행사할 수 있는 날이 없으므로 N18에 '{PUT_TEXT}'라고 적었습니다.")
     for k in range(12):
         raw = R.text(pasterow.COLS[c0 + k])
         if not raw:
@@ -540,7 +632,7 @@ def make(body, fetch=None):
             peers.append((k + 1, code, R.text(pasterow.COLS[n0 + k])))
     if not peers:
         notes.append("S_vol: 유사기업 종목코드(FM~FX열 pcode1~12)가 비어 있어 주가표와 변동성 칸을 비워 두었습니다.")
-    sv, more = svol(peers, val, fetch or fetch_adj)
+    sv, more = svol(peers, val, fetch or shared_fetch(rows[:pasterow.MAX_DEALS], fetch_adj))
     notes += more
     if sv["avg_year"] is not None:
         sig = p["sigma"]
@@ -556,12 +648,16 @@ def make(body, fetch=None):
         raise ValueError("Backdata 엑셀을 만들지 못했습니다 (격자 값이 맞지 않습니다).")
     back = _Sheet("BackData")
     back.heights = {}
-    sheets = [_result(d, p, R, x, tr, {"rf_y": rf["y"], "rd_y": rd["y"]}), _ytm(), _svol_sheet(sv, val, d, R.text("D")),
+    sheets = [_result(d, p, R, x, tr, {"rf_y": rf["y"], "rd_y": rd["y"]}, name, say, names), _ytm(), _svol_sheet(sv, val, d, R.text("D"), name),
               _bootstrap(p, tr, rf, rd), back]
     sheets += [_grid(nm, title, N, val, spy, nodes[nm], nm not in ("CB", "HV")) for nm, title in GRIDS]
     try:
         data = _save(sheets)
     except Exception as ex:
         raise ValueError(f"Backdata 엑셀을 만들지 못했습니다 ({type(ex).__name__}).") from None
-    tag = re.sub(r'[\\/:*?"<>|\s]', "", d["name"])[:60] or "backdata"
-    return data, f"{tag}_{dt.datetime.now():%y%m%d%H%M}_backdata.xlsx", notes
+    return data, file_name(name) + ".xlsx", notes
+
+
+def file_name(name):
+    """명칭 → 파일 이름 (Temp가 내려 주는 파일처럼 명칭 그대로 — 파일 이름에 쓸 수 없는 글자만 뺀다)."""
+    return re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", name)[:120].strip(" .") or "backdata"

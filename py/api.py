@@ -861,11 +861,11 @@ def route(method, path, query="", body=None):
         if path == "/api/screen/corp":
             return 200, screen_corp(st), JSON, None
         if path == "/api/paste":
-            return 200, pasterow.run(st), JSON, None
+            return 200, dict(pasterow.run(st), texts=backdata.TEXTS), JSON, None
         if path == "/api/paste/solve":
             return 200, pasterow.solve(st), JSON, None
-        if path in ("/api/paste/xlsx", "/api/paste/calc"):
-            data, name = (pasterow.calc if path.endswith("calc") else pasterow.xlsx)(st)
+        if path in ("/api/paste/xlsx", "/api/paste/calc", "/api/paste/ras"):
+            data, name = {"calc": pasterow.calc, "xlsx": pasterow.xlsx, "ras": pasterow.ras_xlsx}[path.rsplit("/", 1)[1]](st)
             return 200, data, XLSX, {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"}
         if path == "/api/paste/backdata":
             data, name, said = backdata.make(st)

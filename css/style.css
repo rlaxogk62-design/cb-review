@@ -331,6 +331,12 @@ table.ptrev td.name2 { font: 700 13px var(--sans); color: var(--ink); }
 .ptnotes li b { font-family: var(--mono); margin-right: 6px; color: var(--ink); }
 .ptcmp { margin: 12px 0 4px; } .ptcmp > div:first-child { font-weight: 700; color: var(--ink); margin-bottom: 4px; }
 .ptcmp table.res { max-width: 860px; } .ptcmp table.res td.look { text-align: left; font: 12px var(--sans); color: var(--muted); white-space: normal; }
+.ptnotes li > details > summary { cursor: pointer; }
+.ptsaybox { container-type: inline-size; margin: 14px 0 12px; } .ptsaybox > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink); }
+.ptsay { display: grid; gap: 8px; margin-top: 10px; max-width: 980px; }                       /* ⑧ 전 건 한 번에 받기 — Backdata 설명 글 칸 */
+.ptsay label { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 10px; align-items: center; font-size: 13px; color: var(--text); }
+.ptsay label span { word-break: keep-all; } .ptsay label i { font-style: normal; color: var(--muted); font-size: 12px; margin-left: 6px; }
+@container (max-width: 520px) { .ptsay label { grid-template-columns: 1fr; gap: 3px; } }
 .ptdeal details { margin-top: 10px; } .ptdeal summary { cursor: pointer; font-weight: 600; color: var(--ink); font-size: 13px; }
 .ptins { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 8px; font-size: 12px; }
 .ptins span { background: var(--surface-2); border-radius: 6px; padding: 2px 7px; }
